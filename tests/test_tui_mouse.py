@@ -27,11 +27,11 @@ def clipboard(terminal, start):
 
 
 @contextlib.contextmanager
-def terminal_fixture(tmp, reply):
+def terminal_fixture(tmp, reply, environment=None):
     env = {key: value for key, value in os.environ.items()
            if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     with patch.dict(os.environ, env, clear=True):
-        with fixture(tmp, [reply]) as (terminal, home, _):
+        with fixture(tmp, [reply], environment=environment) as (terminal, home, _):
             terminal.send("mouse test\r")
             wait_for(lambda: finished(home, reply.text), "committed reply")
             terminal.until(b"line-079")
@@ -71,7 +71,7 @@ def test_cross_screen_selection(tmp):
 
 def test_background_report_and_user_card(tmp):
     reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
-    with terminal_fixture(tmp, reply) as terminal:
+    with terminal_fixture(tmp, reply, {"TERM_PROGRAM": "xterm", "NO_COLOR": ""}) as terminal:
         terminal.send(mouse(64, 1, 1) * 40)
         def card():
             lines = screen(terminal.read(), 120, 32)
@@ -91,6 +91,38 @@ def test_background_report_and_user_card(tmp):
         terminal.send(mouse(0, 3, 0) + mouse(32, 12, 2) + mouse(0, 12, 2, release=True))
         copied = clipboard(terminal, start)
         assert copied == " ▎ mouse test", repr(copied)
+
+
+def test_apple_terminal_uses_default_background(tmp):
+    reply = Reply('answer marker\n\n```zig\nconst text = "code marker";\n```')
+    env = {"TERM_PROGRAM": "Apple_Terminal", "COLORTERM": "truecolor", "NO_COLOR": ""}
+    with fixture(tmp, [reply], environment=env) as (terminal, _, __):
+        terminal.send("\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?997;1n")
+        terminal.send("prompt marker\r")
+        terminal.wait_turn("answer marker")
+        output = terminal.wait_frame("code marker")
+        assert any("prompt marker" in row for row in screen(output, 120, 32))
+        assert b"\x1b[36m" in output
+        assert not re.search(rb"\x1b\[48[:;]2[:;]", output), output
+
+        terminal.send("/he")
+        output = terminal.wait_frame("/help")
+        assert b"\x1b[7m" in output, output
+        assert not re.search(rb"\x1b\[48[:;]2[:;]", output), output
+
+
+def test_apple_terminal_wide_text_survives_width_probe(tmp):
+    reply = Reply("Answer 中文回复 end\n\n纯中文的一行。")
+    env = {"TERM_PROGRAM": "Apple_Terminal"}
+    # The shifted cursor report looks like OSC 66 support; Terminal.app drops its payload.
+    with fixture(tmp, [reply], environment=env, startup_reply="\x1b[1;2R\x1b[?1;2c") as (terminal, _, __):
+        terminal.send("Prompt 中文输入 end\r")
+        terminal.wait_turn("Answer")
+        output = terminal.read()
+        assert b"\x1b]66;w=2;" not in output, "Wide text must not be wrapped in OSC 66"
+        lines = "\n".join(screen(output, 120, 32))
+        for text in ("Prompt 中文输入 end", "Answer 中文回复 end", "纯中文的一行。"):
+            assert text in lines, lines
 
 
 def test_click_and_ctrl_o_open_single_runs(tmp):
@@ -139,7 +171,7 @@ def test_edit_run_shows_only_diff(tmp):
     code = ('/* edit-script-marker */ console.log(await tools.edit('
             '{path: "sample.txt", old_text: "before-edit", new_text: "after-edit"}));')
     replies = [Reply("editing", code=code), Reply("edit-done")]
-    with fixture(tmp, replies) as (terminal, _, __):
+    with fixture(tmp, replies) as (terminal, home, _):
         (tmp / "sample.txt").write_text("before-edit\n")
         terminal.send("edit the file\r")
         terminal.wait_turn("edit-done")
@@ -159,6 +191,8 @@ def test_edit_run_shows_only_diff(tmp):
             assert "Result" not in shown and "Script" not in shown, shown
             assert "replaced" not in shown and "edit-script-marker" not in shown, shown
         assert (tmp / "sample.txt").read_text() == "after-edit\n"
+        run = next(message for message in history(home) if message["role"] == "tool")
+        assert run["run_changed_files"] == 1, run
 
 
 def test_caught_edit_failure_keeps_result_and_script(tmp):
@@ -233,6 +267,9 @@ def test_simple_mode(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-mouse-") as directory:
-        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection, test_background_report_and_user_card, test_click_and_ctrl_o_open_single_runs, test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
+        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection,
+                     test_background_report_and_user_card, test_apple_terminal_uses_default_background,
+                     test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
+                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")

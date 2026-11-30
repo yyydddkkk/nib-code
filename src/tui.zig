@@ -157,12 +157,23 @@ pub fn run(init: std.process.Init, session: *Session) !void {
     try vx.enterAltScreen(w);
     try w.flush();
     try vx.queryTerminal(w, .fromSeconds(1));
+    const apple_terminal = std.mem.eql(u8, init.environ_map.get("TERM_PROGRAM") orelse "", "Apple_Terminal");
+    if (apple_terminal) {
+        // Terminal.app can match the width probe's cursor reply while discarding OSC 66 text.
+        vx.caps.explicit_width = false;
+        vx.caps.scaled_text = false;
+        vx.caps.unicode = .wcwidth;
+        vx.screen.width_method = .wcwidth;
+    }
     try vx.setBracketedPaste(w, true);
     // Selection needs cell coordinates; some terminals claim SGR pixel mode yet report cells.
     vx.caps.sgr_pixels = false;
     try vx.setMouseMode(w, true);
-    try vx.queryColor(w, .bg);
-    if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    // Terminal.app releases differ in how they handle RGB SGR backgrounds.
+    if (!apple_terminal) {
+        try vx.queryColor(w, .bg);
+        if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    }
 
     var ticker: Ticker = .{ .io = io, .loop = &loop };
     const ticker_thread = try std.Thread.spawn(.{}, Ticker.work, .{&ticker});
@@ -176,6 +187,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         .io = io,
         .session = session,
         .environ = init.environ_map,
+        .rgb_backgrounds = !apple_terminal,
         .cfg = session.cfg,
         .config_allocator = init.arena.allocator(),
         .vx = &vx,
@@ -240,6 +252,7 @@ pub const App = struct {
     environ: *const std.process.Environ.Map,
     selection: selection.Selection = .{},
     body: ?view.Frame = null,
+    rgb_backgrounds: bool = true,
     user_bg: vaxis.Color = .default,
     code_bg: vaxis.Color = .default,
     hover_bg: vaxis.Color = .default,
@@ -452,7 +465,7 @@ pub const App = struct {
                 app.activity.modelActivity(activity.state, activity.at);
             },
             .color_report => |color| {
-                if (color.kind == .bg) {
+                if (app.rgb_backgrounds and color.kind == .bg) {
                     app.terminal_bg = color.value;
                     app.user_bg = userBackground(color.value);
                     app.code_bg = codeBackground(color.value);
@@ -460,8 +473,10 @@ pub const App = struct {
                 }
             },
             .color_scheme => |scheme| {
-                app.setHoverBackgrounds(scheme);
-                try app.vx.queryColor(app.w, .bg);
+                if (app.rgb_backgrounds) {
+                    app.setHoverBackgrounds(scheme);
+                    try app.vx.queryColor(app.w, .bg);
+                }
             },
             .winsize => |ws| {
                 app.selection.clear();
@@ -517,12 +532,12 @@ pub const App = struct {
             },
             .background => |b| {
                 if (b.hook_notice) |notice| try app.transcript.backgroundHookNotice(gpa, b.id, notice);
-                if (b.kind == .run and b.tool_summary != null) try app.transcript.updateBackgroundRun(gpa, b.id, b.result orelse "", b.changes, b.tool_summary.?);
                 switch (b.state) {
                     .started => app.background_count += 1,
                     .finished => {
                         app.background_count -|= 1;
-                        try app.transcript.backgroundResult(gpa, b.kind, b.id, b.ok orelse false, b.result orelse "{}");
+                        const details: ?Transcript.RunDetails = if (b.tool_summary) |summary| .{ .changes = b.changes, .summary = summary } else null;
+                        try app.transcript.finishBackground(gpa, b.kind, b.id, b.ok orelse false, b.result orelse "{}", details);
                     },
                     .lost => {
                         app.background_count -|= 1;

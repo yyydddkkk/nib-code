@@ -24,7 +24,7 @@ pub fn run(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool)
     errdefer s.tools.background.stop(s.gpa);
     const ran = try runTimed(s, code, cancel, null);
     errdefer ran.outcome.deinit(s.gpa);
-    try s.commitLocalRun(s.tools.run_id);
+    try @import("delivery.zig").commitLocalRun(s, s.tools.run_id);
     if (cancel != null and cancel.?.load(.acquire)) s.tools.background.stop(s.gpa);
     return ran;
 }
@@ -34,9 +34,11 @@ fn runTimed(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool
     defer s.tools.progress.drain(s.io) catch {};
     if (!s.tools.background.anyPending(s.io)) s.tools.progress.clear(s.gpa);
     s.tools.run_id += 1;
-    s.tools.discardChanges(s.gpa);
-    @import("../tools.zig").clearImages(&s.tools.images, s.gpa);
-    var host = s.tools.host();
+    var scope: @import("../tools.zig").RunScope = .{ .tools = &s.tools, .id = s.tools.run_id };
+    defer scope.changes.discard(s.gpa);
+    defer scope.reads.deinit(s.gpa);
+    defer @import("../tools.zig").clearImages(&scope.images, s.gpa);
+    var host = scope.hostWithPoll();
     host.timing = timing;
     if (timing) |t| t.started = .now(s.io, .awake);
     const recorder = if (timing != null) (if (s.recorder) |*r| r else null) else null;
@@ -48,9 +50,11 @@ fn runTimed(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool
     defer if (recorder) |r| r.finish(end);
     var outcome = try sandbox.eval(s.gpa, s.io, code, .{}, host, cancel);
     errdefer outcome.deinit(s.gpa);
-    try @import("hooks.zig").afterEdit(&s.tools, s.gpa, &s.tools.changes, &outcome);
+    try @import("hooks.zig").afterEdit(&s.tools, s.gpa, &scope.changes, &outcome);
     end = if (cancel != null and cancel.?.load(.acquire)) .cancelled else if (outcome.ok) .ok else if (std.mem.eql(u8, outcome.text, "Error: run timed out")) .timeout else .@"error";
-    return .{ .outcome = outcome, .changes = try s.tools.takeChanges(s.gpa, s.arena.allocator()) };
+    const cwd = try std.process.currentPathAlloc(s.io, s.gpa);
+    defer s.gpa.free(cwd);
+    return .{ .outcome = outcome, .changes = try scope.changes.take(s.gpa, s.arena.allocator(), cwd) };
 }
 
 pub const PollTarget = struct {
@@ -79,7 +83,7 @@ pub const PollTarget = struct {
     }
 };
 
-pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, completion_summary: ?[]const u8 = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
 
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
@@ -155,7 +159,7 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     const tool_summary = try ToolSummary.init(a, timing.entries[0..timing.count], timing.run_index, timing.omitted - before_omitted);
     try tool_summary.annotateViews(a, ran.?.images);
     try sink.emit(sink.ctx, .{ .run_end = .{ .cwd = cwd, .ok = o.ok, .output = output, .changes = ran.?.changes, .tool_summary = tool_summary } });
-    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .completion_summary = summary, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
 }
 
 fn customCwd(a: std.mem.Allocator, code: []const u8) !?[]const u8 {
