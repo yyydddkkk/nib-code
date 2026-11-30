@@ -161,8 +161,12 @@ pub fn run(init: std.process.Init, session: *Session) !void {
     // Selection needs cell coordinates; some terminals claim SGR pixel mode yet report cells.
     vx.caps.sgr_pixels = false;
     try vx.setMouseMode(w, true);
-    try vx.queryColor(w, .bg);
-    if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    // Terminal.app releases differ in how they handle RGB SGR backgrounds.
+    const rgb_backgrounds = !std.mem.eql(u8, init.environ_map.get("TERM_PROGRAM") orelse "", "Apple_Terminal");
+    if (rgb_backgrounds) {
+        try vx.queryColor(w, .bg);
+        if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    }
 
     var ticker: Ticker = .{ .io = io, .loop = &loop };
     const ticker_thread = try std.Thread.spawn(.{}, Ticker.work, .{&ticker});
@@ -176,6 +180,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         .io = io,
         .session = session,
         .environ = init.environ_map,
+        .rgb_backgrounds = rgb_backgrounds,
         .cfg = session.cfg,
         .config_allocator = init.arena.allocator(),
         .vx = &vx,
@@ -240,6 +245,7 @@ pub const App = struct {
     environ: *const std.process.Environ.Map,
     selection: selection.Selection = .{},
     body: ?view.Frame = null,
+    rgb_backgrounds: bool = true,
     user_bg: vaxis.Color = .default,
     code_bg: vaxis.Color = .default,
     hover_bg: vaxis.Color = .default,
@@ -452,7 +458,7 @@ pub const App = struct {
                 app.activity.modelActivity(activity.state, activity.at);
             },
             .color_report => |color| {
-                if (color.kind == .bg) {
+                if (app.rgb_backgrounds and color.kind == .bg) {
                     app.terminal_bg = color.value;
                     app.user_bg = userBackground(color.value);
                     app.code_bg = codeBackground(color.value);
@@ -460,8 +466,10 @@ pub const App = struct {
                 }
             },
             .color_scheme => |scheme| {
-                app.setHoverBackgrounds(scheme);
-                try app.vx.queryColor(app.w, .bg);
+                if (app.rgb_backgrounds) {
+                    app.setHoverBackgrounds(scheme);
+                    try app.vx.queryColor(app.w, .bg);
+                }
             },
             .winsize => |ws| {
                 app.selection.clear();

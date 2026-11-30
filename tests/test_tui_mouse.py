@@ -27,11 +27,11 @@ def clipboard(terminal, start):
 
 
 @contextlib.contextmanager
-def terminal_fixture(tmp, reply):
+def terminal_fixture(tmp, reply, environment=None):
     env = {key: value for key, value in os.environ.items()
            if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     with patch.dict(os.environ, env, clear=True):
-        with fixture(tmp, [reply]) as (terminal, home, _):
+        with fixture(tmp, [reply], environment=environment) as (terminal, home, _):
             terminal.send("mouse test\r")
             wait_for(lambda: finished(home, reply.text), "committed reply")
             terminal.until(b"line-079")
@@ -71,7 +71,7 @@ def test_cross_screen_selection(tmp):
 
 def test_background_report_and_user_card(tmp):
     reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
-    with terminal_fixture(tmp, reply) as terminal:
+    with terminal_fixture(tmp, reply, {"TERM_PROGRAM": "xterm", "NO_COLOR": ""}) as terminal:
         terminal.send(mouse(64, 1, 1) * 40)
         def card():
             lines = screen(terminal.read(), 120, 32)
@@ -91,6 +91,24 @@ def test_background_report_and_user_card(tmp):
         terminal.send(mouse(0, 3, 0) + mouse(32, 12, 2) + mouse(0, 12, 2, release=True))
         copied = clipboard(terminal, start)
         assert copied == " ▎ mouse test", repr(copied)
+
+
+def test_apple_terminal_uses_default_background(tmp):
+    reply = Reply('answer marker\n\n```zig\nconst text = "code marker";\n```')
+    env = {"TERM_PROGRAM": "Apple_Terminal", "COLORTERM": "truecolor", "NO_COLOR": ""}
+    with fixture(tmp, [reply], environment=env) as (terminal, _, __):
+        terminal.send("\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?997;1n")
+        terminal.send("prompt marker\r")
+        terminal.wait_turn("answer marker")
+        output = terminal.wait_frame("code marker")
+        assert any("prompt marker" in row for row in screen(output, 120, 32))
+        assert b"\x1b[36m" in output
+        assert not re.search(rb"\x1b\[48[:;]2[:;]", output), output
+
+        terminal.send("/he")
+        output = terminal.wait_frame("/help")
+        assert b"\x1b[7m" in output, output
+        assert not re.search(rb"\x1b\[48[:;]2[:;]", output), output
 
 
 def test_click_and_ctrl_o_open_single_runs(tmp):
@@ -233,6 +251,6 @@ def test_simple_mode(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-mouse-") as directory:
-        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection, test_background_report_and_user_card, test_click_and_ctrl_o_open_single_runs, test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
+        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection, test_background_report_and_user_card, test_apple_terminal_uses_default_background, test_click_and_ctrl_o_open_single_runs, test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")
