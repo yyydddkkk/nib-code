@@ -157,13 +157,20 @@ pub fn run(init: std.process.Init, session: *Session) !void {
     try vx.enterAltScreen(w);
     try w.flush();
     try vx.queryTerminal(w, .fromSeconds(1));
+    const apple_terminal = std.mem.eql(u8, init.environ_map.get("TERM_PROGRAM") orelse "", "Apple_Terminal");
+    if (apple_terminal) {
+        // Terminal.app can match the width probe's cursor reply while discarding OSC 66 text.
+        vx.caps.explicit_width = false;
+        vx.caps.scaled_text = false;
+        vx.caps.unicode = .wcwidth;
+        vx.screen.width_method = .wcwidth;
+    }
     try vx.setBracketedPaste(w, true);
     // Selection needs cell coordinates; some terminals claim SGR pixel mode yet report cells.
     vx.caps.sgr_pixels = false;
     try vx.setMouseMode(w, true);
     // Terminal.app releases differ in how they handle RGB SGR backgrounds.
-    const rgb_backgrounds = !std.mem.eql(u8, init.environ_map.get("TERM_PROGRAM") orelse "", "Apple_Terminal");
-    if (rgb_backgrounds) {
+    if (!apple_terminal) {
         try vx.queryColor(w, .bg);
         if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
     }
@@ -180,7 +187,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         .io = io,
         .session = session,
         .environ = init.environ_map,
-        .rgb_backgrounds = rgb_backgrounds,
+        .rgb_backgrounds = !apple_terminal,
         .cfg = session.cfg,
         .config_allocator = init.arena.allocator(),
         .vx = &vx,

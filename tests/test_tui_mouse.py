@@ -111,6 +111,20 @@ def test_apple_terminal_uses_default_background(tmp):
         assert not re.search(rb"\x1b\[48[:;]2[:;]", output), output
 
 
+def test_apple_terminal_wide_text_survives_width_probe(tmp):
+    reply = Reply("Answer 中文回复 end\n\n纯中文的一行。")
+    env = {"TERM_PROGRAM": "Apple_Terminal"}
+    # The shifted cursor report looks like OSC 66 support; Terminal.app drops its payload.
+    with fixture(tmp, [reply], environment=env, startup_reply="\x1b[1;2R\x1b[?1;2c") as (terminal, _, __):
+        terminal.send("Prompt 中文输入 end\r")
+        terminal.wait_turn("Answer")
+        output = terminal.read()
+        assert b"\x1b]66;w=2;" not in output, "Wide text must not be wrapped in OSC 66"
+        lines = "\n".join(screen(output, 120, 32))
+        for text in ("Prompt 中文输入 end", "Answer 中文回复 end", "纯中文的一行。"):
+            assert text in lines, lines
+
+
 def test_click_and_ctrl_o_open_single_runs(tmp):
     replies = [Reply("first", code="/* script-one */ await tools.bash({command: 'echo out-one'}); 'ret-one'"), Reply("first-done"),
                Reply("second", code="/* script-two */ await tools.bash({command: 'echo out-two'}); 'ret-two'"), Reply("second-done")]
@@ -251,6 +265,9 @@ def test_simple_mode(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-mouse-") as directory:
-        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection, test_background_report_and_user_card, test_apple_terminal_uses_default_background, test_click_and_ctrl_o_open_single_runs, test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
+        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection,
+                     test_background_report_and_user_card, test_apple_terminal_uses_default_background,
+                     test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
+                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")
