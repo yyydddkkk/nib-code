@@ -87,7 +87,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Terminal:
-    def __init__(self, cwd, env):
+    def __init__(self, cwd, env, startup_reply=None):
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
 
@@ -101,6 +101,9 @@ class Terminal:
         self.reader_stop = threading.Event()
         self.reader = threading.Thread(target=self.drain, daemon=True)
         self.reader.start()
+        if startup_reply is not None:
+            self.until(b"\x1b[c")
+            self.send(startup_reply)
         self.until(b"Ask about this project")
 
     def drain(self):
@@ -201,7 +204,7 @@ def finished(home, text):
 
 
 @contextlib.contextmanager
-def fixture(tmp, replies, config=None, provider="chat_completions", environment=None):
+def fixture(tmp, replies, config=None, provider="chat_completions", environment=None, startup_reply=None):
     tmp.mkdir()
     home = tmp / "home"
     if config:
@@ -218,7 +221,7 @@ def fixture(tmp, replies, config=None, provider="chat_completions", environment=
                    NIB_BASE_URL=url, NIB_HOME=str(home),
                    HOME=str(tmp), TERM="xterm-256color", NIB_TUNE="delivery=user")
         env.update(environment or {})
-        terminal = Terminal(tmp, env)
+        terminal = Terminal(tmp, env, startup_reply=startup_reply)
         failure = None
         try:
             yield terminal, home, env

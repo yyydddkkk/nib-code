@@ -64,7 +64,7 @@ The signed-out hint, activity, menus, provider flows, notices, errors and warnin
 
 Collapsed Runs use one title line: successful Runs carry no mark (success is silent); failures and warnings keep their red ✗ / yellow ! marks; running Runs keep their live text. Running agent trees remain visible to preserve progress. Opening uses the same change-first details as Normal mode. User shading and Markdown are unchanged.
 
-Run controls use a subtler hover shade than other controls: each background RGB channel shifts by 8 for Runs and 18 elsewhere, upward on dark backgrounds and downward on light backgrounds (saturated). If the terminal reports only a color scheme, use black or white as the base. Without either report, hover adds no background.
+Run controls use a subtler hover shade than other controls: each background RGB channel shifts by 8 for Runs and 18 elsewhere, upward on dark backgrounds and downward on light backgrounds (saturated). If the terminal reports only a color scheme, use black or white as the base. Without either report, hover adds no background. Apple Terminal uses its default background instead of RGB shading for cards, code, and hover; menu selection falls back to reverse video. Wide glyphs are written directly as UTF-8 on Apple Terminal rather than wrapped in OSC 66 text-sizing sequences.
 
 ## Menus
 
