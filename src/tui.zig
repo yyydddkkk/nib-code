@@ -619,6 +619,7 @@ pub const App = struct {
             try providers.key(app, k);
             return true;
         }
+        const paste_image = isClipboardImageKey(k);
         if (app.cfg.turn_pages) {
             if (app.pages.focus != .page and k.matches(vaxis.Key.escape, .{}) and app.currentPage().count != 0) {
                 try app.flipPage(false);
@@ -642,7 +643,7 @@ pub const App = struct {
                 app.scroll.pending += if (k.matches(vaxis.Key.up, .{})) @as(i64, -1) else 1;
                 return true;
             }
-            if (k.matches(vaxis.Key.tab, .{}) or k.text != null or k.matches('v', .{ .ctrl = true }) or isNewline(k, false)) {
+            if (k.matches(vaxis.Key.tab, .{}) or k.text != null or paste_image or isNewline(k, false)) {
                 try app.openDraft(.editing);
             }
         }
@@ -679,7 +680,7 @@ pub const App = struct {
             app.scroll.pending = if (app.scroll.top != null) std.math.maxInt(i32) else app.scrollDistance();
         } else if (k.matches('o', .{ .ctrl = true })) {
             if (app.latestPageDetails()) |i| app.toggleEntry(i);
-        } else if (k.matches('v', .{ .ctrl = true })) {
+        } else if (paste_image) {
             try app.attachClipboardImage();
         } else if (k.matches(vaxis.Key.up, .{ .shift = true })) {
             app.scroll.pending -= 3;
@@ -749,7 +750,7 @@ pub const App = struct {
                 defer app.gpa.free(data);
                 try app.attachBytes("clipboard.png", data);
             },
-            .no_tool => app.notice = if (@import("builtin").os.tag == .windows) "Clipboard images are unavailable on Windows" else "No clipboard image tool · install wl-paste or xclip",
+            .no_tool => app.notice = "No clipboard image tool · install wl-paste or xclip",
             .no_image => app.notice = "No image in clipboard",
             .too_large => app.notice = "Clipboard image is larger than 5 MB",
         }
@@ -1233,6 +1234,20 @@ test "user message background blends one-sixteenth blue on dark and light termin
     const light = userBackground(.{ 255, 255, 255 }).rgb;
     try std.testing.expectEqual([3]u8{ 7, 10, 14 }, dark);
     try std.testing.expectEqual([3]u8{ 241, 244, 248 }, light);
+}
+
+fn isClipboardImageKey(key: vaxis.Key) bool {
+    return key.matches('y', .{ .ctrl = true }) or key.matches('v', .{ .ctrl = true }) or
+        (@import("builtin").os.tag == .macos and key.matches('v', .{ .super = true }));
+}
+
+test "clipboard image keys leave unmodified text alone" {
+    const t = std.testing;
+    try t.expect(isClipboardImageKey(.{ .codepoint = 'y', .mods = .{ .ctrl = true } }));
+    try t.expect(isClipboardImageKey(.{ .codepoint = 'v', .mods = .{ .ctrl = true } }));
+    try t.expectEqual(@import("builtin").os.tag == .macos, isClipboardImageKey(.{ .codepoint = 'v', .mods = .{ .super = true } }));
+    try t.expect(!isClipboardImageKey(.{ .codepoint = 'v', .text = "v" }));
+    try t.expect(!isClipboardImageKey(.{ .codepoint = 'y', .text = "y" }));
 }
 
 fn isNewline(key: vaxis.Key, pasting: bool) bool {

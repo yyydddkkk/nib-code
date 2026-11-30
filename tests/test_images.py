@@ -174,23 +174,30 @@ def fake_clipboard(tmp, image):
         source.write_bytes(image)
     body = f'cat {source}' if image else "exit 1"
     (tools / "wl-paste").write_text(f"#!/bin/sh\n{body}\n")
-    out = f'for last; do :; done; cat {source} > "$last"' if image else "exit 1"
-    (tools / "osascript").write_text(f"#!/bin/sh\n{out}\n")
+    (tools / "osascript").write_text(f"#!/bin/sh\n{body}\n")
     for name in ("wl-paste", "osascript"):
         (tools / name).chmod(0o755)
     return {"PATH": f"{tools}:{os.environ['PATH']}", "WAYLAND_DISPLAY": "wayland-nib-test"}
 
 
-def test_tui_empty_paste_attaches_clipboard_image(tmp):
+def check_tui_clipboard_image(tmp, trigger):
     environment = fake_clipboard(tmp, PNG)
     reply = Reply("seen")
     with fixture(tmp, [reply], config=vision_config(), provider="site", environment=environment) as (terminal, home, _):
-        paste(terminal, "")
+        trigger(terminal)
         terminal.until(b"[Image #1]")
         terminal.send(" look\r")
         assert reply.received.wait(5)
         content = reply.messages[-1]["content"]
         assert content[1] == {"type": "image_url", "image_url": {"url": DATA_URL}}, content
+
+
+def test_tui_empty_paste_attaches_clipboard_image(tmp):
+    check_tui_clipboard_image(tmp, lambda terminal: paste(terminal, ""))
+
+
+def test_tui_ctrl_y_attaches_clipboard_image(tmp):
+    check_tui_clipboard_image(tmp, lambda terminal: terminal.send("\x19"))
 
 
 def test_tui_empty_paste_without_clipboard_image_shows_notice(tmp):
@@ -208,6 +215,6 @@ if __name__ == "__main__":
         sys.exit(1)
     with tempfile.TemporaryDirectory(prefix="nib-tui-images-") as directory:
         base = Path(directory)
-        for index, check in enumerate((test_tui_paste_path_attaches_image, test_tui_refuses_images_without_vision, test_tui_empty_paste_attaches_clipboard_image, test_tui_empty_paste_without_clipboard_image_shows_notice)):
+        for index, check in enumerate((test_tui_paste_path_attaches_image, test_tui_refuses_images_without_vision, test_tui_empty_paste_attaches_clipboard_image, test_tui_ctrl_y_attaches_clipboard_image, test_tui_empty_paste_without_clipboard_image_shows_notice)):
             check(base / f"case{index}")
             print(check.__name__ + ": ok")

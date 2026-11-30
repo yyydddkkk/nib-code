@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const image = @import("../image.zig");
 
 pub const Result = union(enum) {
@@ -9,23 +10,26 @@ pub const Result = union(enum) {
     too_large,
 };
 
-/// A hung clipboard tool must not freeze the UI; its child is killed and the read counts as no image.
-const timeout_ms = 2000;
+const mac_script =
+    \\ObjC.import('AppKit');
+    \\const pasteboard = $.NSPasteboard.generalPasteboard;
+    \\let data = pasteboard.dataForType($.NSPasteboardTypePNG);
+    \\if (data.isNil()) {
+    \\    const tiff = pasteboard.dataForType($.NSPasteboardTypeTIFF);
+    \\    if (tiff.isNil()) throw Error('No clipboard image');
+    \\    const bitmap = $.NSBitmapImageRep.imageRepWithData(tiff);
+    \\    if (bitmap.isNil()) throw Error('Invalid clipboard image');
+    \\    data = bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+    \\    if (data.isNil()) throw Error('Could not encode clipboard image');
+    \\}
+    \\$.NSFileHandle.fileHandleWithStandardOutput.writeData(data);
+;
 
-const script =
-    \\case "$(uname)" in
-    \\  Darwin)
-    \\    f=$(mktemp -t nibclip) || exit 1
-    \\    osascript -e 'on run argv' -e 'set d to the clipboard as «class PNGf»' -e 'set f to open for access POSIX file (item 1 of argv) with write permission' -e 'set eof f to 0' -e 'write d to f' -e 'close access f' -e 'end run' "$f" >/dev/null 2>&1 && cat "$f"
-    \\    status=$?
-    \\    rm -f "$f"
-    \\    exit $status ;;
-    \\  *)
-    \\    if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste >/dev/null 2>&1; then exec wl-paste --type image/png
-    \\    elif command -v xclip >/dev/null 2>&1; then exec xclip -selection clipboard -t image/png -o
-    \\    fi
-    \\    exit 127 ;;
-    \\esac
+const linux_script =
+    \\if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste >/dev/null 2>&1; then exec wl-paste --type image/png
+    \\elif command -v xclip >/dev/null 2>&1; then exec xclip -selection clipboard -t image/png -o
+    \\fi
+    \\exit 127
 ;
 
 /// Tests only: replaces the system clipboard reader.
@@ -33,13 +37,13 @@ pub var reader_override: ?*const fn (std.mem.Allocator) Result = null;
 
 pub fn readImage(gpa: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) !Result {
     if (reader_override) |read| return read(gpa);
-    if (@import("builtin").os.tag == .windows) return .no_tool;
+    if (builtin.os.tag == .windows) return @import("clipboard/windows.zig").readImage(gpa);
     const ran = std.process.run(gpa, io, .{
-        .argv = &.{ "/bin/sh", "-c", script },
+        .argv = if (builtin.os.tag == .macos) &.{ "osascript", "-l", "JavaScript", "-e", mac_script } else &.{ "/bin/sh", "-c", linux_script },
         .environ_map = env,
-        .stdout_limit = .limited(image.max_bytes + 1),
+        .stdout_limit = .limited(image.max_bytes),
         .stderr_limit = .limited(4096),
-        .timeout = .{ .duration = .{ .raw = .fromMilliseconds(timeout_ms), .clock = .awake } },
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } },
     }) catch |err| switch (err) {
         error.StreamTooLong => return .too_large,
         error.Timeout => return .no_image,

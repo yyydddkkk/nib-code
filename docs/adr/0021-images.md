@@ -9,7 +9,7 @@ date: 2026-11-06
 
 ## Entry points
 
-Terminals cannot paste image bytes, so the TUI has two zero-dependency entry points. Pasted text that is a path to an existing image file (quoted, `file://`, or with escaped spaces, as drag-and-drop produces) attaches the file instead of inserting text. Ctrl+V reads the system clipboard through `osascript` (macOS), `wl-paste` or `xclip` (Linux); with no tool or no image it shows a short notice. Each image is an atomic `[Image #N]` editor block numbered with paste blocks. Images are refused with a notice when the model has no vision.
+Terminals cannot paste image bytes, so the TUI has two zero-dependency entry points. Pasted text that is a path to an existing image file (quoted, `file://`, or with escaped spaces, as drag-and-drop produces) attaches the file instead of inserting text. Ctrl+Y reads the system clipboard through AppKit via `osascript` (macOS), native clipboard APIs (Windows), or `wl-paste` / `xclip` (Linux). Ctrl+V, macOS Cmd+V, and empty bracketed paste also work when delivered by the terminal. macOS accepts PNG or converts TIFF to PNG; Windows accepts PNG or converts a bitmap to PNG. With no tool or no image, nib shows a short notice. Each image is an atomic `[Image #N]` editor block numbered with paste blocks. Images are refused with a notice when the model has no vision.
 
 ## Stored by reference
 

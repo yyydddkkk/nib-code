@@ -46,4 +46,4 @@ The signed-out hint, activity, menus, provider flows, notices, errors and warnin
 
 Collapsed Runs use one title line with no success mark, existing red failure/yellow warning marks, or live running text. Running agent trees remain visible to preserve progress. Opening retains normal summaries and details. User shading and Markdown are unchanged.
 
-Image paste: Ctrl+V attaches the clipboard image. Terminals that handle Ctrl+V themselves send an empty bracketed paste when only an image is on the clipboard; nib treats an empty or whitespace-only paste as Ctrl+V. Pasted image file paths still attach as before. See [ui-style.md](ui-style.md).
+Image paste: Ctrl+Y attaches the system clipboard image. Ctrl+V (Cmd+V on macOS) also works if the terminal forwards the key or sends an empty bracketed paste. If the terminal consumes the shortcut and sends nothing, use Ctrl+Y. Pasting text and image file paths still uses the terminal's normal paste action. See [ui-style.md](ui-style.md).
