@@ -422,8 +422,21 @@ def test_tool_bytes_bill(tmp):
         assert sum(record.get("output_bytes", 0) for record in records) == 12
 
 
+def test_bash_has_no_controlling_terminal(tmp):
+    if sys.platform not in ("darwin", "linux"):
+        return
+    command = "if (: </dev/tty) 2>/dev/null; then echo tty-inherited; else echo tty-detached; fi"
+    code = "console.log(await tools.bash(" + json.dumps({"command": command}) + "))"
+    reply = Reply("terminal check complete")
+    with fixture(tmp, [Reply("", code=code), reply], environment={"NIB_SANDBOX": "off"}) as (terminal, _, _):
+        terminal.send("check tool terminal\r")
+        terminal.wait_turn(reply.text)
+        output = next(message["content"] for message in reply.messages if message["role"] == "tool")
+        assert "tty-detached" in output and "tty-inherited" not in output, output
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-interjections-") as directory:
-        for test in (test_reflect_disabled, test_busy_slash_notice, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill):
+        for test in (test_reflect_disabled, test_busy_slash_notice, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill, test_bash_has_no_controlling_terminal):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")
