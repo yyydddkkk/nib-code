@@ -286,6 +286,19 @@ if (result.replaced !== 1 || result.warning !== undefined) throw new Error(JSON.
         self.run_js(code)
         self.assertEqual(target.read_text(), "after write\n")
 
+    def test_read_tail_returns_the_last_lines_and_records_only_that_range(self):
+        target = self.cwd / "tail.txt"
+        target.write_text("one\ntwo\nthree\n")
+        code = "const page = " + js_call("read", path="tail.txt", tail=2) + ";\n"
+        code += "if (page.text !== 'two\\nthree\\n' || page.next_offset !== null) throw new Error(JSON.stringify(page));\n"
+        code += "let rejected = false; try { " + js_call("read", path="tail.txt", tail=2, offset=1)
+        code += "; } catch (error) { rejected = String(error).includes('tail cannot be combined'); }\n"
+        code += "if (!rejected) throw new Error('tail accepted offset');\n"
+        code += "const write = " + js_call("write", path="tail.txt", content="replacement\n") + ";\n"
+        code += "if (!write.warning?.includes('not fully read')) throw new Error(JSON.stringify(write));\n"
+        self.run_js(code)
+        self.assertEqual(target.read_text(), "replacement\n")
+
     def test_unseen_write_permissions_symlinks_and_hardlinks(self):
         target = self.cwd / "target"
         target.write_text("original\n")

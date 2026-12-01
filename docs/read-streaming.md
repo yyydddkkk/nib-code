@@ -7,6 +7,9 @@ already in the scan buffer provide lookahead without another read. Near-EOF
 requests still scan from the beginning. There is no cache, line index or mmap in
 the reader, and edit/write are unchanged.
 
+A `tail` request scans the whole file once and retains only the last N lines;
+the same cap applies.
+
 The existing inclusive cap is **16 MiB + 1 byte**, matching the previous
 `allocRemaining` call. Initial and final descriptor stats enforce the cap even
 when a page stops early. An observed inode/size/mtime change fails with
