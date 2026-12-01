@@ -22,7 +22,7 @@ Dependency edits, mixed or unknown changes (including notes without a version ed
 
 Unit tests run on Linux and macOS. Each platform builds its own Debug executable; its e2e jobs wait only for that platform's build and test discovery. Linux e2e can start while macOS is still building. The shared e2e workflow downloads the platform artifact, runs every test in its shard even after a failure, and uploads per-script failure logs.
 
-`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md`. Linux runs every script in its own job. macOS keeps the existing portable subset in four sequential shards; Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed by sharding.
+`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md`. Linux runs six sequential shards balanced by recorded durations; macOS keeps the portable subset in four. Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed by sharding.
 
 The Linux TUI stream job sends a single bracketed paste larger than the terminal event queue. It waits for a completed rendered frame, checks that paste does not submit the input, and verifies the exact payload on explicit submission. Keep this test's queue pressure: retrying or chopping up the paste can hide an input stall. The build applies a cache-local pointer-receiver patch to the pinned libvaxis queue; remove it when the dependency carries the fix.
 
@@ -36,9 +36,9 @@ The Windows runner builds a native preview and runs offline CLI and ConPTY TUI s
 - [44056767317](https://github.com/yyydddkkk/nib-code/actions/runs/44056767317)
 - [44055291456](https://github.com/yyydddkkk/nib-code/actions/runs/44055291456)
 
-These are initial scheduling weights for macOS, not measured macOS per-script times or performance assertions. Zero-second samples are rounded up to one second. New scripts receive a 10-second estimate and are included automatically. Stale entries do not select extra tests.
+These are initial scheduling weights for both platform matrices; the values are Linux medians, not measured macOS per-script times or performance assertions. Zero-second samples are rounded up to one second. New scripts receive a 10-second estimate and are included automatically. Stale entries do not select extra tests.
 
-Portable scripts are sorted longest-first and assigned to the currently lightest shard, with deterministic tie-breaking. E2E logs print each script's elapsed seconds; use several subsequent macOS runs to refresh the estimates when the balance drifts. Do not lower test timeouts to fit these weights.
+Scripts are sorted longest-first and assigned to the currently lightest shard, with deterministic tie-breaking. E2E logs print each script's elapsed seconds; use several subsequent runs to refresh the estimates when either platform's balance drifts. Do not lower test timeouts to fit these weights.
 
 Local checks for CI-only changes:
 

@@ -5,6 +5,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SECONDS = 10
+LINUX_SHARDS = 6
+MACOS_SHARDS = 4
 # These tests use Linux process fixtures or Linux-calibrated PTY latency limits.
 LINUX_ONLY = frozenset({
     'session', 'agent', 'agent_reuse', 'agent_fork', 'background_agent',
@@ -34,14 +36,18 @@ def balanced_groups(tests, seconds, count=4):
     return [group for group in groups if group]
 
 
+def shards(tests, seconds, count):
+    return {'include': [
+        {'test': ' '.join(group), 'name': f'group-{index}'}
+        for index, group in enumerate(balanced_groups(tests, seconds, count))
+    ]}
+
+
 def matrices(tests, seconds):
     portable = [test for test in tests if Path(test).stem.removeprefix('test_') not in LINUX_ONLY]
     return {
-        'linux': {'include': [{'test': test, 'name': Path(test).stem} for test in tests]},
-        'macos': {'include': [
-            {'test': ' '.join(group), 'name': f'group-{index}'}
-            for index, group in enumerate(balanced_groups(portable, seconds))
-        ]},
+        'linux': shards(tests, seconds, LINUX_SHARDS),
+        'macos': shards(portable, seconds, MACOS_SHARDS),
     }
 
 
