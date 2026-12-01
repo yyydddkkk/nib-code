@@ -224,17 +224,15 @@ fn modelSelection(app: *App, arg: []const u8) !config.ModelSelection {
     return .{ .provider = app.cfg.name(), .model = first };
 }
 
-/// Saves and applies a service/model choice; a new Session starts when Steps already exist.
 /// `note` replaces the confirmation line's service/model text.
 pub fn select(app: *App, selection: config.ModelSelection, note: ?[]const u8) !void {
+    if (app.turn != null) return app.report(.err, "Turn running · retry command when it ends", .{});
     const gpa = app.gpa;
     const session = app.session;
     const a = app.config_allocator orelse gpa;
-    var cfg = config.saveModel(a, app.io, app.environ, session.options.home, selection) catch |err| {
+    const cfg = config.saveModel(a, app.io, app.environ, session.options.home, app.cfg, selection) catch |err| {
         return app.report(.err, "could not select model: {s} · check provider and context_window", .{@errorName(err)});
     };
-    cfg.thinking = app.cfg.thinking;
-    cfg.reasoning_effort = app.cfg.reasoning_effort;
     app.dropPrediction();
     const fresh = switch (session.switchConfig(cfg)) {
         .updated => false,
