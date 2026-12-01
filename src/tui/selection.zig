@@ -24,6 +24,7 @@ pub const Selection = struct {
 
     pub fn mouse(s: *Selection, m: vaxis.Mouse, screen: *const vaxis.Screen) bool {
         if (screen.width == 0 or screen.height == 0) return false;
+        if (m.button == .right) return m.type == .press and !s.active and s.dragged;
         const p: Point = .{
             .col = @intCast(@min(@max(m.col, 0), screen.width - 1)),
             .row = @intCast(@min(@max(m.row, 0), screen.height - 1)),
@@ -36,17 +37,13 @@ pub const Selection = struct {
         } else if (s.active and m.type == .release and (m.button == .left or m.button == .none)) {
             s.end = p;
             s.active = false;
-            if (!s.dragged) {
-                s.clear();
-                return false;
-            }
-            return true;
+            if (!s.dragged) s.clear();
         }
         return false;
     }
 
     pub fn mouseInHistory(s: *Selection, m: vaxis.Mouse, screen: *const vaxis.Screen, frame: ?history.Frame, entries: []Entry) bool {
-        if (s.active and s.history != null) {
+        if (s.active and s.history != null and (m.button == .left or (m.type == .release and m.button == .none))) {
             if (frame) |f| {
                 const col: u16 = @intCast(@min(@max(m.col, 0), screen.width -| 1));
                 const row: u16 = @intCast(@max(m.row, 0));
@@ -189,6 +186,8 @@ fn mouse(col: i16, row: i16, kind: vaxis.Mouse.Type) vaxis.Mouse {
     return .{ .col = col, .row = row, .button = .left, .mods = .{}, .type = kind };
 }
 
+const right_press: vaxis.Mouse = .{ .col = 0, .row = 0, .button = .right, .mods = .{}, .type = .press };
+
 fn expectText(s: Selection, screen: *vaxis.Screen, expected: []const u8) !void {
     const actual = try s.text(std.testing.allocator, screen);
     defer std.testing.allocator.free(actual);
@@ -234,7 +233,8 @@ test "history selection scrolls both ways and copies offscreen rows including ga
         try std.testing.expect(s.dragged);
         s.highlightHistory(&screen, frame, entries);
         try std.testing.expect(screen.readCell(1, 0).?.style.reverse);
-        try std.testing.expect(s.mouseInHistory(mouse(1, 0, .release), &screen, frame, entries));
+        try std.testing.expect(!s.mouseInHistory(mouse(1, 0, .release), &screen, frame, entries));
+        try std.testing.expect(s.mouseInHistory(right_press, &screen, frame, entries));
         const copied = try s.textInHistory(gpa, &screen, frame, entries);
         defer gpa.free(copied);
         try std.testing.expectEqualStrings("bc\n中x\nend\n\nfo", copied);
@@ -261,7 +261,8 @@ test "history selection clamps the pointer to the body and keeps the start when 
     frame = drawHistory(&screen, entries, .{ .row = 1 });
     s.updateHistory(frame, entries);
     try std.testing.expectEqual(@as(u16, 3), s.history.?.end.row);
-    try std.testing.expect(s.mouseInHistory(mouse(0, 2, .release), &screen, frame, entries));
+    try std.testing.expect(!s.mouseInHistory(mouse(0, 2, .release), &screen, frame, entries));
+    try std.testing.expect(s.mouseInHistory(right_press, &screen, frame, entries));
     const copied = try s.textInHistory(gpa, &screen, frame, entries);
     defer gpa.free(copied);
     try std.testing.expectEqualStrings("1\n2\n3", copied);
@@ -282,20 +283,26 @@ test "history copy spans scratch buffers without losing wrapped text or blank li
     var frame = drawHistory(&screen, entries, .{});
     _ = s.mouseInHistory(mouse(0, 0, .press), &screen, frame, entries);
     frame = drawHistory(&screen, entries, .{ .row = 78 });
-    try std.testing.expect(s.mouseInHistory(mouse(1, 1, .release), &screen, frame, entries));
+    try std.testing.expect(!s.mouseInHistory(mouse(1, 1, .release), &screen, frame, entries));
+    try std.testing.expect(s.mouseInHistory(right_press, &screen, frame, entries));
     const copied = try s.textInHistory(gpa, &screen, frame, entries);
     defer gpa.free(copied);
     try std.testing.expectEqualStrings(std.mem.trimEnd(u8, expected.items, "\n"), copied);
 }
 
-test "selection forward and reverse on one row, click clears" {
+test "left release keeps the selection, right press copies, left click clears" {
     var screen = try testScreen();
     defer screen.deinit(std.testing.allocator);
     for ([_]bool{ false, true }) |reverse| {
         var s: Selection = .{};
         _ = s.mouse(mouse(if (reverse) 2 else 0, 0, .press), &screen);
         _ = s.mouse(mouse(if (reverse) 0 else 2, 0, .drag), &screen);
-        try std.testing.expect(s.mouse(mouse(if (reverse) 0 else 2, 0, .release), &screen));
+        try std.testing.expect(!s.mouse(right_press, &screen));
+        try std.testing.expect(!s.mouse(mouse(if (reverse) 0 else 2, 0, .release), &screen));
+        try std.testing.expect(s.mouse(right_press, &screen));
+        var right_release = right_press;
+        right_release.type = .release;
+        try std.testing.expect(!s.mouse(right_release, &screen));
         try expectText(s, &screen, "abc");
         s.highlight(&screen);
         try std.testing.expect(screen.readCell(0, 0).?.style.reverse);
@@ -303,6 +310,7 @@ test "selection forward and reverse on one row, click clears" {
         s.highlight(&screen);
         _ = s.mouse(mouse(1, 0, .press), &screen);
         try std.testing.expect(!s.mouse(mouse(1, 0, .release), &screen));
+        try std.testing.expect(!s.mouse(right_press, &screen));
         try expectText(s, &screen, "");
     }
 }
@@ -333,7 +341,8 @@ test "selection preserves empty rows and clamps coordinates to the screen" {
     var s: Selection = .{};
     _ = s.mouse(mouse(-10, -10, .press), &screen);
     _ = s.mouse(mouse(100, 100, .drag), &screen);
-    try std.testing.expect(s.mouse(mouse(100, 100, .release), &screen));
+    try std.testing.expect(!s.mouse(mouse(100, 100, .release), &screen));
+    try std.testing.expect(s.mouse(right_press, &screen));
     try expectText(s, &screen, "abc\n\nend");
     s.highlight(&screen);
     for (screen.buf) |cell| try std.testing.expect(cell.style.reverse);
@@ -342,13 +351,14 @@ test "selection preserves empty rows and clamps coordinates to the screen" {
     try std.testing.expect(!s.mouse(mouse(0, 0, .release), &screen));
 }
 
-test "selection reads the screen at release rather than press" {
+test "selection reads the screen at copy rather than drag start" {
     var screen = try testScreen();
     defer screen.deinit(std.testing.allocator);
     var s: Selection = .{};
     _ = s.mouse(mouse(0, 0, .press), &screen);
     _ = s.mouse(mouse(2, 0, .drag), &screen);
-    screen.writeCell(1, 0, .{ .char = .{ .grapheme = "新", .width = 2 } });
     _ = s.mouse(mouse(2, 0, .release), &screen);
+    screen.writeCell(1, 0, .{ .char = .{ .grapheme = "新", .width = 2 } });
+    try std.testing.expect(s.mouse(right_press, &screen));
     try expectText(s, &screen, "a新");
 }

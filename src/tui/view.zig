@@ -520,7 +520,8 @@ test "selection copies displayed blocks at the framed input coordinates" {
     var selection: Selection = .{};
     _ = selection.mouse(.{ .col = 29, .row = 10, .type = .press, .button = .left, .mods = .{} }, &screen);
     _ = selection.mouse(.{ .col = 3, .row = 10, .type = .drag, .button = .left, .mods = .{} }, &screen);
-    try testing.expect(selection.mouse(.{ .col = 3, .row = 10, .type = .release, .button = .left, .mods = .{} }, &screen));
+    try testing.expect(!selection.mouse(.{ .col = 3, .row = 10, .type = .release, .button = .left, .mods = .{} }, &screen));
+    try testing.expect(selection.mouse(.{ .col = 3, .row = 10, .type = .press, .button = .right, .mods = .{} }, &screen));
     const copied = try selection.text(gpa, &screen);
     defer gpa.free(copied);
     try testing.expectEqualStrings("你[Pasted #1 · 6 lines · 1]", copied);
