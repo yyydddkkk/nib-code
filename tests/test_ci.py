@@ -70,7 +70,8 @@ class CiMatrixTest(unittest.TestCase):
         portable = ['tests/test_skills.py', 'tests/test_new.py']
         tests += portable
         matrices = ci.matrices(tests, {})
-        self.assertEqual(flatten(matrices['linux']), tests)
+        self.assertCountEqual(flatten(matrices['linux']), tests)
+        self.assertEqual(len(matrices['linux']['include']), 6)
         self.assertCountEqual(flatten(matrices['macos']), portable)
 
     def test_repository_coverage_is_exactly_once(self):
@@ -78,9 +79,10 @@ class CiMatrixTest(unittest.TestCase):
         seconds = json.loads((ROOT / '.github/ci-e2e-seconds.json').read_text())
         self.assertTrue(all(value > 0 for value in seconds.values()))
         matrices = ci.matrices(tests, seconds)
-        self.assertEqual(flatten(matrices['linux']), tests)
+        self.assertCountEqual(flatten(matrices['linux']), tests)
         portable = [test for test in tests if Path(test).stem.removeprefix('test_') not in ci.LINUX_ONLY]
         self.assertCountEqual(flatten(matrices['macos']), portable)
+        self.assertEqual(len(matrices['linux']['include']), 6)
         self.assertEqual(len(matrices['macos']['include']), 4)
         for matrix in matrices.values():
             names = [entry['name'] for entry in matrix['include']]
@@ -95,6 +97,8 @@ class CiMatrixTest(unittest.TestCase):
             return max(sum(seconds.get(test, ci.DEFAULT_SECONDS) for test in group) for group in groups)
         self.assertLess(longest(ci.balanced_groups(portable, seconds)),
                         longest([portable[index::4] for index in range(4)]))
+        self.assertLess(longest(ci.balanced_groups(tests, seconds, ci.LINUX_SHARDS)),
+                        longest([tests[index::ci.LINUX_SHARDS] for index in range(ci.LINUX_SHARDS)]))
 
     def test_cli_outputs_both_matrices_outside_repository(self):
         with tempfile.TemporaryDirectory() as directory:
