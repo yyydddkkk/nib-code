@@ -49,6 +49,15 @@ def test_history_ignores_incomplete_record(tmp):
     assert history(tmp) == [{"content": "done"}, {"content": "next"}]
 
 
+def test_left_drag_does_not_copy(tmp):
+    reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
+    with terminal_fixture(tmp, reply) as terminal:
+        start = len(terminal.read())
+        terminal.send(mouse(0, 1, 20) + mouse(32, 8, 20) + mouse(0, 8, 20, release=True)
+                      + "after selection")
+        assert b"\x1b]52;c;" not in terminal.wait_frame("after selection")[start:]
+
+
 def test_cross_screen_selection(tmp):
     reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
     with terminal_fixture(tmp, reply) as terminal:
@@ -59,7 +68,8 @@ def test_cross_screen_selection(tmp):
             terminal.send(mouse(0, 1, 20 if reverse else 1)
                           + mouse(64 if reverse else 65, 1, 10) * 8
                           + mouse(32, 8, 1 if reverse else 24)
-                          + mouse(0, 8, 1 if reverse else 24, release=True))
+                          + mouse(0, 8, 1 if reverse else 24, release=True)
+                          + mouse(2, 8, 1 if reverse else 24))
             copied = clipboard(terminal, start)
             lines = re.findall(r"line-(\d{3})", copied)
             numbers = list(map(int, lines))
@@ -84,11 +94,13 @@ def test_background_report_and_user_card(tmp):
             wait_for(lambda: len(terminal.read()) > start, "theme redraw")
             assert terminal.child.poll() is None
         start = len(terminal.read())
-        terminal.send(mouse(0, 3, 1) + mouse(32, 12, 1) + mouse(0, 12, 1, release=True))
+        terminal.send(mouse(0, 3, 1) + mouse(32, 12, 1) + mouse(0, 12, 1, release=True)
+                      + mouse(2, 12, 1))
         copied = clipboard(terminal, start)
         assert copied == "mouse test", repr(copied)
         start = len(terminal.read())
-        terminal.send(mouse(0, 3, 0) + mouse(32, 12, 2) + mouse(0, 12, 2, release=True))
+        terminal.send(mouse(0, 3, 0) + mouse(32, 12, 2) + mouse(0, 12, 2, release=True)
+                      + mouse(2, 12, 2))
         copied = clipboard(terminal, start)
         assert copied == " ▎ mouse test", repr(copied)
 
@@ -267,7 +279,7 @@ def test_simple_mode(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-mouse-") as directory:
-        for test in (test_history_ignores_incomplete_record, test_cross_screen_selection,
+        for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
                      test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
                      test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
