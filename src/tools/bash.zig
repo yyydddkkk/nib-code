@@ -413,13 +413,15 @@ test "bash returns when a silent background job holds stdout" {
 }
 
 test "bash returns once the shell exits although detached daemons keep the output pipe" {
-    const prelude = "sd() { python3 -c 'import os,sys;os.setsid();os.execvp(sys.argv[1],sys.argv[1:])' \"$@\"; }; export -f sd; ";
+    // The foreground helper forks and exits, so the shell never backgrounds a job it can report;
+    // the daemon still inherits the pipe and outlives the shell.
+    const prelude = "dd() { python3 -c 'import os,sys;os.setsid();pid=os.fork();os._exit(0) if pid else os.execvp(sys.argv[1],sys.argv[1:])' \"$@\"; }; export -f dd; ";
     const bodies = [_][]const u8{
-        "sd sh -c 'sleep 29.137' & echo one",
-        "bash -c 'sd sleep 29.137 &'; echo one",
-        "sd sh -c 'sleep 29.137 >/dev/null' 2>&1 & echo one",
-        "(sd sleep 29.137 >/dev/null </dev/null &) ; echo one",
-        "sd sh -c 'exec sleep 29.137 >&2' & echo one",
+        "dd sh -c 'sleep 29.137'; echo one",
+        "bash -c 'dd sleep 29.137'; echo one",
+        "dd sh -c 'sleep 29.137 >/dev/null' 2>&1; echo one",
+        "dd sleep 29.137 >/dev/null </dev/null; echo one",
+        "dd sh -c 'exec sleep 29.137 >&2'; echo one",
     };
     var cases: [bodies.len][]u8 = undefined;
     for (bodies, 0..) |body, i| cases[i] = try std.mem.concat(testing.allocator, u8, &.{ prelude, body });
