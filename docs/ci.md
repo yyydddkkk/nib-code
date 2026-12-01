@@ -10,13 +10,17 @@
 
 Feature-branch pushes do not separately trigger CI. New runs cancel older runs for the same workflow and ref. Use **Actions → CI → Run workflow** or `gh workflow run ci.yml --ref main` to deliberately validate `main` again. These triggers remove the duplicate post-merge suite and the wait for application tests on release-metadata-only PRs; they do not make individual tests faster.
 
-**Merge and direct-push policy.** Wait for a green `CI gate` for the PR revision being merged. Direct application pushes to `main` are not a normal path. If a maintainer approves an exception, push the proposed commit to a separate branch, dispatch full CI there, and verify that it passed on the exact SHA before pushing that SHA to `main`. Without branch protection, this is a maintainer policy, not a technical barrier. To enforce the normal path, configure `main` to require a PR and the `CI gate` check; use that aggregate check instead of any individual unit, build, or e2e checks as required contexts. Repository settings are not managed by this workflow.
+**Merge and direct-push policy.** Wait for a green `CI gate` for the PR revision being merged. Direct application pushes to `main` are not a normal path. If a maintainer approves an exception, push the proposed commit to a separate branch, dispatch full CI there, and verify that it passed on the exact SHA before pushing that SHA to `main`. The repository ruleset for `main` requires a PR and the `CI gate` check; use that aggregate check instead of individual unit, build, or e2e checks. Auto-merge and automatic branch deletion are enabled, so a normal PR can use `gh pr merge --auto --squash`. Repository settings are not managed by this workflow.
 
 ## Release metadata
 
 The classifier compares the PR head to the merge base, and the pinned PR merge result to its base parent. Both diffs must contain only the package `.version` value and its matching `docs/releases/<version>.md` note. All other manifest bytes must be unchanged. The new version has stable `X.Y.Z` syntax, and the UTF-8 note must have matching English and Chinese headings and nonempty sections with a `---` separator. Review the translations in the PR; CI only checks their structure.
 
 Dependency edits, mixed or unknown changes (including notes without a version edit), and unavailable or mismatched comparisons take the full path. A recognized version-only attempt with invalid metadata also takes the full path and fails the gate with a diagnostic; repair the metadata rather than relying on a passing test suite. The workflow is not skipped at the trigger level, so the same gate resolves for both paths.
+
+## Dependency updates
+
+Dependabot updates GitHub Actions versions monthly in one grouped PR; security updates remain separate. Zig dependencies in `build.zig.zon` are not a supported Dependabot ecosystem, so they remain manual.
 
 ## Full validation
 
