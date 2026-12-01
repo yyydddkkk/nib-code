@@ -6,10 +6,11 @@ import threading
 
 
 class Mock:
-    def __init__(self, protocol, custom_run=False, key="fake-provider-key", code=None, models=None, codex=False):
+    def __init__(self, protocol, custom_run=False, key="fake-provider-key", code=None, models=None, codex=False, codex_usage=None):
         self.protocol, self.custom_run, self.key, self.code, self.codex = protocol, custom_run, key, code, codex
         self.searches = []
         self.models = models
+        self.codex_usage = codex_usage
         self.gets = []
         self.requests = []
         self.errors = []
@@ -22,9 +23,13 @@ class Mock:
             def do_GET(self):
                 owner.gets.append((self.path, dict(self.headers)))
                 expected = "/v1/models" if owner.protocol == "anthropic_messages" else "/models"
-                if owner.models is None or self.path.split("?")[0] != expected:
+                if self.path == "/wham/usage" and owner.codex_usage is not None:
+                    payload = owner.codex_usage() if callable(owner.codex_usage) else owner.codex_usage
+                elif self.path.split("?")[0] == expected and owner.models is not None:
+                    payload = {"data": owner.models}
+                else:
                     return self.send_error(404)
-                body = json.dumps({"data": owner.models}).encode()
+                body = json.dumps(payload).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

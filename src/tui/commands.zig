@@ -32,7 +32,7 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .mcp = .{ .group = .view, .args = "[on|off <id>]", .help = "list or enable MCP servers for new sessions" },
     .plugins = .{ .group = .view, .args = "[on|off <name>]", .help = "list or enable plugins for new sessions" },
     .skills = .{ .group = .view, .args = "[on|off <name>]", .help = "list or enable skills for new sessions" },
-    .status = .{ .group = .view, .help = "timing and cache details", .while_busy = true },
+    .status = .{ .group = .view, .help = "timing, cache and Codex usage", .while_busy = true },
     .tasks = .{ .group = .view, .help = "background tasks", .while_busy = true },
     .stop = .{ .args = "<id>", .help = "stop a task; changes may remain", .while_busy = true, .choices = .tasks, .needs_arg = true },
     .help = .{ .group = .view, .help = "commands and keys", .while_busy = true },
@@ -224,17 +224,15 @@ fn modelSelection(app: *App, arg: []const u8) !config.ModelSelection {
     return .{ .provider = app.cfg.name(), .model = first };
 }
 
-/// Saves and applies a service/model choice; a new Session starts when Steps already exist.
 /// `note` replaces the confirmation line's service/model text.
 pub fn select(app: *App, selection: config.ModelSelection, note: ?[]const u8) !void {
+    if (app.turn != null) return app.report(.err, "Turn running · retry command when it ends", .{});
     const gpa = app.gpa;
     const session = app.session;
     const a = app.config_allocator orelse gpa;
-    var cfg = config.saveModel(a, app.io, app.environ, session.options.home, selection) catch |err| {
+    const cfg = config.saveModel(a, app.io, app.environ, session.options.home, app.cfg, selection) catch |err| {
         return app.report(.err, "could not select model: {s} · check provider and context_window", .{@errorName(err)});
     };
-    cfg.thinking = app.cfg.thinking;
-    cfg.reasoning_effort = app.cfg.reasoning_effort;
     app.dropPrediction();
     const fresh = switch (session.switchConfig(cfg)) {
         .updated => false,
@@ -285,7 +283,9 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
                 try std.fmt.allocPrint(arena_a, "{s} · retained session Profile: {s}\n", .{ app.cfg.model, profile })
             else
                 "";
-            try app.report(.info, "Provider {s} · {s} · {s} · effort {s} · context {d}%\n{s}{s}", .{ app.cfg.name(), app.cfg.model, auth.describe(arena_a, app.io, app.cfg), app.cfg.effectiveEffort(), app.context * 100 / @max(app.cfg.context_window, 1), resume_line, if (app.last_summary) |summary| text.details(summary, app.last_turn_runs) else "No completed turn yet." });
+            const credential = auth.current(arena_a, app.io, app.cfg);
+            try app.report(.info, "Provider {s} · {s} · {s} · effort {s} · context {d}%\n{s}{s}", .{ app.cfg.name(), app.cfg.model, auth.describe(arena_a, credential, app.cfg.provider), app.cfg.effectiveEffort(), app.context * 100 / @max(app.cfg.context_window, 1), resume_line, if (app.last_summary) |summary| text.details(summary, app.last_turn_runs) else "No completed turn yet." });
+            if (credential == .codex) try app.requestCodexUsage();
         },
         .plugins => {
             var arena: std.heap.ArenaAllocator = .init(gpa);
