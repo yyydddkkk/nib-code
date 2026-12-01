@@ -51,8 +51,7 @@ const all = [_]Tool{
         .doc =
         \\  // Read requested lines of a UTF-8 file (max 16 MiB) verbatim. offset is 1-based; next_offset is null at EOF.
         \\  // A non-null next_offset means text is only a page. Use edit for targeted changes, or read all pages from line 1 before rewriting.
-        \\  // tail returns the last N lines (1..2000) instead of offset/limit and cannot be combined with them.
-        \\  async read({ path, offset = 1, limit = 2000, tail = 0 }) {}, // → { text, next_offset }
+        \\  async read({ path, offset = 1, limit = 2000, tail = 0 }) {}, // → { text, next_offset }; tail=N reads the last N lines (no offset/limit)
         ,
     },
     .{

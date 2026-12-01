@@ -269,9 +269,9 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         other = tmp / "other"
         other.mkdir()
         ask("no session", "-c", workdir=other, ok=False)
-        ask("one", workdir=other, window="6656")
-        ask("one", "--continue", workdir=other, window="6656")
-        result = ask("two" + " " * 6336, "--continue", workdir=other, window="6656")
+        ask("one", workdir=other, window="6912")
+        ask("one", "--continue", workdir=other, window="6912")
+        result = ask("two" + " " * 6336, "--continue", workdir=other, window="6912")
         assert b"compacted context:" in result.stderr, result.stderr
         compact_log = next(p for p in (tmp / "nib/sessions").glob("[0-9a-f]" * 32 + ".jsonl") if p != log)
         compacted, records = replay(compact_log)
@@ -279,14 +279,14 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         assert len(replacements) == 1
         assert replacements[0]["context_tokens"] <= 3328
         assert compacted[1]["content"].startswith("Earlier session summary:")
-        ask("three", "-c", workdir=other, window="6656")
+        ask("three", "-c", workdir=other, window="6912")
         assert read_requests(requests_path)[-2]["messages"] == compacted + [{"role": "user", "content": "three"}]
 
         large_home = {"NIB_HOME": str(tmp / "large-compact-home")}
-        ask("one", workdir=other, window="6656", overrides=large_home)
-        ask("one", "--continue", workdir=other, window="6656", overrides=large_home)
+        ask("one", workdir=other, window="6912", overrides=large_home)
+        ask("one", "--continue", workdir=other, window="6912", overrides=large_home)
         before = len(read_requests(requests_path))
-        result = ask("output_limit_test", "--continue", workdir=other, window="6656", overrides=large_home)
+        result = ask("output_limit_test", "--continue", workdir=other, window="6912", overrides=large_home)
         requests = read_requests(requests_path)[before:]
         original, summary_request, continuation = requests[:3]
         assert original["has_tools"] == "run" and not summary_request["has_tools"], requests
