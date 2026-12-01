@@ -217,8 +217,10 @@ class ReplayTests(unittest.TestCase):
             'await tools.write({path:"confirmed.txt", content:"created"}); ' + noisy
             + 'await tools.edit({path:"unchanged.txt", old_text:"missing", new_text:"unexpected"});',
             'await tools.write({path:"never.txt", content:"planned"}); const broken = ;',
-            'const results = await Promise.all([0, 7].map(n => tools.bash({command:"exit " + n}))); '
-            'if (results.map(r => r.exit_code).join() !== "0,7") throw Error("exit codes changed"); ' + noisy,
+            'await tools.sleep(0); '
+            'const [passed, failed, late] = await Promise.all([tools.bash({command:"exit 0"}), '
+            'tools.bash({command:"exit 7"}), tools.bash({command:"sleep 5", timeout_ms:100})]); '
+            'if (passed.exit_code !== 0 || failed.exit_code !== 7 || !late.timed_out) throw Error("bad result"); ' + noisy,
             'const r = await tools.bash({command:"sleep 5", timeout_ms:100}); '
             'if (!r.timed_out || r.exit_code !== null) throw Error("timeout changed");',
             'await tools.bash({command:"exit 0"});',
@@ -236,9 +238,12 @@ class ReplayTests(unittest.TestCase):
         self.assertIn("prior effects may repeat", failed)
         self.assertIn("SyntaxError", syntax)
         self.assertNotIn("Confirmed file changes", syntax)
-        self.assertTrue(mixed.startswith("Bash: 2 commands completed; 1 exited nonzero.\n"))
+        mixed_summary = "Bash: 3 commands completed; bash #2 exit 7, bash #3 timed out."
+        self.assertEqual(results[2]["completion_summary"], mixed_summary)
+        self.assertTrue(mixed.startswith(mixed_summary + "\n"))
         self.assertIn("bytes omitted", mixed)
-        self.assertIn("Bash: 1 command completed; 1 timed out.", timeout)
+        self.assertIn("[full output:", mixed)
+        self.assertTrue(timeout.startswith("Bash: 1 command completed; bash #0 timed out.\n"))
         self.assertNotIn("Bash:", zero)
         self.assertEqual((self.cwd / "confirmed.txt").read_text(), "created")
         self.assertEqual(unchanged.read_text(), "original")

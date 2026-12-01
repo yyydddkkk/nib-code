@@ -151,7 +151,7 @@ pub const State = struct {
     pub fn deliver(st: *State, ctx: *c.JSContext, call: *Call) !void {
         st.mark(call, "deliver");
         const result = call.result.?;
-        if (call.bash_completion) |completion| st.bash.add(completion);
+        if (call.bash_completion) |completion| st.bash.add(call.creation_index, completion);
         if (st.host.?.record) |recorder| {
             st.mark(call, "record_begin");
             recorder.settle(call.creation_index, call.name, call.args, result);
