@@ -73,6 +73,7 @@ irm https://raw.githubusercontent.com/yyydddkkk/nib-code/main/install.ps1 | iex
 ```sh
 cd your-project
 nib                          # 交互界面
+nib ask                      # 在 nib > 输入一句，执行完就回到 shell
 nib ask '讲讲这个项目的入口'
 nib -c                       # 继续本目录上次的会话
 ```
@@ -82,6 +83,8 @@ nib -c                       # 继续本目录上次的会话
 Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/provider`、`/model`、`/effort`、`/undo`、`/tasks`、`/skills`、`/status`。`@` 补全文件路径。
 
 `/mcp` 启用 config.toml 中配置的 MCP 服务器。
+
+不带参数的 `nib ask` 从终端读一行，只保留最终回答或错误。执行中，状态在 stderr 的同一行刷新。如果 shell 里没有 `n` 命令，可以用 `alias n='nib ask'` 缩短入口。
 
 项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。
 

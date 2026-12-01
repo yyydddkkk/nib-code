@@ -3,6 +3,7 @@ const windows = @import("builtin").os.tag == .windows;
 const sandbox = @import("sandbox.zig");
 const provider = @import("provider.zig");
 const config = @import("config.zig");
+const ask_prompt = @import("cli/ask_prompt.zig");
 const tui = @import("tui.zig");
 const JsonEvent = @import("session/events.zig").JsonEvent;
 const Session = @import("session.zig").Session;
@@ -116,7 +117,10 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         } else return error.InvalidArguments;
     }
     if (options.continue_latest and options.resume_id != null) return error.ConflictingResumeOptions;
-    if (ask and prompt == null) return error.MissingPrompt;
+    const interactive_ask = ask and prompt == null and !agent_input and !json and try std.Io.File.stdin().isTty(init.io);
+    if (interactive_ask) {
+        prompt = (try ask_prompt.read(init.io, init.arena.allocator())) orelse return;
+    } else if (ask and prompt == null) return error.MissingPrompt;
 
     var client: std.http.Client = .{ .allocator = gpa, .io = init.io };
     defer client.deinit();
@@ -198,7 +202,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
                 }
             }
         };
-        if (!agent_input and std.mem.eql(u8, prompt.?, "-")) {
+        if (!interactive_ask and !agent_input and std.mem.eql(u8, prompt.?, "-")) {
             var input = std.Io.File.stdin().reader(init.io, &.{});
             prompt = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
         }
@@ -220,8 +224,18 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         errdefer if (ask_cancel.load(.acquire)) {
             hook_status = "cancelled";
         };
-        try session.turn(prompt.?, .{ .ctx = &p, .emit = Print.emit }, &ask_cancel, detail);
+        if (interactive_ask) {
+            try ask_prompt.turn(&session, init.environ_map, prompt.?, &ask_cancel, detail);
+        } else {
+            try session.turn(prompt.?, .{ .ctx = &p, .emit = Print.emit }, &ask_cancel, detail);
+        }
         hook_status = "completed";
+        if (interactive_ask) {
+            const text = session.history.items[session.history.items.len - 1].content orelse "";
+            try stdout.writeAll(text);
+            if (text.len != 0 and text[text.len - 1] != '\n') try stdout.writeByte('\n');
+            return stdout.flush();
+        }
         if (json) {
             try JsonEvent.write(.{ .end = .{
                 .text = session.history.items[session.history.items.len - 1].content orelse "",
@@ -248,7 +262,7 @@ const help =
     \\
     \\Usage:
     \\  nib [options]                         Open the TUI
-    \\  nib ask [options] <prompt|->           Ask once; - reads stdin
+    \\  nib ask [options] [prompt|-]           Ask once; prompts on a terminal if omitted
     \\  nib js <code>                         Run sandbox JavaScript
     \\  nib login [service] [--device]        Sign in or store a key; no service lists them
     \\  nib plugin [list|install|uninstall|on|off] Manage extension packages
@@ -294,6 +308,7 @@ fn errorMessage(err: anyerror) []const u8 {
     return switch (err) {
         error.InvalidArguments => "Invalid arguments · run nib --help",
         error.MissingPrompt => "Missing prompt · run nib --help",
+        error.PromptTooLong => "Prompt is too long · use nib ask - for longer input",
         error.AgentSessionParentMismatch => "Cannot continue a session that is not a child of this parent session.",
         error.SessionBusy => "Session is busy in another process; wait for its current task to finish.",
         error.InvalidSessionId => "Session ID must be exactly 32 lowercase hexadecimal characters.",
