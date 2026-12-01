@@ -36,6 +36,13 @@ pub fn main(init: std.process.Init) void {
 
 fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer, json: bool, detail: *?[]u8, failure: *JsonEvent.Failure) !void {
     const gpa = init.gpa;
+    const tool_process = @import("tools/process.zig");
+    if (args.len > 1 and std.mem.eql(u8, args[1], tool_process.helper_command)) {
+        tool_process.helper(init.io, args[2..]) catch |err| {
+            std.debug.print("nib: tool launch: {s}\n", .{@errorName(err)});
+            std.process.exit(126);
+        };
+    }
     if (args.len > 1 and std.mem.eql(u8, args[1], @import("tools/bash/jail.zig").helper_command)) {
         @import("tools/bash/jail.zig").helper(init.io, args[2..]) catch |err| {
             std.debug.print("nib: sandbox: {s}\n", .{@errorName(err)});

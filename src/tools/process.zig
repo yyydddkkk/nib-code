@@ -1,8 +1,29 @@
 const std = @import("std");
-const windows = @import("builtin").os.tag == .windows;
+const builtin = @import("builtin");
+const windows = builtin.os.tag == .windows;
+const detach_tty = builtin.os.tag == .macos or builtin.os.tag == .linux;
 const WindowsJob = @import("windows_job.zig").Job;
 const secrets = @import("secrets.zig");
 const Execution = @import("../sandbox/timing.zig").Execution;
+
+pub const helper_command = "__tool_exec";
+
+pub fn helper(io: std.Io, args: []const []const u8) !noreturn {
+    if (!detach_tty) return error.UnsupportedOs;
+    if (args.len == 0) return error.InvalidArguments;
+    // Zig's Darwin ioctl constants omit TIOCNOTTY (_IO('t', 113)).
+    const tiocnotty = if (builtin.os.tag == .macos) 0x20007471 else std.posix.T.IOCNOTTY;
+    const tty = std.c.open("/dev/tty", .{ .NONBLOCK = true, .CLOEXEC = true });
+    switch (std.posix.errno(tty)) {
+        .SUCCESS => {
+            defer _ = std.c.close(tty);
+            if (std.c.ioctl(tty, tiocnotty) != 0) return error.DetachTerminalFailed;
+        },
+        .NOENT, .NXIO, .NODEV, .NOTTY => {},
+        else => return error.OpenTerminalFailed,
+    }
+    return std.process.replace(io, .{ .argv = args });
+}
 
 pub const Result = struct {
     term: std.process.Child.Term,
@@ -83,6 +104,14 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
         opts.create_no_window = true;
     } else opts.pgid = 0;
     errdefer if (windows) group.kill();
+    var launch = std.heap.ArenaAllocator.init(gpa);
+    defer launch.deinit();
+    // The unit test executable cannot dispatch nib's internal commands.
+    if (detach_tty and !builtin.is_test) {
+        const a = launch.allocator();
+        const executable = try std.process.executablePathAlloc(io, a);
+        opts.argv = try std.mem.concat(a, []const u8, &.{ &.{ executable, helper_command }, opts.argv });
+    }
     if (options.execution) |execution| execution.start_ms_epoch = Execution.now(io);
     var child = try std.process.spawn(io, opts);
     defer child.kill(io);
