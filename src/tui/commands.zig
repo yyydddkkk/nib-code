@@ -9,7 +9,7 @@ const provider = @import("../provider.zig");
 const auth = @import("../auth.zig");
 const providers = @import("providers.zig");
 
-pub const Command = enum { simple, pages, help, new, @"resume", compact, undo, provider, model, effort, fast, copy, reflect, js, tasks, stop, status, skills, mcp, plugins };
+pub const Command = enum { simple, pages, help, new, @"resume", compact, undo, provider, model, effort, fast, copy, reflect, btw, js, tasks, stop, status, skills, mcp, plugins };
 
 pub const Choices = enum { none, models, efforts, sessions, tasks, services };
 
@@ -46,10 +46,11 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .fast = .{ .group = .send, .help = "toggle Codex Fast mode" },
     .copy = .{ .group = .view, .help = "copy last answer", .while_busy = true },
     .reflect = .{ .args = "[focus]", .help = "publish issue drafts" },
+    .btw = .{ .group = .send, .args = "<question>", .help = "ask a separate question without tools", .while_busy = true, .needs_arg = true },
     .js = .{ .group = .send, .args = "<code>", .help = "run JavaScript", .needs_arg = true },
 });
 
-pub const keys = "Enter send · Shift+Enter newline · Esc cancel\n" ++ mode.shortcut ++ " cycle view · Ctrl+O latest details · click a block summary for details\nPgUp/PgDn scroll · ↑ input history · Ctrl+C twice to quit\nCtrl+Y attach clipboard image\nPages: ←/→ browse Turns · ↑/↓ scroll · Esc parks draft · ← on empty input goes back";
+pub const keys = "Enter send · Shift+Enter newline · Esc close side request or cancel Turn\n" ++ mode.shortcut ++ " cycle view · Ctrl+O latest details · click a block summary for details\nPgUp/PgDn scroll · ↑ input history · Ctrl+C twice to quit\nCtrl+Y attach clipboard image\nPages: ←/→ browse Turns · ↑/↓ scroll · Esc parks draft · ← on empty input goes back";
 
 const slash_names = blk: {
     var names: [std.enums.values(Command).len][]const u8 = undefined;
@@ -479,6 +480,7 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
                 app.cfg.reasoning_effort orelse "default",
             });
         },
+        .btw => app.startSideRequest(arg),
         .js => {
             if (arg.len == 0) return app.transcript.add(gpa, .err, "usage: /js <code>");
             try app.transcript.add(gpa, .user, line);

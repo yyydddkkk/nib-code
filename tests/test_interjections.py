@@ -12,6 +12,7 @@ import re
 import select
 import shlex
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -65,6 +66,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(400)
         reply = self.server.replies.get(timeout=5)
         reply.messages = body["messages"]
+        reply.tools = body.get("tools", [])
+        reply.connection = self.connection
         reply.received.set()
         if not reply.release.wait(10):
             return
@@ -377,6 +380,66 @@ def test_escape_restores_draft(tmp):
         wait_for(lambda: finished(home, "resent-final"), "resubmitted restored input")
 
 
+def test_side_request_during_model_wait(tmp):
+    main = Reply("first-main-answer", gated=True)
+    side = Reply("side-answer-start\n\n" + "\n".join(f"side detail {i}" for i in range(24)) + "\n\nside-answer-end")
+    followup = Reply("final-main-answer")
+    with fixture(tmp, [main, side, followup]) as (terminal, home, _):
+        terminal.send("main-question\r")
+        assert main.received.wait(5)
+        terminal.send("/btw side-question\r")
+        assert side.received.wait(5), "side request waited for the main response"
+        assert side.messages == [{"role": "user", "content": "side-question"}], side.messages
+        assert side.tools == []
+        terminal.wait_frame("side-answer-start")
+        terminal.send("\x1b[6~" * 5)
+        terminal.wait_frame("side-answer-end")
+        assert not main.release.is_set()
+        terminal.send("ordinary-interjection\r")
+        wait_queued(terminal, "ordinary-interjection")
+        terminal.send("\x1b")
+        main.release.set()
+        assert followup.received.wait(5), "closing side answer canceled the main Turn"
+        assert users(followup.messages) == ["main-question", "ordinary-interjection"]
+        assert "side-answer" not in json.dumps(followup.messages)
+        terminal.wait_turn(followup.text)
+        assert "side-question" not in json.dumps(history(home))
+        assert "side-answer" not in json.dumps(history(home))
+        assert "Side request" not in "\n".join(screen(terminal.read(), 120, 32))
+
+
+def test_cancel_side_request_during_run(tmp):
+    code, started, release_run = run_code(tmp)
+    main = Reply("starting-main-run", code=code)
+    side = Reply("canceled-side-answer", gated=True)
+    followup = Reply("main-run-finished", gated=True)
+    with fixture(tmp, [main, side, followup]) as (terminal, home, _):
+        terminal.send("run-question\r")
+        wait_for(started.exists, "main Run started")
+        terminal.send("/btw cancel-this-question\r")
+        assert side.received.wait(5), "side request waited for the Run"
+        terminal.wait_frame("Side request · Waiting for model")
+        terminal.send("\x1b")
+
+        def side_disconnected():
+            if not select.select([side.connection], [], [], 0)[0]:
+                return False
+            try:
+                return side.connection.recv(1, socket.MSG_PEEK) == b""
+            except ConnectionResetError:
+                return True
+
+        wait_for(side_disconnected, "Esc closed the side provider connection")
+        release_run.touch()
+        assert followup.received.wait(5), "canceling side request canceled the main Run"
+        assert any("run-result" in (m.get("content") or "") for m in followup.messages if m["role"] == "tool")
+        side.release.set()
+        followup.release.set()
+        terminal.wait_turn(followup.text)
+        assert b"canceled-side-answer" not in terminal.read()
+        assert users(history(home)) == ["run-question"]
+
+
 def test_busy_slash_notice(tmp):
     tmp.mkdir()
     for name, command in (("model", "/model openai/gpt-6.1-terra"),
@@ -437,6 +500,6 @@ def test_bash_has_no_controlling_terminal(tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-interjections-") as directory:
-        for test in (test_reflect_disabled, test_busy_slash_notice, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill, test_bash_has_no_controlling_terminal):
+        for test in (test_reflect_disabled, test_busy_slash_notice, test_side_request_during_model_wait, test_cancel_side_request_during_run, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill, test_bash_has_no_controlling_terminal):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")
