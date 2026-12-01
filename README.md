@@ -68,7 +68,7 @@ For daily development without replacing stable `nib`, [install `nib-dev` from lo
 
 ## Use
 
-`/simple` switches to a quieter reading view. `/pages` shows one Turn at a time, with left/right navigation and a centered prompt. Ctrl+S cycles Normal → Simple → Pages → Normal.
+Ctrl+S or `/simple` toggles between Normal and the quieter Simple view.
 
 Optional sandboxed `after_edit` and `turn_end` commands: [hooks](docs/config.md#hooks).
 

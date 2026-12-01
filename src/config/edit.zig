@@ -1,4 +1,3 @@
-const mode = @import("../tui/mode.zig");
 const std = @import("std");
 const atomic_file = @import("../tools/atomic_file.zig");
 const provider = @import("../provider.zig");
@@ -262,10 +261,6 @@ fn saveSwitch(a: Allocator, io: std.Io, home_path: []const u8, name: []const u8,
 }
 
 pub fn saveSimple(a: Allocator, io: std.Io, home_path: []const u8, simple: bool) !void {
-    return saveUi(a, io, home_path, if (simple) .simple else .normal);
-}
-
-pub fn saveUi(a: Allocator, io: std.Io, home_path: []const u8, ui: mode.Ui) !void {
     const path = try std.fs.path.join(a, &.{ home_path, "config.toml" });
     defer a.free(path);
     const text = try parse_mod.read(a, io, path);
@@ -277,7 +272,7 @@ pub fn saveUi(a: Allocator, io: std.Io, home_path: []const u8, ui: mode.Ui) !voi
     const file = try parse_mod.parse(scratch.allocator(), a, text, path, &detail);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(a);
-    const value = @tagName(ui);
+    const value = if (simple) "simple" else "normal";
     if (file.ui_value) |span| {
         try out.appendSlice(a, text[0..span.start]);
         try out.print(a, "\"{s}\"", .{value});
@@ -586,13 +581,11 @@ test "UI persistence preserves surrounding configuration and rejects invalid val
     var env: Env = .init(a);
     defer env.deinit();
     var detail: ?[]u8 = null;
-    for ([_]mode.Ui{ .simple, .normal, .pages, .simple }) |ui| {
-        try saveUi(a, t.io, root, ui);
+    for ([_]bool{ true, false, true }) |simple| {
+        try saveSimple(a, t.io, root, simple);
         const text = try tmp.dir.readFileAlloc(t.io, "config.toml", a, .limited(10000));
         try t.expect(std.mem.endsWith(u8, text, "# keep\n[codex]\n"));
-        const resolved = try resolve_mod.resolve(a, &env, text, "test", &detail, null);
-        try t.expectEqual(ui == .simple, resolved.simple);
-        try t.expectEqual(ui == .pages, resolved.turn_pages);
+        try t.expectEqual(simple, (try resolve_mod.resolve(a, &env, text, "test", &detail, null)).simple);
     }
     for ([_][]const u8{ "ui = true", "ui = \"bad\"", "ui = \"normal\"\nui = \"simple\"" }) |text| try t.expectError(error.InvalidConfig, parse_mod.parse(a, a, text, "test", &detail));
 }
