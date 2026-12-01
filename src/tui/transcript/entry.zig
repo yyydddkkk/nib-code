@@ -22,7 +22,6 @@ pub const Kind = enum { user, assistant, run, background, info, err, bill, failu
 pub const RunState = enum { running, background, superseded, ok, failed, warning, lost, timed_out, canceled };
 
 pub const Entry = struct {
-    turn_heading: bool = false,
     kind: Kind,
     simple: bool = false,
     gap: u16 = 1,

@@ -3,15 +3,7 @@ const vaxis = @import("vaxis");
 const Entry = @import("../transcript.zig").Entry;
 const Anchor = @import("../viewport.zig").Anchor;
 
-pub const Frame = struct {
-    top: Anchor,
-    window: vaxis.Window,
-    end: usize = std.math.maxInt(usize),
-
-    pub fn limit(f: Frame, len: usize) usize {
-        return @min(f.end, len);
-    }
-};
+pub const Frame = struct { top: Anchor, window: vaxis.Window };
 pub const Position = struct {
     entry: usize,
     row: u16,
@@ -29,9 +21,8 @@ pub fn position(frame: Frame, entries: []Entry, col: u16, row: u16) ?Position {
     const y: u16 = @intCast(frame.window.y_off);
     if (row < y) return null;
     var remaining: u32 = @as(u32, frame.top.row) + @min(row - y, frame.window.height - 1);
-    const end = frame.limit(entries.len);
-    if (frame.top.entry >= end) return null;
-    for (entries[frame.top.entry..end], frame.top.entry..) |*entry, i| {
+    if (frame.top.entry >= entries.len) return null;
+    for (entries[frame.top.entry..], frame.top.entry..) |*entry, i| {
         if (remaining < entry.extent(frame.window)) return .{ .entry = i, .row = @intCast(remaining), .col = col };
         remaining -= entry.extent(frame.window);
     }

@@ -11,159 +11,6 @@ const status = @import("status.zig");
 pub const Frame = @import("selection/history.zig").Frame;
 
 const max_menu_rows = 11;
-const pages = @import("pages.zig");
-const muted: vaxis.Style = .{ .dim = true };
-
-pub fn draftPrompt(win: vaxis.Window, input: *const Editor) pages.Prompt {
-    var max_width: u16 = 0;
-    var lines = std.mem.splitScalar(u8, if (input.text().len == 0) input.ghost else input.text(), '\n');
-    while (lines.next()) |line| max_width = @max(max_width, win.gwidth(line));
-    const limit = @min(76, win.width -| (2 * pages.margin(win.width)));
-    const width = @min(limit, max_width +| 3);
-    const p: pages.Prompt = .{ .x = (win.width - width) / 2, .y = 0, .width = width, .rows = 1 };
-    const rows = @min(@max(1, win.height / 3), input.rows(win.child(.{ .width = p.bodyWidth() })));
-    return .{ .x = p.x, .y = (win.height - rows) / 2, .width = p.width, .rows = rows, .skip = input.top_row };
-}
-
-fn promptBody(win: vaxis.Window, p: pages.Prompt) vaxis.Window {
-    return win.child(.{ .x_off = p.x + @as(u16, if (p.width > 2) 2 else 0), .y_off = p.y, .width = p.bodyWidth(), .height = @min(p.rows, win.height -| p.y) });
-}
-
-fn mark(win: vaxis.Window, p: pages.Prompt, bg: vaxis.Color) void {
-    if (p.width > 2) win.writeCell(p.x, p.y, .{ .char = .{ .grapheme = ">", .width = 1 }, .style = .{ .dim = true, .bg = bg } });
-}
-
-fn headingBackground(s: status.Status) vaxis.Color {
-    return if (s.user_bg != .default) s.user_bg else s.run_hover_bg;
-}
-
-fn shadeHeading(win: vaxis.Window, p: pages.Prompt, bg: vaxis.Color) void {
-    if (bg != .default) win.child(.{ .x_off = p.x, .y_off = p.y - p.pad, .width = p.width, .height = p.rows + p.pad * 2 }).fill(.{
-        .char = .{ .grapheme = " ", .width = 1 },
-        .style = .{ .bg = bg },
-    });
-    mark(win, p, bg);
-}
-
-fn flightBackground(target: vaxis.Color, base: ?[3]u8, tint: f64) vaxis.Color {
-    if (tint <= 0) return .default;
-    if (tint >= 1 or target != .rgb or base == null) return target;
-    var rgb: [3]u8 = undefined;
-    for (&rgb, base.?, target.rgb) |*ch, from, to| {
-        const a: f64 = @floatFromInt(from);
-        ch.* = @intFromFloat(@round(a + (@as(f64, @floatFromInt(to)) - a) * tint));
-    }
-    return .{ .rgb = rgb };
-}
-
-pub fn drawDraft(win: vaxis.Window, input: *Editor, menu: []const commands.Candidate, menu_sel: usize, s: status.Status, text: *status.Text) void {
-    win.clear();
-    win.hideCursor();
-    if (win.width == 0 or win.height == 0) return;
-    const p = draftPrompt(win, input);
-    const placeholder = input.placeholder;
-    input.placeholder = "";
-    defer input.placeholder = placeholder;
-    mark(win, p, .default);
-    input.draw(promptBody(win, p));
-    const below = p.y + p.rows;
-    const menu_y = below +| 1;
-    const layout = menuLayout(menu, menu_sel, @min(max_menu_rows, win.height -| menu_y));
-    if (layout.rows > 0) {
-        drawMenu(win, menu_y, menu, menu_sel, layout, s);
-    } else if (menu_y < win.height) {
-        const label = if (s.signed_out and s.notice == null) "No provider · /provider to sign in" else text.formatWidth(s, false, win.width -| 2);
-        const width = @min(win.gwidth(label), win.width);
-        const row = win.child(.{ .x_off = (win.width - width) / 2, .y_off = menu_y, .height = 1, .width = width });
-        printActivity(row, label, s, text);
-    }
-}
-
-pub const Transition = struct {
-    frame: pages.Flight.Frame,
-    wrap: u16,
-    text: []const u8,
-    base_bg: ?[3]u8,
-};
-
-pub fn drawPage(win: vaxis.Window, all: []Entry, page: pages.Pages.Page, scroll: *Viewport, transition: ?Transition, s: status.Status, text: *status.Text) ?Frame {
-    win.clear();
-    win.hideCursor();
-    if (win.width == 0 or win.height == 0) return null;
-    const edge = pages.margin(win.width);
-    const width = win.width - 2 * edge;
-    var top_row: u16 = 0;
-    var activity_row: ?u16 = null;
-    if (page.heading) |i| {
-        const y = pages.headingRow(win.height);
-        const head = all[i].text.items;
-        const pad = pages.headingPadding(win.height);
-        var p: pages.Prompt = .{ .x = edge, .y = y, .width = width, .rows = @min(win.height - y - pad, @max(1, win.height / 3)), .pad = pad };
-        var body = promptBody(win, p);
-        const measured = body.printSegment(.{ .text = head }, .{ .wrap = .grapheme, .commit = false });
-        p.rows = @min(p.rows, measured.row +| 1);
-        body.height = p.rows;
-        top_row = @min(win.height, y +| p.rows +| pad);
-        if (win.height - top_row >= 2) {
-            activity_row = top_row;
-            top_row += if (win.height >= 10 and win.height - top_row >= 4) @as(u16, 2) else 1;
-        }
-        if (transition) |t| {
-            const moving = t.frame.prompt;
-            const bg = flightBackground(headingBackground(s), t.base_bg, t.frame.tint);
-            shadeHeading(win, moving, bg);
-            var words = promptBody(win, moving);
-            words.width = @min(words.width, t.wrap);
-            if (moving.skip > 0) {
-                words = words.child(.{ .y_off = -@as(i17, moving.skip) });
-                words.parent_y_off = -@as(i17, moving.skip);
-            }
-            _ = words.printSegment(.{ .text = t.text, .style = .{ .bg = bg } }, .{ .wrap = .grapheme });
-            if (!t.frame.reveal or moving.y +| moving.rows +| moving.pad > (activity_row orelse top_row)) return null;
-        } else {
-            const bg = headingBackground(s);
-            shadeHeading(win, p, bg);
-            const heading_style: vaxis.Style = .{ .bold = true, .bg = bg };
-            if (measured.row >= p.rows and p.rows > 0) {
-                if (p.rows > 1) _ = body.child(.{ .height = p.rows - 1 }).printSegment(.{ .text = head, .style = heading_style }, .{ .wrap = .grapheme });
-                _ = body.child(.{ .y_off = p.rows - 1, .height = 1 }).printSegment(.{ .text = "…", .style = .{ .dim = true, .bg = bg } }, .{ .wrap = .none });
-            } else {
-                _ = body.printSegment(.{ .text = head, .style = heading_style }, .{ .wrap = .grapheme });
-            }
-        }
-    } else if (win.height >= 3) {
-        activity_row = 0;
-        top_row = 1;
-    }
-
-    const footer = if (win.height - top_row >= 2) @as(u16, 1) else 0;
-    const body_x = if (width >= 8 and page.heading != null) edge + 2 else edge;
-    const body = win.child(.{ .x_off = body_x, .y_off = top_row, .width = win.width - edge - body_x, .height = win.height - top_row - footer });
-    const entries = all[page.start..page.end];
-    prepareEntries(entries, s.cfg.simple);
-    var local = scroll.*;
-    if (local.top) |*top| top.entry -|= page.start;
-    var top = local.layout(entries, body);
-    local.observe(s.revision, scroll.top != null);
-    if (local.top) |*at| at.entry += page.start;
-    scroll.* = local;
-    drawBody(win, body, entries, top, page.start, s);
-    top.entry += page.start;
-
-    if (activity_row) |row| {
-        const status_w = win.width - edge - body_x;
-        var activity = s;
-        activity.new_output = local.new_output;
-        const label = text.formatWidth(activity, local.top != null, status_w);
-        printActivity(win.child(.{ .x_off = body_x, .y_off = row, .width = status_w, .height = 1 }), label, activity, text);
-    }
-    if (footer != 0) {
-        const index = if (page.count == 0) "" else std.fmt.bufPrint(&text.page_index, "{d:0>2} / {d:0>2}", .{ page.index + 1, page.count }) catch "";
-        const index_w = if (index.len + 2 < width) win.gwidth(index) else 0;
-        if (index_w > 0) printFitted(win.child(.{ .x_off = win.width - edge - index_w, .y_off = win.height - 1, .width = index_w, .height = 1 }), index, muted);
-    }
-    return .{ .top = top, .window = body, .end = page.end };
-}
 
 pub fn draw(win: vaxis.Window, entries: []Entry, input: *Editor, scroll: *Viewport, menu: []const commands.Candidate, menu_sel: usize, s: status.Status, text: *status.Text) void {
     _ = drawFrame(win, entries, input, scroll, menu, menu_sel, s, text);
@@ -203,7 +50,7 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         scroll.observe(s.revision, saved_scroll.top != null);
         activity_status.new_output = scroll.new_output;
     }
-    drawBody(win, body, entries, top, 0, s);
+    drawBody(win, body, entries, top, s);
 
     if (s.signed_out and entries.len == 0 and body_h > 0) {
         _ = body.printSegment(.{ .text = "No provider · /provider to sign in", .style = .{ .dim = true } }, .{ .wrap = .none });
@@ -267,7 +114,7 @@ fn prepareEntries(entries: []Entry, simple: bool) void {
     }
 }
 
-fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, start: usize, s: status.Status) void {
+fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
     const body_h = body.height;
     var y: i32 = -@as(i32, top.row);
     for (entries[top.entry..], top.entry..) |*e, index| {
@@ -276,7 +123,7 @@ fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @impor
         e.code_bg = s.code_bg;
         const h = e.height(body);
         if (y + h > 0) _ = e.print(body.child(.{ .y_off = @intCast(y), .height = h }), true);
-        if (s.hovered == index + start) {
+        if (s.hovered == index) {
             const control_hit = e.control(body, s.hovered_row orelse 0);
             const first = if (control_hit) |c| c.first else 0;
             const rows = if (control_hit) |c| c.rows else 0;
@@ -440,79 +287,6 @@ test "activity orbit stays in place when the text changes to a warning" {
             const yellow: vaxis.Color = .{ .index = 3 };
             try testing.expectEqual(yellow, screen.readCell(3, 0).?.style.fg);
         }
-    }
-}
-
-test "Pages frames preserve the draft, moving heading and turn boundary at common widths" {
-    const gpa = testing.allocator;
-    for ([_]u16{ 60, 120, 160 }) |cols| {
-        var screen = try vaxis.Screen.init(gpa, .{ .cols = cols, .rows = 24, .x_pixel = 0, .y_pixel = 0 });
-        defer screen.deinit(gpa);
-        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = cols, .height = 24, .screen = &screen };
-        var editor: Editor = .{};
-        defer editor.deinit(gpa);
-        var text: status.Text = .{};
-        const tint: vaxis.Color = .{ .rgb = .{ 25, 28, 32 } };
-        const s: status.Status = .{ .cfg = mock_cfg, .user_bg = tint };
-        const question = "Where does it wait?\nCheck the caller, too.";
-        try editor.replace(gpa, question);
-        drawDraft(win, &editor, &.{}, 0, s, &text);
-        const from = draftPrompt(win, &editor);
-        try testing.expect(screen.cursor_vis);
-        try testing.expectEqualStrings(">", screen.readCell(from.x, from.y).?.char.grapheme);
-
-        var t: Transcript = .{};
-        defer t.deinit(gpa);
-        try t.add(gpa, .user, question);
-        try t.add(gpa, .assistant, "First page only.");
-        try t.add(gpa, .user, "Different question");
-        try t.add(gpa, .assistant, "Second page only.");
-        const page: pages.Pages.Page = .{ .heading = 0, .start = 1, .end = 2, .count = 2 };
-        var scroll: Viewport = .{};
-        const at: std.Io.Clock.Timestamp = .now(testing.io, .awake);
-        const f: pages.Flight = .{ .from = from, .at = at, .cols = cols, .rows = 24 };
-        const base = [3]u8{ 10, 10, 10 };
-        const start = f.sample(at, cols, 24).?;
-        try testing.expectEqual(null, drawPage(win, t.entries.items, page, &scroll, .{ .frame = start, .wrap = from.bodyWidth(), .text = question, .base_bg = base }, s, &text));
-        try testing.expect(!screen.cursor_vis);
-        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(from.x, from.y).?.style.bg);
-        try testing.expect(!screen.readCell(from.x + 2, from.y).?.style.bold);
-
-        const middle = f.sample(at.addDuration(.{ .clock = .awake, .raw = .fromMilliseconds(140) }), cols, 24).?;
-        const mid = middle.prompt;
-        try testing.expectEqual(null, drawPage(win, t.entries.items, page, &scroll, .{ .frame = middle, .wrap = from.bodyWidth(), .text = question, .base_bg = base }, s, &text));
-        try testing.expectEqualStrings(">", screen.readCell(mid.x, mid.y).?.char.grapheme);
-        try testing.expectEqualStrings("C", screen.readCell(mid.x + 2, mid.y + 1).?.char.grapheme);
-        const blended = flightBackground(tint, base, middle.tint);
-        try testing.expect(blended.rgb[0] > base[0] and blended.rgb[0] < tint.rgb[0]);
-        try testing.expectEqualDeep(blended, screen.readCell(mid.x + mid.width - 1, mid.y + mid.rows - 1).?.style.bg);
-        try testing.expectEqualDeep(blended, screen.readCell(mid.x, mid.y - 1).?.style.bg);
-        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(mid.x, mid.y + mid.rows + 1).?.style.bg);
-
-        const landing = f.sample(at.addDuration(.{ .clock = .awake, .raw = .fromMilliseconds(200) }), cols, 24).?;
-        const near = drawPage(win, t.entries.items, page, &scroll, .{ .frame = landing, .wrap = from.bodyWidth(), .text = question, .base_bg = base }, s, &text).?;
-        try testing.expectEqualStrings("F", screen.readCell(@intCast(near.window.x_off), @intCast(near.window.y_off)).?.char.grapheme);
-
-        const frame = drawPage(win, t.entries.items, page, &scroll, null, s, &text).?;
-        const visible = try snapshot(gpa, &screen);
-        defer gpa.free(visible);
-        try testing.expect(std.mem.indexOf(u8, visible, "First page only.") != null);
-        try testing.expect(std.mem.indexOf(u8, visible, "Second page only.") == null);
-        const edge = pages.margin(cols);
-        try testing.expectEqualStrings(">", screen.readCell(edge, 2).?.char.grapheme);
-        for (1..5) |row| try testing.expectEqualDeep(tint, screen.readCell(cols - edge - 1, @intCast(row)).?.style.bg);
-        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(edge, 5).?.style.bg);
-        try testing.expect(std.mem.indexOf(u8, visible, "─") == null);
-        const history = @import("selection/history.zig");
-        try testing.expectEqual(@as(i17, 7), frame.window.y_off);
-        try testing.expectEqual(null, history.position(frame, t.entries.items, 4, 1));
-        try testing.expectEqual(@as(usize, 1), history.position(frame, t.entries.items, 4, @intCast(frame.window.y_off)).?.entry);
-        try testing.expectEqual(null, history.position(frame, t.entries.items, 4, @intCast(frame.window.y_off + 3)));
-
-        _ = drawPage(win, t.entries.items, .{ .heading = 2, .start = 3, .end = 4, .count = 2, .index = 1 }, &scroll, null, s, &text);
-        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(edge, 0).?.style.bg);
-        for (1..4) |row| try testing.expectEqualDeep(tint, screen.readCell(edge, @intCast(row)).?.style.bg);
-        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(edge, 4).?.style.bg);
     }
 }
 

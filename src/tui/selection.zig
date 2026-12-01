@@ -70,11 +70,11 @@ pub const Selection = struct {
     }
 
     fn updateEnd(s: *Selection, frame: history.Frame, entries: []Entry, col: u16, row: u16) void {
-        const end = frame.limit(entries.len);
-        if (frame.top.entry >= end) return;
+        if (frame.top.entry >= entries.len) return;
+        const last = entries.len - 1;
         const p = history.position(frame, entries, col, @max(row, @as(u16, @intCast(frame.window.y_off)))) orelse history.Position{
-            .entry = end - 1,
-            .row = entries[end - 1].height(frame.window),
+            .entry = last,
+            .row = entries[last].height(frame.window),
             .col = col,
         };
         s.history.?.end = p;
