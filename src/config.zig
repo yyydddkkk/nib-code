@@ -28,7 +28,6 @@ pub const savePlugin = edit_mod.savePlugin;
 pub const saveMcp = edit_mod.saveMcp;
 pub const saveSkill = edit_mod.saveSkill;
 pub const saveSimple = edit_mod.saveSimple;
-pub const saveUi = edit_mod.saveUi;
 
 pub fn userHome(env: *const Env) ?[]const u8 {
     return if (@import("builtin").os.tag == .windows) env.get("USERPROFILE") orelse env.get("HOME") else env.get("HOME");
