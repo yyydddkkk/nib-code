@@ -476,7 +476,7 @@ test "legacy chat_completions keeps its identity and ordered keys when switching
     const switched = try saveModel(a, t.io, &env, root, .{ .provider = "chat_completions", .model = null });
     try t.expectEqual(provider.Id.chat_completions, switched.provider);
     try t.expectEqualStrings("legacy-env", switched.api_key);
-    try t.expectEqualStrings("key from NIB_API_KEY", auth.describe(a, t.io, switched));
+    try t.expectEqualStrings("key from NIB_API_KEY", auth.describe(a, auth.current(a, t.io, switched), switched.provider));
     const removed = try auth.signOut(a, t.io, &env, root, "chat_completions");
     try t.expect(removed.removed);
     try t.expectEqualStrings("NIB_API_KEY", removed.env_name.?);
@@ -489,7 +489,7 @@ test "legacy chat_completions keeps its identity and ordered keys when switching
     const fallback = try resolve_mod.load(a, t.io, &env, root, &detail);
     try t.expectEqual(provider.Id.chat_completions, fallback.provider);
     try t.expectEqualStrings("deepseek-env", fallback.api_key);
-    try t.expectEqualStrings("key from DEEPSEEK_API_KEY", auth.describe(a, t.io, fallback));
+    try t.expectEqualStrings("key from DEEPSEEK_API_KEY", auth.describe(a, auth.current(a, t.io, fallback), fallback.provider));
 }
 
 test "adding an endpoint appends one section and validates ids" {
