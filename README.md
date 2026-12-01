@@ -74,7 +74,8 @@ Optional sandboxed `after_edit` and `turn_end` commands: [hooks](docs/config.md#
 
 ```sh
 cd your-project
-nib                          # interactive
+nib                          # interactive TUI
+nib ask                      # type one request at nib >, then return to the shell
 nib ask 'explain the entry points'
 nib -c                       # continue the last session here
 ```
@@ -86,6 +87,8 @@ Enter sends, Shift+Enter adds a line, Esc cancels. Type `/` for commands: `/prov
 Use `/btw <question>` to ask a separate, tool-free question while a Turn runs. Esc closes the side panel without interrupting the Turn.
 
 `/mcp` turns on MCP servers from config.toml. [Plugins](docs/plugins.md) bundle skills, commands and MCP servers: `nib plugin install <path-or-git-url>`, then `/plugins on <name>`. Installed plugins are off by default.
+
+With no prompt argument, `nib ask` reads one line from a terminal and prints only the final answer or error. A temporary status line updates on stderr while it works. If your shell has no `n` command, `alias n='nib ask'` gives you a shorter entry point.
 
 Project conventions go in `AGENTS.md`; personal ones in `~/.nib/AGENTS.md`.
 

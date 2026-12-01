@@ -11,6 +11,22 @@ pub const Save = struct {
     write: bool = true,
 };
 
+test "completion summary lists the first four Bash failures by call index, not settlement order" {
+    const t = std.testing;
+    var outcome: sandbox.Outcome = .{ .ok = true, .text = @constCast("undefined"), .logs = @constCast("") };
+    outcome.bash.add(8, .{ .exit_code = 3, .timed_out = false });
+    outcome.bash.add(4, .{ .exit_code = null, .timed_out = true });
+    outcome.bash.add(9, .{ .exit_code = 0, .timed_out = false });
+    outcome.bash.add(6, .{ .exit_code = 5, .timed_out = false });
+    outcome.bash.add(2, .{ .exit_code = 7, .timed_out = false });
+    outcome.bash.add(1, .{ .exit_code = null, .timed_out = true });
+    outcome.bash.add(7, .{ .exit_code = 255, .timed_out = false });
+    outcome.bash.add(10, .{ .exit_code = null, .timed_out = false });
+    const summary = (try completionSummary(t.allocator, outcome, &.{})).?;
+    defer t.allocator.free(summary);
+    try t.expectEqualStrings("Bash: 8 commands completed; bash #1 timed out, bash #2 exit 7, bash #4 timed out, bash #6 exit 5, 2 more.", summary);
+}
+
 test "completion summary bounds tracked paths and masks credentials before rendering" {
     const t = std.testing;
     var changes: [6]@import("../tools/diff.zig").Change = @splat(.{
@@ -136,10 +152,18 @@ pub fn completionSummary(a: std.mem.Allocator, o: sandbox.Outcome, changes: []co
     defer out.deinit();
     const w = &out.writer;
     const bash = o.bash;
-    if (bash.nonzero != 0 or bash.timed_out != 0) {
-        try w.print("Bash: {d} {s} completed", .{ bash.completed, if (bash.completed == 1) "command" else "commands" });
-        if (bash.nonzero != 0) try w.print("; {d} exited nonzero", .{bash.nonzero});
-        if (bash.timed_out != 0) try w.print("; {d} timed out", .{bash.timed_out});
+    if (bash.failed != 0) {
+        try w.print("Bash: {d} {s} completed; ", .{ bash.completed, if (bash.completed == 1) "command" else "commands" });
+        const failures = bash.shownFailures();
+        for (failures, 0..) |failure, i| {
+            if (i != 0) try w.writeAll(", ");
+            try w.print("bash #{d}", .{failure.call_index});
+            switch (failure.outcome) {
+                .exit_code => |code| try w.print(" exit {d}", .{code}),
+                .timed_out => try w.writeAll(" timed out"),
+            }
+        }
+        if (bash.failed > failures.len) try w.print(", {d} more", .{bash.failed - failures.len});
         try w.writeByte('.');
     }
     if (!o.ok and changes.len != 0) {

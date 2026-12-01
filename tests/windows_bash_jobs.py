@@ -143,9 +143,9 @@ def check(argv, cwd, env, resume):
                     assert run['ok'], (case, run)
                     lines = run['output'].splitlines()
                     if case == 'exit':
-                        assert lines.pop(0) == 'Bash: 1 command completed; 1 exited nonzero.', run
+                        assert lines.pop(0) == 'Bash: 1 command completed; bash #0 exit 7.', run
                     elif case == 'timeout':
-                        assert lines.pop(0) == 'Bash: 1 command completed; 1 timed out.', run
+                        assert lines.pop(0) == 'Bash: 1 command completed; bash #0 timed out.', run
                     result = json.loads(lines[0])
                     if case == 'exit':
                         assert result['exit_code'] == 7, result

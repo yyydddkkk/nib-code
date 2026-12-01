@@ -77,10 +77,7 @@ pub fn bash(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
     const result = try execute(t, gpa, a.value.command, cwd, a.value.timeoutMs(), t.cancelFlag(), null, null, &outcome);
     if (outcome == .reported) {
         const status = outcome.reported;
-        sandbox.bash_completion = if (status.elapsed_ms != null) .timed_out else if (status.exit_code) |code|
-            (if (code == 0) .zero else .nonzero)
-        else
-            .terminated;
+        sandbox.bash_completion = .{ .exit_code = status.exit_code, .timed_out = status.elapsed_ms != null };
     }
     return result;
 }
