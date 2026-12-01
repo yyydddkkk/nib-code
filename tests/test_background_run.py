@@ -234,8 +234,8 @@ class BackgroundRunTests(unittest.TestCase):
         self.thread.join()
         self.tmp.cleanup()
 
-    def config(self, extra=""):
-        (self.home / "config.toml").write_text("[limits]\nrun_background_after_ms = 50\n" + extra)
+    def config(self, extra="", background_after_ms=50):
+        (self.home / "config.toml").write_text(f"[limits]\nrun_background_after_ms = {background_after_ms}\n" + extra)
 
     def launch(self, *args):
         return subprocess.Popen([str(BIN), "ask", "--json", "initial", *args], cwd=self.cwd,
@@ -655,12 +655,17 @@ class BackgroundRunTests(unittest.TestCase):
         raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
         (self.cwd / "fixture.txt").write_text(raw)
         self.env["NIB_TUNE"] = "delivery=tool"
+        # Keep this Run in the foreground: the result file must be written before ask exits.
+        self.config(background_after_ms=30000)
         for mode in ("0", "7", "timeout"):
             with self.subTest(mode=mode):
                 self.server.case = f"bash-metadata-{mode}"
                 self.server.requests.clear()
+                (self.cwd / "wait-result.json").unlink(missing_ok=True)
                 events, rows, _ = self.finish(self.launch())
-                result = json.loads((self.cwd / "wait-result.json").read_text())
+                path = self.cwd / "wait-result.json"
+                self.assertTrue(path.exists(), f"mode {mode} did not write {path}")
+                result = json.loads(path.read_text())
                 self.assertEqual((result["kind"], result["ok"]), ("bash", mode == "0"))
                 bash = result["bash"]
                 self.assertIs(bash["timed_out"], mode == "timeout")
