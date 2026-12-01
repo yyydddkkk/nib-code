@@ -101,9 +101,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             'await tools.sleep(200); ' + noisy
                             + 'await tools.edit({path:"fixture.txt", old_text:"absent", new_text:"unexpected"})')
                 else:
-                    code = ('const result = await Promise.all(["exit 0", "sleep .2; exit 7"]'
-                            '.map(command => tools.bash({command}))); '
-                            'if (result.map(r => r.exit_code).join() !== "0,7") throw Error("bad result"); ' + noisy)
+                    code = ('await tools.sleep(0); '
+                            'const [passed, failed, late] = await Promise.all([tools.bash({command:"exit 0"}), '
+                            'tools.bash({command:"exit 7"}), tools.bash({command:"sleep 5", timeout_ms:500})]); '
+                            'if (passed.exit_code !== 0 || failed.exit_code !== 7 || !late.timed_out) throw Error("bad result"); '
+                            + noisy)
             elif index == 1:
                 code = "await tools.wait(['r1'])"
         elif case in ("fold-failure", "wait-failure"):
@@ -778,7 +780,7 @@ class BackgroundRunTests(unittest.TestCase):
         (self.cwd / "fixture.txt").write_text("original")
         for case, ok, summary in (
             ("summary-changes", False, 'Confirmed file changes (write/edit):\n- created "confirmed.txt"'),
-            ("summary-bash", True, "Bash: 2 commands completed; 1 exited nonzero."),
+            ("summary-bash", True, "Bash: 3 commands completed; bash #2 exit 7, bash #3 timed out."),
         ):
             with self.subTest(case=case):
                 self.server.case = case
@@ -836,7 +838,7 @@ class BackgroundRunTests(unittest.TestCase):
         result = self.results(rows)[0]
         self.assertTrue(result["background_ok"])  # The Run inspected the timed-out command and completed.
         summary, payload = result["background_run"]["output"].split("\n", 1)
-        self.assertEqual(summary, "Bash: 1 command completed; 1 timed out.")
+        self.assertEqual(summary, "Bash: 1 command completed; bash #0 timed out.")
         payload = json.loads(payload.removeprefix("result: "))
         self.assertIs(payload["timed_out"], True)
         self.assertGreaterEqual(payload["elapsed_ms"], 500)

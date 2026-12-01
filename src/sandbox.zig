@@ -52,21 +52,36 @@ pub const ToolResult = union(enum) {
 // Tool workers publish session-owned IDs without changing the JavaScript return value.
 pub threadlocal var tool_identity: struct { id: ?[]const u8 = null, background: bool = false } = .{};
 
-pub const BashCompletion = enum { zero, nonzero, timed_out, terminated };
+pub const BashCompletion = struct { exit_code: ?u8, timed_out: bool };
 pub threadlocal var bash_completion: ?BashCompletion = null;
 
 pub const BashTally = struct {
     completed: usize = 0,
-    nonzero: usize = 0,
-    timed_out: usize = 0,
+    failed: usize = 0,
+    earliest: [4]Failure = undefined,
 
-    pub fn add(tally: *BashTally, completion: BashCompletion) void {
+    const Failure = struct {
+        call_index: usize,
+        outcome: union(enum) { exit_code: u8, timed_out },
+    };
+
+    pub fn add(tally: *BashTally, index: usize, completion: BashCompletion) void {
         tally.completed += 1;
-        switch (completion) {
-            .nonzero => tally.nonzero += 1,
-            .timed_out => tally.timed_out += 1,
-            .zero, .terminated => {},
+        const outcome: @FieldType(Failure, "outcome") = if (completion.timed_out) .timed_out else if (completion.exit_code) |code|
+            if (code != 0) .{ .exit_code = code } else return
+        else
+            return;
+
+        var at = tally.shownFailures().len;
+        tally.failed += 1;
+        while (at > 0 and tally.earliest[at - 1].call_index > index) : (at -= 1) {
+            if (at < tally.earliest.len) tally.earliest[at] = tally.earliest[at - 1];
         }
+        if (at < tally.earliest.len) tally.earliest[at] = .{ .call_index = index, .outcome = outcome };
+    }
+
+    pub fn shownFailures(tally: *const BashTally) []const Failure {
+        return tally.earliest[0..@min(tally.failed, tally.earliest.len)];
     }
 };
 

@@ -81,7 +81,7 @@ This is accidental-disclosure protection, not a security boundary. It does not r
 
 Foreground and automatic background Runs reserve display space for observed exceptions to an otherwise quiet completion:
 
-- For settled `tools.bash` calls, nonzero exits and timeouts are counted separately. A successful JavaScript Run still reports `ok: true`; shell results are unchanged. Pending or superseded calls and separately delivered background Bash jobs do not count.
+- For settled `tools.bash` calls, show up to four nonzero exits or timeouts in call order (`bash #1 exit 7`, `bash #2 timed out`) and count any remaining exceptions. The zero-based index counts all tools in the Run, as in interruption summaries. A successful JavaScript Run still reports `ok: true`; shell results are unchanged. Pending or superseded calls and separately delivered background Bash jobs do not count.
 - For a failed Run, a short, masked list shows confirmed file changes tracked from `tools.write` and `tools.edit`. A syntax error does not execute any tools. This list does not account for side effects from Bash, MCP, or other tools; rerunning executes from the beginning and may repeat prior effects.
 
 The summary is outside the clipped console/result body but shares its display budget. Full-output references and raw tool results are unchanged.
