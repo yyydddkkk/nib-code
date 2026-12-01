@@ -140,6 +140,14 @@ pub const Config = struct {
         return cfg.custom_provider orelse @tagName(cfg.provider);
     }
 
+    pub fn sameService(cfg: Config, other: Config) bool {
+        return cfg.provider == other.provider and std.mem.eql(u8, cfg.name(), other.name());
+    }
+
+    pub fn sameModel(cfg: Config, other: Config) bool {
+        return cfg.sameService(other) and std.mem.eql(u8, cfg.model, other.model);
+    }
+
     pub fn protocol(cfg: Config) Protocol {
         return if (cfg.provider == .custom) cfg.custom_protocol else definition(cfg.provider).protocol;
     }

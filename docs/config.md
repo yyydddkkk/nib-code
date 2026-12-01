@@ -23,7 +23,7 @@ New Sessions assemble system from base instructions, `$NIB_HOME/AGENTS.md`, then
 
 ## `config.toml`
 
-Prefer TUI `/provider` for services (including `Add endpoint…`, which appends a `[providers.<id>]` section) and `/model` for models, atomically saving to `config.toml` and starting new Sessions when Steps exist. Direct file/environment edits remain alternatives; NIB_PROVIDER/NIB_MODEL override saved values at startup. Syntax, credential filtering, Session semantics: [providers.md](providers.md).
+Prefer TUI `/provider` for services (including `Add endpoint…`, which appends a `[providers.<id>]` section) and `/model` for models, atomically saving to `config.toml`. Model switches within a service keep the Session; switching services starts a new Session when Steps exist. Direct file/environment edits remain alternatives; NIB_PROVIDER/NIB_MODEL override saved values at startup. Syntax, credential filtering, Session semantics: [providers.md](providers.md).
 
 ```toml
 # Optional top-level keys
@@ -209,6 +209,7 @@ TUI Run summaries and logs record the effort of the request that produced them; 
 - TUI `/effort` queries current request settings without writing.
 - TUI `/effort high` switches while idle for later Turns, atomically saving top-level effort only, preserving other lines/comments without serializing environment/effective configuration wholesale.
 - TUI `/effort default` clears process thinking/effort and removes file top-level effort, preserving the rest. Next startup follows normal precedence; environment may override again.
+- Selecting a different service or model applies the same reset and removes the saved effort in the same write as the model selection. Reselecting the current service and model leaves effort unchanged.
 
 Children inherit effective configuration; summaries use independent minimum reasoning. Resume uses current launch settings within provider/Codex-model boundaries; [codex.md](codex.md).
 
