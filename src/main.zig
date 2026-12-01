@@ -265,7 +265,7 @@ const help =
     \\  --json                Stream NDJSON events (ask only)
     \\
     \\TUI: Enter sends · Shift+Enter adds a line · Esc cancels · Ctrl+O opens latest details · click a Run
-    \\Type / for commands, /help for keys, /status for timing and cache details.
+    \\Type / for commands, /help for keys, /status for timing, cache and Codex usage.
     \\First run: nib, then /provider to sign in; /model picks a model.
     \\Setup: see README.md and docs/config.md.
     \\

@@ -6,7 +6,7 @@ Other API-key/custom services: [providers.md](providers.md). Codex adds ChatGPT 
 
 Run `nib`, then `/provider` and choose Codex; or `nib login codex`. nib opens the browser (`open` on macOS, `xdg-open` on Linux) and waits on `127.0.0.1:1455` for the callback (`Waiting for ChatGPT sign-in · Esc cancels`). Without a display, over SSH, or when the browser or port is unavailable it uses device-code login instead: the TUI prints `Open <url> and enter code <code>`; `nib login codex --device` forces it. Success prints `Codex · signed in · <plan>`.
 
-The flow is the Codex CLI's (public client id, PKCE, `https://auth.openai.com`; [ADR 0022](adr/0022-provider-sign-in.md)). Tokens go to `$NIB_HOME/auth.json` (mode 0600). If you're already signed in to the Codex CLI with file-backed credentials, nib can use that login on first launch with no setup. It reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`) in place without copying it, and nib's own login takes precedence when both exist. `/provider` marks the shared login as `signed in via Codex CLI`. `/provider logout codex` removes only nib's tokens. No telemetry; the only calls are the sign-in, refresh and model requests.
+The flow is the Codex CLI's (public client id, PKCE, `https://auth.openai.com`; [ADR 0022](adr/0022-provider-sign-in.md)). Tokens go to `$NIB_HOME/auth.json` (mode 0600). If you're already signed in to the Codex CLI with file-backed credentials, nib can use that login on first launch with no setup. It reads `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`) in place without copying it, and nib's own login takes precedence when both exist. `/provider` marks the shared login as `signed in via Codex CLI`. `/provider logout codex` removes only nib's tokens. No telemetry.
 
 ```sh
 nib
@@ -64,6 +64,10 @@ TUI `/effort` queries, `/effort high` switches; status shows requested effort.
 TUI switches only while idle, affecting later Turns and children. `/effort <level>` atomically updates only top-level effort in `$NIB_HOME/config.toml`, preserving lines/comments; /effort default deletes it. CLI does not persist. CLI > environment > file > defaults; resume uses launch configuration. Summaries retain independent minimum reasoning.
 
 NIB_THINKING=on defaults medium; NIB_REASONING_EFFORT explicitly selects supported levels. off overrides effort: none where disableable, minimum low for sol/astra. Without environment overrides use file effort, otherwise server defaults.
+
+## Checking remaining usage
+
+With Codex selected and signed in, `/status` also shows the percentage left in the Codex account's standard usage windows (typically 5 hours and one week), with reset times in UTC when available. It checks `GET /wham/usage` on the configured Codex backend using the existing login, without sending a model request or changing the credentials. If the lookup fails, `/status` still shows the local details and reports `Codex usage unavailable`.
 
 ## Effort and prompt caching
 
