@@ -17,8 +17,8 @@ catches a failed child's error. "delegate_progress" runs two children through th
 writes its pid to PATH and sleeps. "child probe" answers without a Run. A /reflect request answers with two
 issue drafts, one carrying a fake credential. "interrupt me" streams
 partial text, then stalls for a second; "interrupt stalled" stalls for 30 seconds. "edit_test" writes and
-edits files. "fetch_test" fetches GET /redirect (to /page) and
-/slow (3 s) with a short timeout; GET serves those pages.
+edits files. "fetch_test" fetches GET /redirect (to /page), /slow (3 s) with a
+short timeout, and /large-json past the text cap; GET serves those pages.
 Child Runs report the exposed tools, allowing depth-limit checks.
 Each request is logged to LOGFILE as one JSON line, with a monotonic received time."""
 from mock_http import ThreadingHTTPServer
@@ -34,6 +34,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == '/large':
             body = b'x' * (1024 * 1024 + 10)
             self.send_response(200); self.send_header('content-type','text/plain'); self.send_header('content-length',str(len(body))); self.end_headers()
+            try: self.wfile.write(body)
+            except OSError: pass
+            return
+        if self.path == '/large-json':
+            body = b'["' + b'x' * (1024 * 1024 + 10) + b'"]'
+            self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(body))); self.end_headers()
             try: self.wfile.write(body)
             except OSError: pass
             return
@@ -169,8 +175,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 code = ('const page = await tools.fetch({url: "' + base + '/redirect"});\n'
                         'const slow = await tools.fetch({url: "' + base + '/slow", timeout_ms: 300}).catch(e => e.message);\n'
                         'const large = await tools.fetch({url: "' + base + '/large", raw: true});\n'
+                        'const largeJson = await tools.fetch({url: "' + base + '/large-json"}).catch(e => e.message);\n'
                         '({url: page.url, status: page.status, text: page.text, truncated: page.truncated, '
-                        'large: {length: large.text.length, truncated: large.truncated, clean: /^x+$/.test(large.text)}, slow})')
+                        'large: {length: large.text.length, truncated: large.truncated, clean: /^x+$/.test(large.text)}, '
+                        'largeJson, slow})')
             elif lastuser == 'delegate':
                 code = 'await Promise.all([tools.agent({prompt: "child alpha"}), tools.agent({prompt: "child beta"})])'
             elif progress_child:

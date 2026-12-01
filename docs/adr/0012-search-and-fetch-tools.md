@@ -30,7 +30,7 @@ Three tools methods: grep (regex file contents), glob (list matching files), fet
 - **fetch:**
   - Accept prefers `text/markdown` (from oh-my-pi); documentation sites such as DeepSeek increasingly return Markdown directly.
   - `src/tools/html.zig` converts HTML. Prefer `<main>`, then `<article>`, converting only that region; drop script/style/nav/aside/form and other nonbody elements (list from jcode); resolve relative links absolutely.
-  - Download cap 5 MiB, error beyond; JS text cap 1 MiB with separate truncated boolean, no notices inside text. Only Session delivery truncates Run output to roughly 16 KiB head/tail, preserving JS data ([0002](0002-run-code-only.md)).
+  - Download cap 5 MiB, error beyond; JS text cap 1 MiB with separate truncated boolean, no notices inside text. Truncated JSON media types fail instead of returning a partial body, because a capped JSON prefix cannot be parsed (2026-12-01, after a Run parsed one before checking `truncated`); other text keeps the prefix. Only Session delivery truncates Run output to roughly 16 KiB head/tail, preserving JS data ([0002](0002-run-code-only.md)).
   - Follow at most 5 redirects; reject binary content.
   - Requests run in `std.Io` concurrent tasks canceled by timeout/Esc, interrupting stuck reads too. Measured: server stalled 3 seconds, timeout_ms: 300, whole Turn ended in 0.78 seconds.
 
