@@ -2,6 +2,7 @@ const std = @import("std");
 const orbit = @import("orbit.zig");
 const ui_format = @import("format.zig");
 const provider = @import("../provider.zig");
+const CodexUsage = @import("../provider/codex_usage.zig").Snapshot;
 const ModelActivity = @import("../session/events.zig").ModelActivity;
 
 pub const Phase = enum { thinking, reasoning, writing, scripting, running, waiting, retrying, compacting };
@@ -220,6 +221,31 @@ pub const Text = struct {
     }
 };
 
+pub fn codexUsageText(buf: []u8, usage: CodexUsage) ![]const u8 {
+    var out: std.Io.Writer = .fixed(buf);
+    for (usage, 0..) |window, index| {
+        const limit = window orelse continue;
+        if (out.end != 0) try out.writeByte('\n');
+        switch (limit.limit_window_seconds orelse 0) {
+            0 => try out.print("Codex {s} limit", .{if (index == 0) "primary" else "secondary"}),
+            std.time.s_per_week => try out.writeAll("Codex weekly limit"),
+            else => |seconds| try out.print("Codex {f} limit", .{std.Io.Duration.fromSeconds(seconds)}),
+        }
+        try out.print(" · {d}% left", .{limit.remaining()});
+        if (limit.reset_at) |reset_at| {
+            if (reset_at == 0) continue;
+            const reset: std.time.epoch.EpochSeconds = .{ .secs = reset_at };
+            const year_day = reset.getEpochDay().calculateYearDay();
+            const date = year_day.calculateMonthDay();
+            const time = reset.getDaySeconds();
+            try out.print(" · resets {d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2} UTC", .{
+                year_day.year, date.month.numeric(), date.day_index + 1, time.getHoursIntoDay(), time.getMinutesIntoHour(),
+            });
+        }
+    }
+    return out.buffered();
+}
+
 pub fn retryReason(reason: []const u8) []const u8 {
     if (std.mem.indexOf(u8, reason, "rate_limit") != null or std.mem.indexOf(u8, reason, "429") != null) return "rate limit";
     if (std.mem.indexOf(u8, reason, "server_error") != null or std.mem.indexOf(u8, reason, "500") != null) return "provider error";
@@ -227,6 +253,18 @@ pub fn retryReason(reason: []const u8) []const u8 {
     if (std.mem.indexOf(u8, reason, "IncompleteResponse") != null) return "response interrupted";
     const line = reason[0 .. std.mem.indexOfAny(u8, reason, "\r\n") orelse reason.len];
     return @import("transcript/label.zig").promptPrefix(line);
+}
+
+test "Codex usage shows reported windows, remaining percent, and reset time in UTC" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "Codex 5h limit · 58% left · resets 2023-11-14 22:13 UTC\nCodex weekly limit · 0% left",
+        try codexUsageText(&buf, .{
+            .{ .used_percent = 42, .limit_window_seconds = 18000, .reset_at = 1700000000 },
+            .{ .used_percent = 100, .limit_window_seconds = 604800 },
+        }),
+    );
+    try std.testing.expectEqualStrings("Codex secondary limit · 100% left", try codexUsageText(&buf, .{ null, .{ .used_percent = 0 } }));
 }
 
 test "activity is optional and footer shows latest reported usage" {

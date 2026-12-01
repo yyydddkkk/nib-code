@@ -95,10 +95,11 @@ fn rewriteValue(a: Allocator, text: []const u8, section: []const u8, key: []cons
     return out.toOwnedSlice(a);
 }
 
-fn modelText(a: Allocator, text: []const u8, selection: ModelSelection) ![]u8 {
+fn modelText(a: Allocator, text: []const u8, selection: ModelSelection, reset_effort: bool) ![]u8 {
     var detail: ?[]u8 = null;
-    _ = try parse_mod.parse(a, a, text, "config.toml", &detail);
-    const top = try rewriteValue(a, text, "", "provider", selection.provider);
+    const file = try parse_mod.parse(a, a, text, "config.toml", &detail);
+    const input = if (reset_effort) try effortText(a, text, file, "default") else text;
+    const top = try rewriteValue(a, input, "", "provider", selection.provider);
     if (selection.model) |model| {
         const builtin = std.meta.stringToEnum(provider.Id, selection.provider) != null;
         const section = if (builtin) selection.provider else try std.fmt.allocPrint(a, "providers.{s}", .{selection.provider});
@@ -107,7 +108,7 @@ fn modelText(a: Allocator, text: []const u8, selection: ModelSelection) ![]u8 {
     return top;
 }
 
-pub fn saveModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, selection: ModelSelection) !provider.Config {
+pub fn saveModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, current: provider.Config, selection: ModelSelection) !provider.Config {
     const path = try std.fs.path.join(a, &.{ home_path, "config.toml" });
     const text = try parse_mod.read(a, io, path);
     var selected_env = try env.clone(a);
@@ -117,12 +118,19 @@ pub fn saveModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u
     var detail: ?[]u8 = null;
     var credentials = try auth.Lookup.init(a, io, env, home_path);
     defer credentials.deinit();
-    const cfg = try resolve_mod.resolve(a, &selected_env, text, path, &detail, &credentials);
+    var cfg = try resolve_mod.resolve(a, &selected_env, text, path, &detail, &credentials);
     if (cfg.provider == .chat_completions and !std.mem.eql(u8, cfg.model, provider.definition(.chat_completions).default_model) and env.get("NIB_CONTEXT_WINDOW") == null) {
         const file = try parse_mod.parse(a, a, text, path, &detail);
         if (file.chat_settings.context_window == null) return error.UnknownModelContextWindow;
     }
-    const updated = try modelText(a, text, .{ .provider = selection.provider, .model = cfg.model });
+    const changed = !cfg.sameModel(current);
+    if (changed) {
+        try cfg.setEffort("default");
+    } else {
+        cfg.thinking = current.thinking;
+        cfg.reasoning_effort = current.reasoning_effort;
+    }
+    const updated = try modelText(a, text, .{ .provider = selection.provider, .model = cfg.model }, changed);
     try std.Io.Dir.cwd().createDirPath(io, home_path);
     _ = try atomic_file.replace(io, a, path, updated, .{ .permissions = atomic_file.private_file, .sync = true });
     return cfg;
@@ -162,10 +170,17 @@ pub fn saveEffort(a: Allocator, io: std.Io, home_path: []const u8, value: []cons
     var detail: ?[]u8 = null;
     defer if (detail) |d| a.free(d);
     const file = try parse_mod.parse(scratch.allocator(), a, text, path, &detail);
+    const updated = try effortText(scratch.allocator(), text, file, effort);
+    if (std.mem.eql(u8, text, updated)) return;
+    try std.Io.Dir.cwd().createDirPath(io, home_path);
+    _ = try atomic_file.replace(io, scratch.allocator(), path, updated, .{ .permissions = atomic_file.private_file, .sync = true });
+}
+
+fn effortText(a: Allocator, text: []const u8, file: parse_mod.File, effort: []const u8) ![]const u8 {
     const reset = std.mem.eql(u8, effort, "default");
-    if (reset and file.effort_value == null) return;
+    if (reset and file.effort_value == null) return text;
     var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(a);
+    errdefer out.deinit(a);
     if (file.effort_value) |span| {
         if (reset) {
             const line = file.effort_line.?;
@@ -189,10 +204,7 @@ pub fn saveEffort(a: Allocator, io: std.Io, home_path: []const u8, value: []cons
         try out.print(a, "effort = \"{s}\"{s}", .{ effort, newline });
         try out.appendSlice(a, text[file.top_end..]);
     }
-    if (std.mem.eql(u8, text, out.items)) return;
-    const cwd = std.Io.Dir.cwd();
-    try cwd.createDirPath(io, home_path);
-    _ = try atomic_file.replace(io, a, path, out.items, .{ .permissions = atomic_file.private_file, .sync = true });
+    return out.toOwnedSlice(a);
 }
 
 pub fn savePlugin(a: Allocator, io: std.Io, home_path: []const u8, name: []const u8, enabled: bool) !void {
@@ -411,11 +423,11 @@ test "model arguments and configuration preserve comments and sections" {
     try t.expect((try parseModel("openai")).model == null);
     for ([_][]const u8{ "", "/model", "openai/", "openai a b" }) |arg| try t.expectError(error.InvalidModelArgument, parseModel(arg));
     const text = "# header\nprovider = \"codex\" # keep\n[openai] # section\nmodel = \"old\" # model\n[skills]\nx = true\n";
-    const updated = try modelText(a, text, .{ .provider = "openai", .model = "new" });
+    const updated = try modelText(a, text, .{ .provider = "openai", .model = "new" }, false);
     try t.expectEqualStrings("# header\nprovider = \"openai\" # keep\n[openai] # section\nmodel = \"new\" # model\n[skills]\nx = true\n", updated);
-    try t.expectEqualStrings("provider = \"openai\"\n[openai]\nmodel = \"new\"\n", try modelText(a, "", .{ .provider = "openai", .model = "new" }));
+    try t.expectEqualStrings("provider = \"openai\"\n[openai]\nmodel = \"new\"\n", try modelText(a, "", .{ .provider = "openai", .model = "new" }, false));
     const custom = "[providers.local]\nprotocol = \"responses\"\nbase_url = \"http://localhost\"\nmodel = \"old\" # keep\ncontext_window = 1000\n";
-    const changed = try modelText(a, custom, .{ .provider = "local", .model = "new" });
+    const changed = try modelText(a, custom, .{ .provider = "local", .model = "new" }, false);
     try t.expect(std.mem.indexOf(u8, changed, "model = \"new\" # keep") != null);
     try t.expect(std.mem.indexOf(u8, changed, "[providers.local]") != null);
 }
@@ -447,17 +459,46 @@ test "model entries include configured services and saving is atomic" {
     const listed = try resolve_mod.modelEntries(a, t.io, &env, root, local);
     try t.expectEqual(@as(usize, 2), listed.len);
     try t.expectEqualStrings("old", listed[0].model);
-    _ = try saveModel(a, t.io, &env, root, .{ .provider = "local", .model = "new" });
+    _ = try saveModel(a, t.io, &env, root, local, .{ .provider = "local", .model = "new" });
     const saved = try tmp.dir.readFileAlloc(t.io, "config.toml", a, .unlimited);
     try t.expect(std.mem.startsWith(u8, saved, "provider = \"local\"\n"));
     try t.expect(std.mem.indexOf(u8, saved, "model = \"new\"") != null);
     try t.expect(std.mem.indexOf(u8, saved, "[providers.locked]") != null);
     try env.put("OPENAI_API_KEY", "fake");
-    try t.expectError(error.InvalidConfig, saveModel(a, t.io, &env, root, .{ .provider = "openai", .model = "unknown" }));
+    try t.expectError(error.InvalidConfig, saveModel(a, t.io, &env, root, local, .{ .provider = "openai", .model = "unknown" }));
     try t.expectEqualStrings(saved, try tmp.dir.readFileAlloc(t.io, "config.toml", a, .unlimited));
     const new_home = try std.fs.path.join(a, &.{ root, "new" });
-    _ = try saveModel(a, t.io, &env, new_home, .{ .provider = "openai", .model = null });
+    _ = try saveModel(a, t.io, &env, new_home, local, .{ .provider = "openai", .model = null });
     try t.expectEqualStrings("provider = \"openai\"\n[openai]\nmodel = \"gpt-6.2-sol\"\n", try tmp.dir.readFileAlloc(t.io, "new/config.toml", a, .unlimited));
+}
+
+test "selecting a different model resets live effort and removes the saved override" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var env = try resolve_mod.envWithHome(a, root);
+    try env.put("NIB_THINKING", "off");
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "config.toml", .data = "provider = \"deepseek\"\neffort = \"max\" # keep\n" });
+    var detail: ?[]u8 = null;
+    var current = try resolve_mod.load(a, t.io, &env, root, &detail);
+    try current.setEffort("high");
+    const same = try saveModel(a, t.io, &env, root, current, .{ .provider = "deepseek", .model = null });
+    try t.expectEqualStrings("high", same.reasoning_effort.?);
+    const switched = try saveModel(a, t.io, &env, root, same, .{ .provider = "openai", .model = null });
+    try t.expectEqual(null, switched.thinking);
+    try t.expectEqual(null, switched.reasoning_effort);
+    const saved = try tmp.dir.readFileAlloc(t.io, "config.toml", a, .unlimited);
+    try t.expect(std.mem.startsWith(u8, saved, "provider = \"openai\"\n# keep\n"));
+    try t.expect(std.mem.indexOf(u8, saved, "effort =") == null);
+    const restarted = try resolve_mod.load(a, t.io, &env, root, &detail);
+    try t.expectEqual(false, restarted.thinking.?);
+    _ = env.swapRemove("NIB_THINKING");
+    const without_override = try resolve_mod.load(a, t.io, &env, root, &detail);
+    try t.expectEqualStrings("server default", without_override.effectiveEffort());
 }
 
 test "legacy chat_completions keeps its identity and ordered keys when switching and signing out" {
@@ -473,15 +514,16 @@ test "legacy chat_completions keeps its identity and ordered keys when switching
     try env.put("NIB_API_KEY", "legacy-env");
     try env.put("DEEPSEEK_API_KEY", "deepseek-env");
 
-    const switched = try saveModel(a, t.io, &env, root, .{ .provider = "chat_completions", .model = null });
+    var detail: ?[]u8 = null;
+    const current = try resolve_mod.load(a, t.io, &env, root, &detail);
+    const switched = try saveModel(a, t.io, &env, root, current, .{ .provider = "chat_completions", .model = null });
     try t.expectEqual(provider.Id.chat_completions, switched.provider);
     try t.expectEqualStrings("legacy-env", switched.api_key);
-    try t.expectEqualStrings("key from NIB_API_KEY", auth.describe(a, t.io, switched));
+    try t.expectEqualStrings("key from NIB_API_KEY", auth.describe(a, auth.current(a, t.io, switched), switched.provider));
     const removed = try auth.signOut(a, t.io, &env, root, "chat_completions");
     try t.expect(removed.removed);
     try t.expectEqualStrings("NIB_API_KEY", removed.env_name.?);
 
-    var detail: ?[]u8 = null;
     const startup = try resolve_mod.load(a, t.io, &env, root, &detail);
     try t.expectEqual(provider.Id.chat_completions, startup.provider);
     try t.expectEqualStrings(switched.api_key, startup.api_key);
@@ -489,7 +531,7 @@ test "legacy chat_completions keeps its identity and ordered keys when switching
     const fallback = try resolve_mod.load(a, t.io, &env, root, &detail);
     try t.expectEqual(provider.Id.chat_completions, fallback.provider);
     try t.expectEqualStrings("deepseek-env", fallback.api_key);
-    try t.expectEqualStrings("key from DEEPSEEK_API_KEY", auth.describe(a, t.io, fallback));
+    try t.expectEqualStrings("key from DEEPSEEK_API_KEY", auth.describe(a, auth.current(a, t.io, fallback), fallback.provider));
 }
 
 test "adding an endpoint appends one section and validates ids" {

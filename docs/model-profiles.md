@@ -51,6 +51,6 @@ Use `NIB_TUNE` or `NIB_PATCHES_OFF` for controlled comparisons and diagnosis. Th
 
 ## Session lifecycle
 
-New Sessions resolve once. Resumed Sessions retain the exact logged system prompt and restore logged Tuning; changing the current defaults or experiment switches does not rewrite them. Forks still inherit their parent's system text and resolve the child's runtime Tuning; that can differ when the allowed model change crosses families or experiment settings change. This is not a promise that forks are re-rendered for the child model.
+New Sessions resolve once. After a committed Step, switching models within the service keeps the original system prompt and Tuning, just as resuming does. Changing the current defaults or experiment switches does not rewrite them. Forks still inherit their parent's system text and resolve the child's runtime Tuning; that can differ when the allowed model change crosses families or experiment settings change. This is not a promise that forks are re-rendered for the child model.
 
 See [prompt footprint](benchmarks.md#current-prompt-footprint) for the distinction between shared fragments and the full fixed request input.
