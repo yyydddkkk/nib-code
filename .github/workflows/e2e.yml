@@ -9,6 +9,10 @@ on:
       matrix:
         required: true
         type: string
+      build:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +26,15 @@ jobs:
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - if: ${{ inputs.build }}
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: true
+      - if: ${{ inputs.build }}
+        run: zig build -Dcpu=baseline
+      - if: ${{ !inputs.build }}
+        uses: actions/download-artifact@v8
         with:
           name: nib-${{ inputs.os }}
           path: zig-out/bin

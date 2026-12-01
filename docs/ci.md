@@ -24,9 +24,9 @@ Dependabot updates GitHub Actions versions monthly in one grouped PR; security u
 
 ## Full validation
 
-Unit tests run on Linux and macOS. Each platform builds its own Debug executable; its e2e jobs wait only for that platform's build and test discovery. Linux e2e can start while macOS is still building. The shared e2e workflow downloads the platform artifact, runs every test in its shard even after a failure, and uploads per-script failure logs.
+Unit tests run on Linux; macOS runs its unit and bench tests in the job that builds its executable. Linux e2e waits for the Linux build artifact. macOS keeps the portable subset in three shards, and each shard builds its own binary instead of waiting for a build job, so the four macOS jobs start independently and stay within the five-concurrent-macOS-job limit of standard GitHub-hosted runners; a queued build cannot block every shard. The shared e2e workflow downloads the platform artifact unless the shard builds locally, runs every test in its shard even after a failure, and uploads per-script failure logs.
 
-`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md`. Linux runs six sequential shards balanced by recorded durations; macOS keeps the portable subset in four. Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed by sharding.
+`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md`. Linux runs six sequential shards balanced by recorded durations; macOS keeps the portable subset in three. Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed by sharding.
 
 The Linux TUI stream job sends a single bracketed paste larger than the terminal event queue. It waits for a completed rendered frame, checks that paste does not submit the input, and verifies the exact payload on explicit submission. Keep this test's queue pressure: retrying or chopping up the paste can hide an input stall. The build applies a cache-local pointer-receiver patch to the pinned libvaxis queue; remove it when the dependency carries the fix.
 

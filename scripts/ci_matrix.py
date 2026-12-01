@@ -6,7 +6,9 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SECONDS = 10
 LINUX_SHARDS = 6
-MACOS_SHARDS = 4
+# One merged macOS build/test job plus these shards must stay within the
+# five-concurrent-macOS-job limit of standard GitHub-hosted runners.
+MACOS_SHARDS = 3
 # These tests use Linux process fixtures or Linux-calibrated PTY latency limits.
 LINUX_ONLY = frozenset({
     'session', 'agent', 'agent_reuse', 'agent_fork', 'background_agent',
