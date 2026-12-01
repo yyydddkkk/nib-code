@@ -4,6 +4,7 @@ const Session = @import("session.zig").Session;
 const SessionEvent = @import("session.zig").Event;
 const ModelActivity = @import("session.zig").ModelActivity;
 const provider = @import("provider.zig");
+const codex_usage = @import("provider/codex_usage.zig");
 const Editor = @import("tui/editor.zig").Editor;
 const commands = @import("tui/commands.zig");
 const Transcript = @import("tui/transcript.zig").Transcript;
@@ -74,6 +75,7 @@ pub const Event = union(enum) {
     flow: *provider_flow.Result,
     /// A predicted next message; `text` is owned by the receiver.
     prediction: struct { generation: u64, text: []u8 },
+    codex_usage: struct { generation: u64, snapshot: ?codex_usage.Snapshot },
 
     pub fn flushesVisible(event: Event) bool {
         return switch (event) {
@@ -85,7 +87,7 @@ pub const Event = union(enum) {
     pub fn refresh(event: Event) Frames.Refresh {
         return switch (event) {
             .tick => .animation,
-            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction => .immediate,
+            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction, .codex_usage => .immediate,
             else => .content,
         };
     }
@@ -124,7 +126,7 @@ pub const Event = union(enum) {
                 r.deinit(gpa);
                 gpa.destroy(r);
             },
-            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready => {},
+            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready, .codex_usage => {},
         }
     }
 };
@@ -303,6 +305,8 @@ pub const App = struct {
     turn_runs: usize = 0,
     flow: provider_flow.Flow = .{ .gpa = undefined },
     prediction: prediction.State = .{},
+    codex_usage_job: std.Io.Group = .init,
+    codex_usage_generation: u64 = 0,
     /// No usable credentials for the current service; see refreshCredentials.
     signed_out: bool = false,
     prompt_view: Editor = .{ .placeholder = "" },
@@ -322,6 +326,7 @@ pub const App = struct {
             t.finish();
         }
         app.prediction.deinit(app.gpa);
+        app.codex_usage_job.cancel(app.io);
         app.files.deinit(app.gpa);
         for ([_]?[]u8{ app.project, app.work_dir, app.title_project, app.title_branch }) |owned| if (owned) |text| app.gpa.free(text);
         app.flow.deinit();
@@ -437,6 +442,7 @@ pub const App = struct {
                 event.prediction.text = &.{};
             },
             .flow => |r| try providers.result(app, r),
+            .codex_usage => |usage| if (usage.generation == app.codex_usage_generation) try app.showCodexUsage(usage.snapshot),
             .tick => if (app.turn == null) {
                 app.session.tools.progress.sink = .{ .ctx = app, .emit = idleProgress };
                 defer app.session.tools.progress.sink = null;
@@ -784,6 +790,40 @@ pub const App = struct {
         const message = try std.fmt.allocPrint(app.gpa, fmt, args);
         defer app.gpa.free(message);
         try app.transcript.add(app.gpa, kind, message);
+    }
+
+    pub fn requestCodexUsage(app: *App) !void {
+        if (app.pendingCodexUsage() != null) return;
+        app.codex_usage_job.cancel(app.io);
+        app.codex_usage_generation +%= 1;
+        app.codex_usage_job.concurrent(app.io, fetchCodexUsage, .{ app.gpa, app.io, app.environ, app.loop, app.cfg, app.codex_usage_generation }) catch
+            return app.report(.info, "Codex usage unavailable", .{});
+        try app.report(.info, "Codex usage · checking…", .{});
+        app.transcript.entries.items[app.transcript.entries.items.len - 1].codex_usage_pending = true;
+    }
+
+    fn fetchCodexUsage(gpa: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, loop: *vaxis.Loop(Event), cfg: provider.Config, generation: u64) std.Io.Cancelable!void {
+        const snapshot = codex_usage.fetch(gpa, io, env, cfg) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => null,
+        };
+        loop.postEvent(.{ .codex_usage = .{ .generation = generation, .snapshot = snapshot } }) catch {};
+    }
+
+    fn pendingCodexUsage(app: *App) ?*@import("tui/transcript.zig").Entry {
+        for (app.transcript.entries.items) |*entry| if (entry.codex_usage_pending) return entry;
+        return null;
+    }
+
+    fn showCodexUsage(app: *App, snapshot: ?codex_usage.Snapshot) !void {
+        const entry = app.pendingCodexUsage() orelse return;
+        var buf: [256]u8 = undefined;
+        const text = if (snapshot) |usage| try status.codexUsageText(&buf, usage) else "Codex usage unavailable";
+        entry.text.clearRetainingCapacity();
+        try entry.text.appendSlice(app.gpa, text);
+        entry.codex_usage_pending = false;
+        entry.cached = null;
+        app.transcript.revision +%= 1;
     }
 
     fn recoveryHint(app: *App, reason: @import("tools/changes.zig").Recovery.Reason) !void {

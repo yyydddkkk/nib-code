@@ -632,7 +632,7 @@ test "startup picks the first credentialed service without persisting" {
     try tmp.dir.writeFile(t.io, .{ .sub_path = "codex/auth.json", .data = "{\"tokens\":{\"access_token\":\"a\",\"account_id\":\"b\"}}" });
     const cli = try load(a, t.io, &env, root, &detail);
     try t.expectEqual(provider.Id.codex, cli.provider);
-    try t.expectEqualStrings("ChatGPT login from the Codex CLI", auth.describe(a, t.io, cli));
+    try t.expectEqualStrings("ChatGPT login from the Codex CLI", auth.describe(a, auth.current(a, t.io, cli), cli.provider));
     // A configured credentialed service wins over the order; an explicit NIB_PROVIDER is never replaced.
     try tmp.dir.writeFile(t.io, .{ .sub_path = "config.toml", .data = "provider = \"deepseek\"\n" });
     try t.expectEqual(provider.Id.codex, (try load(a, t.io, &env, root, &detail)).provider);

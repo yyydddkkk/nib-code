@@ -227,7 +227,6 @@ pub const Session = struct {
         discovered.summary.found += s.cfg.plugin_skills.len;
         const found = try skills.select(a, discovered, s.cfg.enabled_skills);
         const system = try s.tools.mcp_client.?.prompt(a, try skills.append(a, try instructions.append(s.io, a, base, global, project), found.skills));
-        s.log.skills = found.summary;
         const sha = prompt.systemSha(base);
         try s.log.commit(s.io, s.gpa, &s.history, &s.context_tokens, .{
             .messages = &.{.{ .role = "system", .content = system }},
@@ -247,7 +246,11 @@ pub const Session = struct {
             .profile = @tagName(profile),
             .tuning = try s.tools.tuning.toLog(a),
         });
-        s.log.resume_adaptation = .{};
+        s.log.skills = found.summary;
+        s.log.provider = s.cfg.provider;
+        s.log.custom_provider = s.cfg.custom_provider;
+        s.log.model = s.cfg.model;
+        s.log.resume_adaptation = .{ .header_model = s.cfg.model, .family = @tagName(family), .profile = @tagName(profile) };
     }
 
     /// Replaces this Session with a new one (`id == null`) or a logged one.
@@ -280,10 +283,10 @@ pub const Session = struct {
         open_failed: anyerror,
     };
 
-    /// Applies a new provider/model config: in place before the first Step, as a new Session after.
+    /// Applies a provider/model choice between Turns, preserving history within a service.
     pub fn switchConfig(s: *Session, cfg: provider.Config) Switched {
         const previous = s.cfg;
-        if (s.log.steps > 0) {
+        if (s.log.steps > 0 and !previous.sameService(cfg)) {
             s.cfg = cfg;
             s.reopen(null) catch |err| {
                 s.cfg = previous;
@@ -293,25 +296,40 @@ pub const Session = struct {
             return .new_session;
         }
         var updated = cfg;
+        updated.enabled_skills = previous.enabled_skills;
         updated.enabled_plugins = previous.enabled_plugins;
         updated.plugin_skills = previous.plugin_skills;
         updated.plugins_loaded = previous.plugins_loaded;
         updated.mcp_servers = previous.mcp_servers;
+        const model_changed = !previous.sameModel(cfg);
+        if (s.log.steps == 0) {
+            const cwd = std.process.currentPathAlloc(s.io, s.arena.allocator()) catch |err| return .{ .update_failed = err };
+            const tuning = s.tools.tuning;
+            s.cfg = updated;
+            s.tools.cfg = updated;
+            s.initializeHistory(cwd) catch |err| {
+                s.cfg = previous;
+                s.tools.cfg = previous;
+                s.tools.tuning = tuning;
+                return .{ .update_failed = err };
+            };
+        } else if (model_changed) {
+            var tokens = s.context_tokens;
+            s.log.commit(s.io, s.gpa, &s.history, &tokens, .{
+                .from = s.history.items.len,
+                .model = cfg.model,
+                .context_tokens = compaction.estimateTokens(s.history.items, updated),
+            }) catch |err| return .{ .update_failed = err };
+            s.log.model = cfg.model;
+            s.context_tokens = tokens;
+        }
+        if (model_changed) {
+            s.codex_state.reset(s.gpa);
+            s.codex_state.reset_reason = "model_changed";
+        }
+        if (model_changed or previous.context_window != cfg.context_window) s.compact_backoff = 0;
         s.cfg = updated;
         s.tools.cfg = updated;
-        const cwd = std.process.currentPathAlloc(s.io, s.arena.allocator()) catch |err| {
-            s.cfg = previous;
-            s.tools.cfg = previous;
-            return .{ .update_failed = err };
-        };
-        s.initializeHistory(cwd) catch |err| {
-            s.cfg = previous;
-            s.tools.cfg = previous;
-            return .{ .update_failed = err };
-        };
-        s.log.provider = cfg.provider;
-        s.log.custom_provider = cfg.custom_provider;
-        s.log.model = cfg.model;
         return .updated;
     }
 
@@ -1063,7 +1081,7 @@ test "tuning follows the model, NIB_TUNE and the log" {
     try t.expectError(error.InvalidTuning, Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root, .environ = &env }));
 }
 
-test "switchConfig updates a zero-Step Session in place and replaces one with Steps" {
+test "switchConfig keeps history within a service and starts fresh across services" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
@@ -1073,7 +1091,7 @@ test "switchConfig updates a zero-Step Session in place and replaces one with St
     const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
     defer client.deinit();
-    const cfg: provider.Config = .{ .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
+    const cfg: provider.Config = .{ .provider = .openai, .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
     var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
     defer session.deinit();
 
@@ -1082,29 +1100,61 @@ test "switchConfig updates a zero-Step Session in place and replaces one with St
     session.cfg.enabled_plugins = &.{"example"};
     session.cfg.mcp_servers = &.{.{ .id = "example__local" }};
     var next = cfg;
-    next.model = "other";
+    next.model = "gpt-other";
     const id = try a.dupe(u8, session.id);
     try t.expect(session.switchConfig(next) == .updated);
     try t.expectEqualStrings(id, session.id);
-    try t.expectEqualStrings("other", session.cfg.model);
-    try t.expectEqualStrings("other", session.tools.cfg.?.model);
-    try t.expectEqualStrings("other", session.log.model.?);
+    try t.expectEqualStrings("gpt-other", session.cfg.model);
+    try t.expectEqualStrings("gpt-other", session.tools.cfg.?.model);
+    try t.expectEqualStrings("gpt-other", session.log.model.?);
     try t.expect(session.cfg.plugins_loaded);
     try t.expectEqualStrings("example:review", session.cfg.plugin_skills[0].name);
     try t.expectEqualStrings("example", session.cfg.enabled_plugins[0]);
     try t.expectEqualStrings("example__local", session.cfg.mcp_servers[0].id);
     try t.expectEqualStrings("example:review", session.tools.cfg.?.plugin_skills[0].name);
 
-    try session.commit(session.history.items.len, &.{ .{ .role = "user", .content = "hi" }, .{ .role = "assistant", .content = "yo" } }, 10, null);
-    try t.expect(session.log.steps > 0);
-    next.model = "third";
+    const system = session.history.items[0].content.?;
+    const tuning = session.tools.tuning;
+    try session.commit(session.history.items.len, &.{
+        .{ .role = "user", .content = "hi" },
+        .{ .role = "assistant", .content = "yo", .reasoning = .{ .provider = .openai, .data = "opaque" } },
+    }, 10, null);
+    session.codex_state.previous_id = try t.allocator.dupe(u8, "old-response");
+    session.compact_backoff = 1000;
+    next.model = "deepseek-test";
+    try t.expect(session.switchConfig(next) == .updated);
+    try t.expectEqualStrings(id, session.id);
+    try t.expectEqualStrings(id, session.cache_key);
+    try t.expectEqualStrings(next.model, session.tools.cfg.?.model);
+    try t.expectEqualStrings(next.model, session.log.model.?);
+    try t.expectEqualStrings(system, session.history.items[0].content.?);
+    try t.expectEqualStrings("yo", session.history.items[2].content.?);
+    try t.expectEqualStrings("gpt-other", session.history.items[2].reasoning.?.model.?);
+    try t.expectEqual(tuning, session.tools.tuning);
+    try t.expectEqualStrings("codex", session.log.resume_adaptation.notice(next.model).?);
+    try t.expectEqual(@as(usize, 1), session.log.steps);
+    try t.expectEqual(compaction.estimateTokens(session.history.items, next), session.context_tokens);
+    try t.expectEqual(@as(u64, 0), session.compact_backoff);
+    try t.expect(session.codex_state.previous_id == null);
+    try t.expectEqualStrings("model_changed", session.codex_state.reset_reason);
+
+    next.provider = .deepseek;
     try t.expect(session.switchConfig(next) == .new_session);
     try t.expect(!std.mem.eql(u8, id, session.id));
     try t.expectEqual(@as(usize, 0), session.log.steps);
-    try t.expectEqualStrings("third", session.cfg.model);
+    try t.expectEqual(@as(usize, 1), session.history.items.len);
+    try t.expectEqualStrings(next.model, session.cfg.model);
+
+    try t.expectError(error.SessionProviderMismatch, session.reopen(id));
+    next.provider = .openai;
+    try t.expect(session.switchConfig(next) == .updated);
+    try session.reopen(id);
+    try t.expectEqualStrings(next.model, session.log.model.?);
+    try t.expectEqual(@as(usize, 1), session.log.steps);
+    try t.expectEqualStrings("yo", session.history.items[2].content.?);
 }
 
-test "switchConfig keeps the previous config when the new Session cannot open" {
+test "switchConfig treats different custom endpoints as different services" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
@@ -1114,17 +1164,17 @@ test "switchConfig keeps the previous config when the new Session cannot open" {
     const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
     defer client.deinit();
-    const cfg: provider.Config = .{ .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
+    const cfg: provider.Config = .{ .provider = .custom, .custom_provider = "one", .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
     var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
     defer session.deinit();
     try session.commit(session.history.items.len, &.{ .{ .role = "user", .content = "hi" }, .{ .role = "assistant", .content = "yo" } }, 10, null);
     try tmp.dir.deleteTree(t.io, "sessions");
     try tmp.dir.writeFile(t.io, .{ .sub_path = "sessions", .data = "not a directory" });
     var next = cfg;
-    next.model = "other";
+    next.custom_provider = "two";
     const id = try a.dupe(u8, session.id);
     try t.expect(session.switchConfig(next) == .open_failed);
-    try t.expectEqualStrings("mock", session.cfg.model);
+    try t.expectEqualStrings("one", session.cfg.name());
     try t.expectEqualStrings(id, session.id);
 }
 

@@ -33,6 +33,7 @@ pub const Entry = struct {
     queued: ?u64 = null,
     attempt: usize = 0,
     retry_placeholder: bool = false,
+    codex_usage_pending: bool = false,
     cwd_label: ?[]const u8 = null,
     /// For `.run`: the script.
     text: std.ArrayList(u8) = .empty,
