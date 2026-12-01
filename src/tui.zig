@@ -22,6 +22,7 @@ const providers = @import("tui/providers.zig");
 const provider_flow = @import("tui/provider_flow.zig");
 const config = @import("config.zig");
 const prediction = @import("tui/prediction.zig");
+const side_request = @import("tui/side_request.zig");
 const Turn = @import("tui/turn.zig").Turn;
 const Ticker = @import("tui/turn.zig").Ticker;
 const orbit = @import("tui/orbit.zig");
@@ -75,6 +76,7 @@ pub const Event = union(enum) {
     flow: *provider_flow.Result,
     /// A predicted next message; `text` is owned by the receiver.
     prediction: struct { generation: u64, text: []u8 },
+    side_done,
     codex_usage: struct { generation: u64, snapshot: ?codex_usage.Snapshot },
 
     pub fn flushesVisible(event: Event) bool {
@@ -87,7 +89,7 @@ pub const Event = union(enum) {
     pub fn refresh(event: Event) Frames.Refresh {
         return switch (event) {
             .tick => .animation,
-            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction, .codex_usage => .immediate,
+            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction, .side_done, .codex_usage => .immediate,
             else => .content,
         };
     }
@@ -126,7 +128,7 @@ pub const Event = union(enum) {
                 r.deinit(gpa);
                 gpa.destroy(r);
             },
-            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready, .codex_usage => {},
+            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready, .side_done, .codex_usage => {},
         }
     }
 };
@@ -305,6 +307,7 @@ pub const App = struct {
     turn_runs: usize = 0,
     flow: provider_flow.Flow = .{ .gpa = undefined },
     prediction: prediction.State = .{},
+    side: side_request.State = .{},
     codex_usage_job: std.Io.Group = .init,
     codex_usage_generation: u64 = 0,
     /// No usable credentials for the current service; see refreshCredentials.
@@ -326,6 +329,7 @@ pub const App = struct {
             t.finish();
         }
         app.prediction.deinit(app.gpa);
+        app.side.deinit();
         app.codex_usage_job.cancel(app.io);
         app.files.deinit(app.gpa);
         for ([_]?[]u8{ app.project, app.work_dir, app.title_project, app.title_branch }) |owned| if (owned) |text| app.gpa.free(text);
@@ -417,7 +421,12 @@ pub const App = struct {
                 if (m.button == .wheel_up or m.button == .wheel_down) {
                     if (m.type == .press) {
                         if (!app.selection.active or app.selection.history == null) app.selection.clear();
-                        app.scroll.pending += if (m.button == .wheel_up) @as(i64, -3) else 3;
+                        const amount: i32 = if (m.button == .wheel_up) -3 else 3;
+                        if (m.row < app.side.rows(app.vx.window().height)) {
+                            app.side.scroll +|= amount;
+                        } else {
+                            app.scroll.pending += amount;
+                        }
                     }
                 } else if (app.selection.mouseInHistory(m, &app.vx.screen, app.body, app.transcript.entries.items)) {
                     const text = try app.selection.textInHistory(gpa, &app.vx.screen, app.body, app.transcript.entries.items);
@@ -441,6 +450,7 @@ pub const App = struct {
                 app.prediction.arrive(gpa, p.generation, p.text);
                 event.prediction.text = &.{};
             },
+            .side_done => app.side.complete(),
             .flow => |r| try providers.result(app, r),
             .codex_usage => |usage| if (usage.generation == app.codex_usage_generation) try app.showCodexUsage(usage.snapshot),
             .tick => if (app.turn == null) {
@@ -616,6 +626,17 @@ pub const App = struct {
             try providers.key(app, k);
             return true;
         }
+        if (app.side.visible) {
+            if (k.matches(vaxis.Key.escape, .{})) {
+                app.side.dismiss();
+                return true;
+            }
+            if (k.matches(vaxis.Key.page_up, .{}) or k.matches(vaxis.Key.page_down, .{})) {
+                const distance: i32 = @max(1, app.side.rows(app.vx.window().height) -| 4);
+                app.side.scroll +|= if (k.matches(vaxis.Key.page_up, .{})) -distance else distance;
+                return true;
+            }
+        }
         const paste_image = isClipboardImageKey(k);
         app.menu.sync(app.io, input, app.session);
         const selected = app.menu.selected(input.text());
@@ -725,16 +746,23 @@ pub const App = struct {
     /// Takes ownership of `line`.
     fn submit(app: *App, line: []u8) !void {
         const gpa = app.gpa;
+        const parsed = if (!app.session.isPluginCommand(line)) commands.parse(line) else null;
+        if (parsed) |cmd| {
+            if (cmd == .known and cmd.known.command == .btw) {
+                defer gpa.free(line);
+                return app.command(.btw, cmd.known.arg, line);
+            }
+        }
         app.scroll = .{};
         app.menu.forgetSessions();
         if (line.len == 0) return gpa.free(line);
-        if (!app.session.isPluginCommand(line)) if (commands.parse(line)) |parsed| {
+        if (parsed) |cmd| {
             defer gpa.free(line);
-            return switch (parsed) {
+            return switch (cmd) {
                 .unknown => |name| app.report(.err, "unknown command /{s} · /help lists commands", .{name}),
                 .known => |c| app.command(c.command, c.arg, line),
             };
-        };
+        }
         if (!app.credentialed()) {
             gpa.free(line);
             return app.transcript.add(gpa, .err, "No provider · /provider to sign in");
@@ -747,6 +775,24 @@ pub const App = struct {
             return;
         }
         try app.startTurnWithImages(line, app.input.sent_images.items);
+    }
+
+    pub fn startSideRequest(app: *App, question: []const u8) void {
+        if (question.len == 0) {
+            app.notice = "Usage: /btw <question>";
+        } else if (app.input.sent_images.items.len != 0) {
+            app.notice = "Side requests accept text only";
+        } else if (!app.credentialed()) {
+            app.notice = "No provider · /provider to sign in";
+        } else {
+            app.side.start(app.gpa, app.io, app.loop, app.cfg, app.session.id, question) catch |err| {
+                app.notice = if (err == error.SideRequestBusy)
+                    (if (app.side.visible) "Side request open · Esc to close" else "Side request canceling")
+                else
+                    std.fmt.bufPrint(&app.notice_buf, "Could not start side request: {s}", .{@errorName(err)}) catch null;
+                return;
+            };
+        }
     }
 
     /// Takes ownership of text without interpreting slash commands.
@@ -1070,7 +1116,9 @@ pub const App = struct {
             .title = if (empty and !app.signed_out) app.titleLine() else "",
             .revision = app.transcript.revision,
         };
-        const win = app.vx.window();
+        const screen = app.vx.window();
+        const panel_rows = app.side.rows(screen.height);
+        const win = screen.child(.{ .y_off = panel_rows });
         const selected = @min(app.menu.sel, menu.len -| 1);
         app.status_text.orbit_cell = null;
         app.body = view.drawFrame(win, app.transcript.entries.items, visible_input, &app.scroll, menu, selected, s, &app.status_text);
@@ -1084,6 +1132,7 @@ pub const App = struct {
         }
         app.selection.updateHistory(app.body, app.transcript.entries.items);
         app.selection.highlightHistory(&app.vx.screen, app.body, app.transcript.entries.items);
+        if (panel_rows > 0) app.side.draw(screen.child(.{ .height = panel_rows }), app.code_bg);
         const refresh = app.vx.refresh;
         try app.vx.render(app.w);
         try app.orbital_display.draw(app.vx, app.w, app.status_text.orbit_cell, if (s.busy) |b| b.turn_ms else 0, app.terminal_bg, refresh);
