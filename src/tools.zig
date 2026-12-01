@@ -233,6 +233,12 @@ pub const RunScope = struct {
         return false;
     }
 
+    pub fn pendingToolCount(scope: *RunScope) usize {
+        var total: usize = 0;
+        for (&scope.active_tools) |*count| total += @as(usize, count.load(.acquire));
+        return total;
+    }
+
     pub fn host(scope: *RunScope) sandbox.Host {
         return .{ .ctx = scope, .names = scope.tools.api().names, .call = call, .cancel = &scope.cancel, .admit = admit };
     }

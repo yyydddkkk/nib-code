@@ -128,13 +128,14 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     try sink.emit(sink.ctx, .{ .run_start = .{ .code = code, .cwd = cwd } });
     const before_omitted = timing.omitted;
     const started: std.Io.Clock.Timestamp = .now(s.io, .awake);
-    const ran = try executeTimed(s, code, cwd, cancel, timing, sink);
+    var background_ms: usize = s.cfg.limits.run_background_after_ms;
+    const ran = try executeTimed(s, code, cwd, cancel, timing, sink, &background_ms);
     if (ran == null) {
         const remaining = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
         const prompt = @import("prompt.zig");
         const can_wait = s.tools.waitEnabled();
         const message = try std.fmt.allocPrint(a, "Run still executing after {d} ms; continuing in background as {s}. Captured output is preserved. {s} {s}", .{
-            s.cfg.limits.run_background_after_ms,
+            background_ms,
             s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id,
             prompt.backgroundDelivery(s.tools.tuning.delivery, can_wait),
             prompt.backgroundWait(can_wait),
@@ -169,7 +170,15 @@ fn customCwd(a: std.mem.Allocator, code: []const u8) !?[]const u8 {
     return try std.json.parseFromSliceLeaky([]const u8, a, first[prefix.len..], .{ .allocate = .alloc_always });
 }
 
-fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming, sink: Sink) !?Ran {
+/// A Run blocked on one tool is usually a short build or test. Give it a
+/// longer foreground window so it can finish instead of paying an extra
+/// delivery Step. The window is at most +20 s and at most 3x the threshold.
+fn autoBackgroundAfterMs(limit_ms: usize, pending_tools: usize) usize {
+    if (pending_tools != 1) return limit_ms;
+    return limit_ms + @min(limit_ms * 2, 20_000);
+}
+
+fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming, sink: Sink, background_ms: *usize) !?Ran {
     defer s.tools.progress.drain(s.io) catch {};
     if (!s.tools.background.anyPending(s.io)) s.tools.progress.clear(s.gpa);
     s.tools.run_id += 1;
@@ -186,8 +195,9 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
             last_tool = tool;
         }
         try @import("../tools.zig").Tools.poll(&s.tools);
-        if (!attempted and job.timing.elapsed() >= s.cfg.limits.run_background_after_ms and job.waiting.load(.acquire) and !job.scope.blockedInWait()) {
+        if (!attempted and job.timing.elapsed() >= autoBackgroundAfterMs(s.cfg.limits.run_background_after_ms, job.scope.pendingToolCount()) and job.waiting.load(.acquire) and !job.scope.blockedInWait()) {
             attempted = true;
+            background_ms.* = @intCast(job.timing.elapsed());
             if (try s.tools.background.adoptRun(job)) {
                 adopted = true;
                 return null;
@@ -379,4 +389,13 @@ test "image handoff allocation failure leaves Outcome owned by Job" {
     const result = try takeJobResult(job, arena.allocator(), &.{});
     defer result.outcome.deinit(t.allocator);
     try t.expect(job.outcome == null);
+}
+
+test "auto-background threshold extends for one pending tool" {
+    const t = std.testing;
+    try t.expectEqual(@as(usize, 10_000), autoBackgroundAfterMs(10_000, 0));
+    try t.expectEqual(@as(usize, 30_000), autoBackgroundAfterMs(10_000, 1));
+    try t.expectEqual(@as(usize, 10_000), autoBackgroundAfterMs(10_000, 2));
+    try t.expectEqual(@as(usize, 150), autoBackgroundAfterMs(50, 1));
+    try t.expectEqual(@as(usize, 3_620_000), autoBackgroundAfterMs(3_600_000, 1));
 }
