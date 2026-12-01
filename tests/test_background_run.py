@@ -151,6 +151,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 code = "await tools.write({path:'ready',content:'unscoped'})"
         elif case == "resume":
             code = "await tools.sleep(150); 'resumed-result'" if index == 0 else None
+        elif case in ("single-pending", "single-pending-slow", "two-pending"):
+            if index == 0:
+                code = {
+                    "single-pending": "const r = await tools.bash({command: 'sleep 0.08'}); r.exit_code",
+                    "single-pending-slow": "const r = await tools.bash({command: 'sleep 0.3'}); r.exit_code",
+                    "two-pending": "const rs = await Promise.all([tools.bash({command:'sleep 0.4'}), tools.bash({command:'sleep 0.4'})]); rs.map(r => r.exit_code)",
+                }[case]
         elif index == 0:
             if case in ("wait", "empty-wait", "stop-reason"):
                 script = ("import sys, urllib.request; print('stdout-before', flush=True); "
@@ -234,8 +241,8 @@ class BackgroundRunTests(unittest.TestCase):
         self.thread.join()
         self.tmp.cleanup()
 
-    def config(self, extra=""):
-        (self.home / "config.toml").write_text("[limits]\nrun_background_after_ms = 50\n" + extra)
+    def config(self, extra="", background_after_ms=50):
+        (self.home / "config.toml").write_text(f"[limits]\nrun_background_after_ms = {background_after_ms}\n" + extra)
 
     def launch(self, *args):
         return subprocess.Popen([str(BIN), "ask", "--json", "initial", *args], cwd=self.cwd,
@@ -409,6 +416,23 @@ class BackgroundRunTests(unittest.TestCase):
 
     def test_overlap_keeps_await_console_changes_and_replay(self):
         self.assert_overlap()
+
+    def test_single_pending_tool_waits_past_the_threshold(self):
+        self.server.case = "single-pending"
+        events, _, _ = self.finish(self.launch())
+        notices = [e["run_end"]["output"] for e in events if "run_end" in e]
+        self.assertTrue(notices)
+        self.assertFalse(any("continuing in background" in output for output in notices))
+
+    def test_single_pending_tool_still_backgrounds_after_the_grace(self):
+        self.server.case = "single-pending-slow"
+        events, _, _ = self.finish(self.launch())
+        self.assertTrue(any("continuing in background" in e["run_end"]["output"] for e in events if "run_end" in e))
+
+    def test_two_pending_tools_keep_the_configured_threshold(self):
+        self.server.case = "two-pending"
+        events, _, _ = self.finish(self.launch())
+        self.assertTrue(any("continuing in background" in e["run_end"]["output"] for e in events if "run_end" in e))
 
     def use_codex(self):
         self.server.provider = "codex"
@@ -655,12 +679,17 @@ class BackgroundRunTests(unittest.TestCase):
         raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
         (self.cwd / "fixture.txt").write_text(raw)
         self.env["NIB_TUNE"] = "delivery=tool"
+        # Keep this Run in the foreground: the result file must be written before ask exits.
+        self.config(background_after_ms=30000)
         for mode in ("0", "7", "timeout"):
             with self.subTest(mode=mode):
                 self.server.case = f"bash-metadata-{mode}"
                 self.server.requests.clear()
+                (self.cwd / "wait-result.json").unlink(missing_ok=True)
                 events, rows, _ = self.finish(self.launch())
-                result = json.loads((self.cwd / "wait-result.json").read_text())
+                path = self.cwd / "wait-result.json"
+                self.assertTrue(path.exists(), f"mode {mode} did not write {path}")
+                result = json.loads(path.read_text())
                 self.assertEqual((result["kind"], result["ok"]), ("bash", mode == "0"))
                 bash = result["bash"]
                 self.assertIs(bash["timed_out"], mode == "timeout")
