@@ -771,6 +771,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         assert output["slow"] == "fetch: timed out after 300 ms" and elapsed < 2.5, (output, elapsed)
         assert output["truncated"] is False, output
         assert output["large"] == {"length": 1048576, "truncated": True, "clean": True}, output
+        assert output["largeJson"] == "fetch: JSON response text truncated at 1 MiB; request a smaller page or paginate", output
         print(f"Fetch E2E passed: redirect, HTML to Markdown, Accept header and timeout of a stalled read ({elapsed:.2f} s)")
 
         startup = []

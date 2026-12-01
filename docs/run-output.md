@@ -43,7 +43,7 @@ Standalone nib js/TUI `/js` show sandbox head/tail with `[console output truncat
 
 ## Tool data and explicit limits
 
-read returns { text, next_offset }, preserving requested offset/limit lines (default 2000), separate next-page start or null at EOF, file cap 16 MiB + 1 byte (inclusive). bash `{ exit_code, output }` preserves output, errors above 16 MiB with redirection advice. Explicit bounds: grep text/context ≤500 bytes; grep/glob truncated marks count limits; fetch text ≤1 MiB with { url, status, content_type, text, truncated }, no notices mixed into text, downloads >5 MiB error.
+read returns { text, next_offset }, preserving requested offset/limit lines (default 2000), separate next-page start or null at EOF, file cap 16 MiB + 1 byte (inclusive). bash `{ exit_code, output }` preserves output, errors above 16 MiB with redirection advice. Explicit bounds: grep text/context ≤500 bytes; grep/glob truncated marks count limits; fetch text ≤1 MiB with { url, status, content_type, text, truncated }, no notices mixed into text, downloads >5 MiB error. JSON responses cut by the 1 MiB text cap fail with a pagination error instead of returning partial JSON; other text keeps the prefix with `truncated: true`.
 
 Search fields/UTF-8 columns: [ADR 0012](adr/0012-search-and-fetch-tools.md).
 
