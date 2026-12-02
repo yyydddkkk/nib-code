@@ -4,13 +4,13 @@
 
 | Release | Installed size | Idle RSS | Total RSS of 10 idle instances |
 | --- | ---: | ---: | ---: |
-| nib 0.19.0 (Linux x86-64, static) | 6.7 MB | 4.6 MB | 46.2 MB |
+| nib 0.30.1 (Linux x86-64, static) | 6.9 MB | 4.9 MB | 49.5 MB |
 
-The installed size is for the extracted, stripped binary from the checksum-verified release archive. Idle RSS is the median of five trials with clean, signed-out TUIs in 140×40 PTYs, with no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. The README memory chart uses this nib measurement and retains the historical values for the other agents below.
+The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The README memory chart uses the 140×40 nib measurement and retains the historical values for the other agents below.
 
 ## Current prompt footprint
 
-The **shared prompt in nib 0.19.0 is 1,493 tokens**. It includes the common system instructions and JavaScript tool API, but not selected strategy variants, patches, endpoint-only tool text, or outer request-tool definitions. It is a measure of shared text, not a request total.
+Last measured on nib 0.19.0: the **shared prompt is 1,493 tokens**. It includes the common system instructions and JavaScript tool API, but not selected strategy variants, patches, endpoint-only tool text, or outer request-tool definitions. It is a measure of shared text, not a request total.
 
 | Example | Family → Profile | System | Request tool definitions | Total fixed input |
 | --- | --- | ---: | ---: | ---: |
