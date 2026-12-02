@@ -33,6 +33,23 @@ python3 scripts/lite_rss.py zig-out/lite-layout/bin/nib --startup-instances 10 -
 
 The probe uses 140×40 PTYs with isolated homes and a loopback mock provider. Startup RSS is sampled one second after `nib >` without typing. It also measures the parent and worker during a Turn (the summed RSS can double-count shared pages), and the parent after the worker exits. The Linux x86-64 experiment reached **156–160 KiB** at startup and **476–480 KiB** after a Turn across local test batches on one host; these are not CI thresholds or release guarantees. For before/after comparisons, measure both binaries on the same machine with the same terminal size and workload.
 
+### Active Turn over HTTPS
+
+After the two builds above, run the same workload against both:
+
+```sh
+python3 scripts/lite_rss.py zig-out/lite-baseline/bin/nib --active-turn --trials 5
+python3 scripts/lite_rss.py zig-out/lite-layout/bin/nib --active-turn --trials 5
+```
+
+This mode requires OpenSSL, Bubblewrap with mount namespace support, and a system CA bundle. It appends a one-use CA to a copy of the bundle visible only to the benchmarked binary, so the local TLS handshake is verified without changing the host trust store. In an isolated home, Lite makes two streamed Responses requests, runs a QuickJS script that launches `bash` and a short-lived `sleep`, and writes a file. The probe verifies the output and that no workers remain at idle.
+
+The probe samples `Rss`, `Pss`, and `Anonymous` from `/proc/<pid>/smaps_rollup` across Lite's process tree, including tool descendants, at a target interval of 5 ms. It reports the largest sampled sum for each field (the maxima need not occur in the same sample), separates phases at mock-server events, and separately shows samples with live tool descendants. RSS can double-count shared pages; PSS divides their cost among all processes mapping them, including unrelated processes on the host. These are sampled maxima of a fixed workload, not guarantees or host-wide measurements.
+
+If you already have a writable cgroup v2 parent with `memory` enabled in `cgroup.subtree_control`, pass `--cgroup-parent PATH`. The probe puts the Lite process and its descendants in a fresh child group per trial, outside the mock server and harness, and resets `memory.peak` immediately before the Turn. This is the peak of memory **charged** to that cgroup, including cache and kernel memory. Pages already charged to another group are not necessarily charged again. It is not an RSS or PSS measurement. Without this option, only the sampled maxima are reported.
+
+### Implementation
+
 `src/main.zig` checks `--lite` before it initializes the normal CLI environment. `src/cli/lite.zig` owns the input loop and re-execs `nib` as a worker per Turn or command. A short pipe carries the session ID and banner fingerprint back to the parent; the worker streams output directly to the terminal. `src/cli/lite_runs.zig` shares the read-only run-log parser with replay, and `src/cli/turn_activity.zig` owns the common `ask`/Lite timer. `scripts/lite-layout.ld` groups the startup constants and code in the ELF file. Its musl section and object names can change on a Zig upgrade; an unmatched rule can link successfully, so rerun the baseline and layout probes after upgrading. Do not carry the linker script over to another target.
 
 ## Apple silicon handoff

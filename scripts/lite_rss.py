@@ -281,11 +281,20 @@ def main():
     parser.add_argument('--tui-binary', type=Path, help='Compare a standalone frontend with a full nib binary')
     parser.add_argument('--trials', type=int, default=5)
     parser.add_argument('--size', default='140x40')
-    parser.add_argument('--startup-instances', type=int, help='Measure summed startup RSS of concurrent signed-out Lite instances')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--startup-instances', type=int, help='Measure summed startup RSS of concurrent signed-out Lite instances')
+    mode.add_argument('--active-turn', action='store_true', help='Measure the full process tree during a local HTTPS tool Turn')
+    parser.add_argument('--cgroup-parent', type=Path, help='Delegated cgroup v2 directory with the memory controller enabled')
     args = parser.parse_args()
     cols, rows = map(int, args.size.split('x'))
     if args.trials < 1 or (args.startup_instances is not None and args.startup_instances < 1):
         parser.error('trial and instance counts must be positive')
+    if args.cgroup_parent is not None and not args.active_turn:
+        parser.error('--cgroup-parent requires --active-turn')
+    if args.active_turn:
+        from lite_turn_rss import measure
+        measure(args.binary.resolve(), cols, rows, args.trials, args.cgroup_parent)
+        return
     if args.startup_instances is not None:
         samples = [startup_total(args.binary.resolve(), cols, rows, args.startup_instances) for _ in range(args.trials)]
         rss = median(samples)
