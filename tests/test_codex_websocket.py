@@ -448,11 +448,11 @@ def test_tui_fast(tmp):
         terminal.close()
         terminal = Terminal(tmp, env)
         wait_for(lambda: "gpt-6.1-terra · Fast" in rows(terminal)[0], "persisted Fast in the startup title")
-        assert rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · effort default ──╯")
+        assert rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · default ──╯")
         terminal.send("/simple\r")
         wait_for(lambda: rows(terminal)[-1] == "╰" + "─" * 118 + "╯", "plain input border in Simple mode")
         terminal.send("/simple\r")
-        wait_for(lambda: rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · effort default ──╯"), "Fast shown again in Normal mode")
+        wait_for(lambda: rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · default ──╯"), "Fast shown again in Normal mode")
         terminal.send("/new\r")
         wait_for(lambda: any("new session " in row and " · Fast" in row for row in rows(terminal)),
                  "Fast in the new-session notice")

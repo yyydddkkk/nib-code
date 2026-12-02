@@ -241,9 +241,9 @@ def test_simple_mode(tmp):
             return "\n".join(screen(terminal.read(), 160, 40))
 
         wait_for(lambda: "╭" + "─" * 158 + "╮" in view(), "resized normal frame")
-        wait_for(lambda: "effort default · context " in view(), "normal input metadata")
+        wait_for(lambda: "· default · context " in view(), "normal input metadata")
         terminal.send("/effort high\r")
-        wait_for(lambda: "effort high · context " in view().split("\n")[39], "updated effort on input border")
+        wait_for(lambda: "· high · context " in view().split("\n")[39], "updated effort on input border")
         terminal.send("\x13")
         wait_for(lambda: (home / "config.toml").exists() and 'ui = "simple"' in (home / "config.toml").read_text(), "Ctrl+S persistence")
         wait_for(lambda: "Ask about" not in view() and "tokens" not in view(), "Simple framed input")
