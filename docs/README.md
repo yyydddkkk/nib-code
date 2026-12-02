@@ -119,6 +119,7 @@ Run tool concurrency, nib ask --json, and `tools.agent` are implemented; see ADR
 ## Measurements
 
 - [Current prompt footprint, binary size, RSS, and comparisons](benchmarks.md)
+- [Lite line interface](lite.md): Linux x86-64 usage, RSS measurements, and an Apple silicon porting checklist.
 - [Idle memory experiments](memory-experiments.md): where idle RSS goes, what was tried, what to try next
 - [Native tool scheduling benchmark](scheduler-benchmark.md): model-free ReleaseFast phase timings, recording controls, observer overhead, and worker-reuse decision.
 

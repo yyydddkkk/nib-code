@@ -26,6 +26,7 @@ pub const Sink = struct {
     onToolActivity: ?*const fn (ctx: *anyopaque, name: []const u8) anyerror!void = null,
     onModelActivity: ?*const fn (ctx: *anyopaque, activity: ModelActivity) anyerror!void = null,
     onUserInserted: ?*const fn (ctx: *anyopaque, id: u64) anyerror!void = null,
+    onRunsCommitted: ?*const fn (ctx: *anyopaque, runs: []const runner.Executed) anyerror!void = null,
 
     pub fn modelActivity(sink: Sink, activity: ModelActivity) !void {
         if (sink.onModelActivity) |notify| try notify(sink.ctx, activity);
@@ -630,6 +631,8 @@ pub const Session = struct {
                 };
             }
             defer s.tools.fork_snapshot = null;
+            var inspected_runs: std.ArrayList(runner.Executed) = .empty;
+            defer inspected_runs.deinit(s.gpa);
             var run_results: std.ArrayList(session_log.RunResult) = .empty;
             defer run_results.deinit(s.gpa);
             var scopes: std.ArrayList(usize) = .empty;
@@ -641,6 +644,7 @@ pub const Session = struct {
                 const before_bytes = run_timing.tool_bytes;
                 const before_omitted = run_timing.omitted;
                 const result = try s.execute(call, sink, cancel, &run_timing);
+                if (sink.onRunsCommitted != null and runner.isRun(call.function.name)) try inspected_runs.append(s.gpa, result);
                 if (result.scope_id) |scope| try scopes.append(s.gpa, scope);
                 empty_runs = empty_runs and result.ok and result.empty and result.background_id == null and
                     result.tool_summary != null and result.tool_summary.?.counts.len == 0 and result.tool_summary.?.omitted == 0;
@@ -695,6 +699,7 @@ pub const Session = struct {
                 .tool_bytes = run_timing.tool_bytes,
                 .output_bytes = run_timing.output_bytes + background_output_bytes,
             }, run_results.items, scopes.items, waiting, started);
+            if (sink.onRunsCommitted) |notify| try notify(sink.ctx, inspected_runs.items);
             s.summary.?.steps += 1;
             s.summary.?.usage = s.usage;
             s.summary.?.timing.model_ms += model_ms;

@@ -6,7 +6,15 @@
 | --- | ---: | ---: | ---: |
 | nib 0.30.1 (Linux x86-64, static) | 6.9 MB | 4.9 MB | 49.5 MB |
 
-The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The README memory chart uses the 140×40 nib measurement and retains the historical values for the other agents below.
+The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The [full-screen memory chart](assets/bench-memory-light.svg) uses this nib measurement and the historical values for the other agents below.
+
+## Lite startup memory
+
+**Ten concurrent idle `nib --lite` instances: 1,552 KiB (1.59 MB) total RSS.** The measurement is the median of five trials on Linux x86-64, using the stripped ReleaseFast musl build with `-Dlite-layout=true`. Each process ran signed out in an isolated 140×40 PTY, with no typed input or model requests. RSS was sampled one second after all ten prompts appeared; summed RSS can count shared pages more than once. This is a startup measurement of an experimental build, not the default release or the memory used during a Turn.
+
+The README's subpixel chart uses the ten-instance totals. Its inset enlarges the Lite bar's width 100× without altering the main scale. The waffle and nested squares use per-instance averages derived from those same totals. Their ratios show RSS equivalence, not how many processes can actually run in a memory budget. The other agents' measurements are historical; the comparison covers the listed agents, not every coding agent.
+
+See [Lite measurement instructions](lite.md#linux-x86-64-measurement) to reproduce the build and measurement.
 
 ## Current prompt footprint
 

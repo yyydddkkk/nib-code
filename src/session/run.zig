@@ -83,13 +83,17 @@ pub const PollTarget = struct {
     }
 };
 
-pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, error_text: ?[]const u8 = null, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+
+pub fn isRun(name: []const u8) bool {
+    return std.mem.eql(u8, name, "run") or std.mem.eql(u8, name, "rerun");
+}
 
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
     const a = s.arena.allocator();
     const rerun = std.mem.eql(u8, call.function.name, "rerun");
-    if (!rerun and !std.mem.eql(u8, call.function.name, "run"))
+    if (!isRun(call.function.name))
         return .{ .ok = false, .output = try a.dupe(u8, "error: expected run or rerun") };
     var base: ?[]const u8 = null;
     var requested_cwd: ?[]const u8 = null;
@@ -160,7 +164,12 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     const tool_summary = try ToolSummary.init(a, timing.entries[0..timing.count], timing.run_index, timing.omitted - before_omitted);
     try tool_summary.annotateViews(a, ran.?.images);
     try sink.emit(sink.ctx, .{ .run_end = .{ .cwd = cwd, .ok = o.ok, .output = output, .changes = ran.?.changes, .tool_summary = tool_summary } });
-    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .error_text = if (!o.ok and sink.onRunsCommitted != null) try maskedErrorText(a, o.text) else null, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+}
+
+fn maskedErrorText(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const masked = try sandbox.redaction.mask(a, text, .plain);
+    return masked orelse try a.dupe(u8, text);
 }
 
 fn customCwd(a: std.mem.Allocator, code: []const u8) !?[]const u8 {

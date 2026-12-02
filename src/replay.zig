@@ -134,6 +134,10 @@ fn applyBackground(a: Allocator, runs: []Run, event: Value) !void {
 
 // Replacement records and fork headers retain assistant messages, not new Steps.
 pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
+    return loadLoggedRuns(a, data, false);
+}
+
+pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]Run {
     var runs: std.ArrayList(Run) = .empty;
     var sources: std.ArrayList(session_log.Source) = .empty;
     var length: usize = 0;
@@ -207,8 +211,8 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
                 const function = try field(call, "function");
                 const name = try string(try field(function, "name"));
                 if (!std.mem.eql(u8, name, "run") and !std.mem.eql(u8, name, "rerun")) continue;
-                const arguments = parse(a, try string(try field(function, "arguments"))) catch continue;
-                const code = if (std.mem.eql(u8, name, "rerun")) resolved: {
+                const arguments = parse(a, try string(try field(function, "arguments"))) catch if (include_invalid) null else continue;
+                const code = if (arguments == null) null else if (std.mem.eql(u8, name, "rerun")) resolved: {
                     var source_index = sources.items.len;
                     while (source_index > 0) {
                         source_index -= 1;
@@ -216,8 +220,8 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
                         if (source.step == step and source.run == index) break :resolved @as(?[]const u8, source.code);
                     }
                     break :resolved @as(?[]const u8, null);
-                } else optionalString(arguments, "code") catch continue;
-                if (code == null) continue;
+                } else optionalString(arguments.?, "code") catch null;
+                if (code == null and !include_invalid) continue;
                 const id = try string(try field(call, "id"));
                 var expected: ?[]const u8 = null;
                 for (messages[m + 1 ..]) |result| {
@@ -260,7 +264,7 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
                 for (sources.items) |source| if (source.step == step and source.run == index) {
                     source_reference = source.failed;
                 };
-                try runs.append(a, .{ .source_reference = source_reference, .completion_summary = completion_summary, .key = .{ .step = step, .run = index }, .code = code.?, .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id });
+                try runs.append(a, .{ .source_reference = source_reference, .completion_summary = completion_summary, .key = .{ .step = step, .run = index }, .code = code orelse "", .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id });
             }
         }
         if (deliveries) |value| if (value != .null) {

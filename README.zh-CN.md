@@ -9,7 +9,9 @@
 
 <p align="center"><a href="README.md">English</a> | 中文</p>
 
-专注 coding 的小而美 agent，安静地和你一起写代码。
+**地表最轻的 coding agent。**
+
+完整的工具链和会话管理，都在一个二进制里。
 
 nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、修改和验证。
 
@@ -17,12 +19,19 @@ nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、
 
 ### 内存占用：十个空闲实例
 
+**十个 nib Lite 空闲实例，RSS 合计 1.59 MB。** 在 Linux x86-64 上使用实验链接布局测得的启动数据；其他 agent 沿用历史数据。[测量方法 →](docs/benchmarks.md#lite-startup-memory)
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
-  <img src="docs/assets/bench-memory-light.svg" alt="十个空闲实例的总 RSS：nib 0.30.1 49.5 MB；pi 纯净版 1,134 MB；Codex CLI 1,164 MB；prime-agent 1,460 MB；Claude Code 1,750 MB；pi 日常扩展版 1,984 MB；dsh 5,459 MB。" width="880">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-subpixel-dark.svg">
+  <img src="docs/assets/bench-lite-subpixel-light.svg" alt="十个空闲实例的总 RSS（线性比例）：nib Lite 1.59 MB、pi 1,134 MB、Codex CLI 1,164 MB、prime-agent 1,460 MB、Claude Code 1,750 MB、pi 扩展版 1,984 MB、dsh 5,459 MB。插图将 Lite 的柱宽放大 100 倍。" width="820">
 </picture>
 
-**nib 0.30.1**：Linux x86-64 静态二进制 6.9 MB · 140×40 终端中单实例空闲 RSS 4.9 MB · 无运行时依赖。其他 agent 沿用历史数据。[测量方法 →](docs/benchmarks.md#current-nib-resource-usage)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-waffle-dark.svg">
+  <img src="docs/assets/bench-lite-waffle-light.svg" alt="华夫图显示 Claude Code 的单实例平均 RSS 约为 1,101 个 Lite 实例的平均值；嵌套方块按面积对比 dsh、Claude Code 和 Lite。" width="820">
+</picture>
+
+**默认全屏 TUI（nib 0.30.1）**：140×40 终端下，单实例空闲 RSS 为 4.9 MB。Linux x86-64 静态二进制 6.9 MB，无运行时依赖。
 
 ### 提示词长度
 
@@ -85,6 +94,8 @@ Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/pro
 `/mcp` 启用 config.toml 中配置的 MCP 服务器。
 
 不带参数的 `nib ask` 从终端读一行，只保留最终回答或错误。执行中，状态在 stderr 的同一行刷新。如果 shell 里没有 `n` 命令，可以用 `alias n='nib ask'` 缩短入口。
+
+在 Linux x86-64 上，`nib --lite` 打开实验性的行式界面，用终端自带的滚动历史，不改变默认全屏 TUI。[指令、测量与移植说明 →](docs/lite.md)
 
 项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。
 
