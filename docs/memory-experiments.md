@@ -1,0 +1,85 @@
+# Idle memory experiments (0.29.0 to 0.30.0)
+
+Local experiments on how much memory an idle `nib` TUI holds, and which changes are worth keeping. Nothing here shipped. Dated 2026-12-01; all numbers are observations from one Linux x86-64 machine, Zig 0.17.0, `-Doptimize=ReleaseSmall`, musl target.
+
+## Summary
+
+- **The idle cost on 0.30.0 is the screen buffers, not code or stacks.** libvaxis 0.6.0 allocates two dense cell arrays (the live `Screen` and the previous frame in `InternalScreen`). A `Cell` is 136 bytes, so a 283x73 terminal is 20,659 cells, about 2.7 MiB per array and 5.4 MiB together. They are memset at start, so all of it is resident. Idle anonymous memory on 0.29.0 and 0.30.0 is 5,464 KiB.
+- **Sparse screen buffers cut an empty screen by 4.6 MiB but are not a general win.** Once the screen is full of text they use about 0.5 MiB *more* than the dense arrays. Not proposed for a release.
+- **Link-order experiments (v4, v5) are real but unverified on 0.30.0 and not reproducible in-tree.** They only reduce file-backed pages touched at startup.
+- **Source tweaks (v3, v6) were worth about nothing.** Do not repeat them.
+- 0.29.0 to 0.30.0 changed idle memory by 12 KiB, inside noise.
+
+## Method
+
+Harness: `bench-idle.py`. Fresh process in a 283x73 PTY, signed out, sample taken after the first frame; seven or more runs per binary, run order rotated. Binaries are private copies; cold runs drop that file's page cache (`POSIX_FADV_DONTNEED`), warm runs read it first and check with `mincore`. Report Rss, Anonymous, and the `r--p` / `r-xp` image mappings from `smaps`.
+
+Limits that matter for reading any result:
+
+- It measures an **empty screen right after the first frame**, the best case for anything that saves memory on blank cells. Always add a populated-screen run (`scripts/fullscreen.py`, #224: resumes a session of N turns, scrolls, types, samples RSS, and hashes the terminal output so behavior changes are visible).
+- Warm RSS drifts by tens of KiB between batches even with all pages cached. Compare variants only inside one batch, with the baseline in that batch.
+- First-frame time is about 1.02 s everywhere because of the terminal capability probe timeout; it says nothing about code speed.
+
+## Results
+
+### 0.29.0 vs 0.30.0 vs the local libvaxis fork (empty screen, median KiB)
+
+| | 0.29.0 | 0.30.0 | v2 (local fork) |
+| --- | ---: | ---: | ---: |
+| Cold RSS | 7576 | 7588 | 2712 |
+| Warm RSS | 8084 | 8092 | 3232 |
+| Anonymous | 5464 | 5464 | 608 |
+
+The experiment trees v2 to v6 were all built on a local libvaxis fork (`SparseCells`, `PagedLoop`) that never reached `main`. Their baseline of about 600 KiB anonymous was already 4.8 MiB below `main`; this is why early "v2 to v6" numbers do not transfer to a release build.
+
+### Sparse screen buffers ported to 0.30.0 (branch `perf/sparse-screen`)
+
+Empty screen, median KiB: cold RSS 7588 to 2964, warm RSS 8088 to 3444, anonymous 5464 to 812. All 783 unit tests and the 37 e2e scripts in AGENTS.md pass; terminal output bytes were identical to `main` in 7 configurations.
+
+Populated screen (`scripts/fullscreen.py`, resumed session, RSS KiB):
+
+| Terminal / history | main | sparse |
+| --- | ---: | ---: |
+| 283x73, 1 turn | 7708 | 3780 |
+| 283x73, 3 turns | 7752 | 4412 |
+| 283x73, 8 turns | 7848 | 6476 |
+| 283x73, 60 turns (full) | 8292 | 8848 |
+| 120x40, 3 turns | 3992 | 3968 |
+| 120x40, 60 turns | 4512 | 5392 |
+| 80x24, 60 turns | 3804 | 4288 |
+
+Tiles hold 16 cells and the previous-frame cells carry their own small strings, so a mostly occupied screen costs more than a dense array. The port is 5 vendored libvaxis files (`third_party/vaxis/`) applied over the pinned dependency in `build.zig`; every libvaxis update needs a manual merge. The `PagedQueue` part of the fork was not ported. About 200 KiB of anonymous memory separates this port from the fork and is unexplained: the event queue buffer is 512 x 208 B = 104 KiB inline in `Loop` on the main thread stack, and only touched pages count, so it cannot account for all of it.
+
+### Link order (v4 text, v5 rodata)
+
+Measured on the 0.29.0-based fork tree, 283x73 empty screen, median KiB:
+
+| | v3 | v4 function order | v5 + rodata page order |
+| --- | ---: | ---: | ---: |
+| Cold RSS | 2624 | 1544 | 1412 |
+| Warm RSS | 3080 | 2356 | 1452 |
+| Anonymous | 604 | 608 | 604 |
+
+These only change which file pages are touched during startup; anonymous memory does not move. Process: link once with `-Dmemory-sections=true -Dstrip=false` and `--verbose-link`, trace first function entries with a ptrace profiler in fresh, repo, resumed and signed-in scenarios, relink with `--symbol-ordering-file`, then probe which `.rodata` pages are read and order those input sections. Needs the exact link command, a symbols build matching the final binary, and redoing everything after any source or Zig change. Not tried on 0.30.0; extrapolating the v4 data, expect roughly 1 MiB less cold RSS, which is a guess.
+
+Two lessons from v6: the rodata orderer must skip sections over about 32 KiB (a page that overlaps a 104 KB string table or a 1 MB constant otherwise drags the whole section to the front and makes the result worse than v5), and regenerating the orders after any rebuild is mandatory because `__func_NNN` suffixes change.
+
+### Things that did not matter
+
+- Thread stacks: the three worker threads touch 4 to 8 KiB each. Pages above their 16 MiB stack mappings are TLS and allocator blocks merged into the same VMA, already counted as allocations. Signal stacks are 256 KiB virtual per thread but only touched pages are resident.
+- Main thread stack held 112 to 120 KiB resident with about 10 KB of nonzero data, from `main.run` inlining the CLI subcommands. `@call(.never_inline, ...)` on the subcommand entry points and `tui.run` fixed that on the 0.29.0 fork tree (about 24 KiB anonymous). On 0.30.0 the frame only moves into `tui.run` (377 KB to 362 KB), the saving is about 30 KiB anonymous, and warm RSS got worse in the same batch (8284 to 8848 KiB, an image-mapping shift). Dropped.
+- v3 changes (parse TOML once, direct root log header encoding): no measurable idle effect.
+- `Session` is 3.3 KB, `App` 16 KB, `PagedLoop(Event)` 8 KB. Not the cause of anything.
+
+## Open leads
+
+1. **Shrink `Cell`** (tracked in #223). It is 136 B: `image` 52, `link` 32, `char` 24, `style` 20, the remaining 8 are three small fields plus padding. `image` and `link` are empty in nearly every cell, so both need to become small handles for the saving to be large. Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.
+2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
+3. `Session.runSteps` has a 1.1 MB stack frame. Idle runs never enter it, but every Turn pays it on the thread stack. Worth a look for peak memory, not idle.
+4. Fold the populated-screen scenario into the idle benchmark so one command reports both. Today they are separate (`bench-idle.py` is in the unpublished archive, `scripts/fullscreen.py` is in the repository).
+5. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
+
+## Where things are
+
+- Branch `perf/sparse-screen` (local, one WIP commit on top of 0.30.0): the port, `third_party/vaxis/README.md` explains the API differences.
+- A local archive outside the repo holds the profiling scripts (`bench-idle.py`, `trace-startup.py`, `relink.py`, rodata profilers, stack and allocation probes), raw JSON results, the link-order files, and diffs of the fork against upstream libvaxis and against 0.29.0. It is not published; recreate from the method above if it is lost.
