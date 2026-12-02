@@ -18,6 +18,8 @@ Change the default model from `deepseek-chat` to `deepseek-flash` and default `c
 
 **Real API verification (2026-11-01, `deepseek-flash`, thinking on by default, `NIB_THINKING` unset):** A task delegating to two subagents used 2 parent Steps and multiple Steps in each child; every request carried tools and returned `reasoning_content`, without any 400. This is the first real evidence for the return rule; `deepseek-chat`'s current status remains unverified.
 
+**Interrupted Steps (2026-12-02):** A cancelled Chat Completions Step commits `[interrupted by user]` as its `reasoning_content` when it streamed none, but only for the DeepSeek family or when the Session already sent reasoning to that service. A gateway fronting another model (e.g. Claude behind `chat_completions`) can reject an invented `reasoning_content`; after two interrupts every request failed in under a second.
+
 **Known limit:** Session logs written before this change lack assistant `reasoning_content`. Continuing these old Sessions with thinking models is expected to return API 400; start a new Session or use `NIB_THINKING=off`.
 
 **When to reconsider:**
