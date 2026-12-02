@@ -31,6 +31,8 @@ nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、
   <img src="docs/assets/bench-lite-waffle-light.svg" alt="华夫图显示 Claude Code 的单实例平均 RSS 约为 1,101 个 Lite 实例的平均值；嵌套方块按面积对比 dsh、Claude Code 和 Lite。" width="820">
 </picture>
 
+**运行一轮时：** Lite 按需启动 worker，结束即退出，没有常驻 daemon。一次本地 HTTPS 工具测试中，两种布局的整棵进程树 RSS 采样最高值均约为 20 MiB。[运行内存实测 →](docs/benchmarks.md#lite-memory-during-a-turn)
+
 **默认全屏 TUI（nib 0.30.1）**：140×40 终端下，单实例空闲 RSS 为 4.9 MB。Linux x86-64 静态二进制 6.9 MB，无运行时依赖。
 
 ### 提示词长度

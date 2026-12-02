@@ -31,6 +31,8 @@ nib works in Runs: the model writes one JavaScript script that reads, edits and 
   <img src="docs/assets/bench-lite-waffle-light.svg" alt="A waffle grid shows Claude Code's per-instance average as about 1,101 Lite units. Scaled nested squares compare dsh, Claude Code, and Lite." width="820">
 </picture>
 
+**During a Turn:** Lite starts a short-lived worker instead of keeping a daemon. In a local HTTPS tool test, sampled RSS for the full process tree reached about 20 MiB with either layout. [Active memory measurements →](docs/benchmarks.md#lite-memory-during-a-turn)
+
 **Default full-screen TUI (nib 0.30.1):** 4.9 MB idle RSS per instance in a 140×40 terminal. Linux x86-64 static binary: 6.9 MB, no runtime dependencies.
 
 ### Prompt length
