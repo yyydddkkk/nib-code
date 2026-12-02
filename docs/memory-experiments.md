@@ -16,7 +16,7 @@ Harness: `bench-idle.py`. Fresh process in a 283x73 PTY, signed out, sample take
 
 Limits that matter for reading any result:
 
-- It measures an **empty screen right after the first frame**, the best case for anything that saves memory on blank cells. Always add a populated-screen run (`fullscreen.py`: resumes a session of N turns, scrolls, types, samples RSS, and hashes the terminal output so behavior changes are visible).
+- It measures an **empty screen right after the first frame**, the best case for anything that saves memory on blank cells. Always add a populated-screen run (`scripts/fullscreen.py`, #224: resumes a session of N turns, scrolls, types, samples RSS, and hashes the terminal output so behavior changes are visible).
 - Warm RSS drifts by tens of KiB between batches even with all pages cached. Compare variants only inside one batch, with the baseline in that batch.
 - First-frame time is about 1.02 s everywhere because of the terminal capability probe timeout; it says nothing about code speed.
 
@@ -36,7 +36,7 @@ The experiment trees v2 to v6 were all built on a local libvaxis fork (`SparseCe
 
 Empty screen, median KiB: cold RSS 7588 to 2964, warm RSS 8088 to 3444, anonymous 5464 to 812. All 783 unit tests and the 37 e2e scripts in AGENTS.md pass; terminal output bytes were identical to `main` in 7 configurations.
 
-Populated screen (`fullscreen.py`, resumed session, RSS KiB):
+Populated screen (`scripts/fullscreen.py`, resumed session, RSS KiB):
 
 | Terminal / history | main | sparse |
 | --- | ---: | ---: |
@@ -73,13 +73,13 @@ Two lessons from v6: the rodata orderer must skip sections over about 32 KiB (a 
 
 ## Open leads
 
-1. **Shrink `Cell`** (136 B; `?Image.Placement` and other fields dominate). Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.
+1. **Shrink `Cell`** (tracked in #223). It is 136 B: `image` 52, `link` 32, `char` 24, `style` 20, the remaining 8 are three small fields plus padding. `image` and `link` are empty in nearly every cell, so both need to become small handles for the saving to be large. Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. `Session.runSteps` has a 1.1 MB stack frame. Idle runs never enter it, but every Turn pays it on the thread stack. Worth a look for peak memory, not idle.
-4. Extend `bench-idle.py` with the populated-screen scenario so a change that only helps blank cells cannot look like a win.
+4. Fold the populated-screen scenario into the idle benchmark so one command reports both. Today they are separate (`bench-idle.py` is in the unpublished archive, `scripts/fullscreen.py` is in the repository).
 5. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
 ## Where things are
 
 - Branch `perf/sparse-screen` (local, one WIP commit on top of 0.30.0): the port, `third_party/vaxis/README.md` explains the API differences.
-- A local archive outside the repo holds the profiling scripts (`bench-idle.py`, `fullscreen.py`, `trace-startup.py`, `relink.py`, rodata profilers, stack and allocation probes), raw JSON results, the link-order files, and diffs of the fork against upstream libvaxis and against 0.29.0. It is not published; recreate from the method above if it is lost.
+- A local archive outside the repo holds the profiling scripts (`bench-idle.py`, `trace-startup.py`, `relink.py`, rodata profilers, stack and allocation probes), raw JSON results, the link-order files, and diffs of the fork against upstream libvaxis and against 0.29.0. It is not published; recreate from the method above if it is lost.
