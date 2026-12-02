@@ -230,7 +230,16 @@ pub fn codexUsageText(buf: []u8, usage: CodexUsage) ![]const u8 {
             std.time.s_per_week => try out.writeAll("Codex weekly limit"),
             else => |seconds| try out.print("Codex {f} limit", .{std.Io.Duration.fromSeconds(seconds)}),
         }
-        try out.print(" · {d}% left", .{limit.remaining()});
+        const remaining = limit.remaining();
+        const bar_cells = 10;
+        const filled = switch (remaining) {
+            0 => 0,
+            100 => bar_cells,
+            else => std.math.clamp((remaining + 5) / 10, 1, bar_cells - 1),
+        };
+        try out.writeAll(" · ");
+        for (0..bar_cells) |cell| try out.writeAll(if (cell < filled) "█" else "░");
+        try out.print(" {d}% left", .{remaining});
         if (limit.reset_at) |reset_at| {
             if (reset_at == 0) continue;
             const reset: std.time.epoch.EpochSeconds = .{ .secs = reset_at };
@@ -254,16 +263,20 @@ pub fn retryReason(reason: []const u8) []const u8 {
     return @import("transcript/label.zig").promptPrefix(line);
 }
 
-test "Codex usage shows reported windows, remaining percent, and reset time in UTC" {
+test "Codex usage shows remaining bars, percentages, and reset times in UTC" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings(
-        "Codex 5h limit · 58% left · resets 2023-11-14 22:13 UTC\nCodex weekly limit · 0% left",
+        "Codex 5h limit · ██████░░░░ 58% left · resets 2023-11-14 22:13 UTC\nCodex weekly limit · ░░░░░░░░░░ 0% left",
         try codexUsageText(&buf, .{
             .{ .used_percent = 42, .limit_window_seconds = 18000, .reset_at = 1700000000 },
             .{ .used_percent = 100, .limit_window_seconds = 604800 },
         }),
     );
-    try std.testing.expectEqualStrings("Codex secondary limit · 100% left", try codexUsageText(&buf, .{ null, .{ .used_percent = 0 } }));
+    try std.testing.expectEqualStrings("Codex secondary limit · ██████████ 100% left", try codexUsageText(&buf, .{ null, .{ .used_percent = 0 } }));
+    try std.testing.expectEqualStrings(
+        "Codex primary limit · █░░░░░░░░░ 1% left\nCodex secondary limit · █████████░ 99% left",
+        try codexUsageText(&buf, .{ .{ .used_percent = 99 }, .{ .used_percent = 1 } }),
+    );
 }
 
 test "activity is optional and footer shows latest reported usage" {

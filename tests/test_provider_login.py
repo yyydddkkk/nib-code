@@ -334,8 +334,8 @@ def test_codex_browser_login(tmp):
         until_visible(terminal, "configured: default (model support varies)")
         assert "Codex usage · checking…" in visible(terminal)
         release_usage.set()
-        until_visible(terminal, "Codex 5h limit · 58% left · resets 2023-11-14 22:13 UTC")
-        until_visible(terminal, "Codex weekly limit · 0% left · resets 2023-11-21 22:13 UTC")
+        until_visible(terminal, "Codex 5h limit · ██████░░░░ 58% left · resets 2023-11-14 22:13 UTC")
+        until_visible(terminal, "Codex weekly limit · ░░░░░░░░░░ 0% left · resets 2023-11-21 22:13 UTC")
         assert "Codex usage · checking…" not in visible(terminal)
         assert store(home)["tokens"] == tokens
         terminal.send("/provider ")
@@ -344,10 +344,10 @@ def test_codex_browser_login(tmp):
         until_visible(terminal, "Codex · signed out · Codex CLI login kept")
         assert "tokens" not in store(home) and cli_file.read_text() == cli_auth
         mock.codex_usage = {"rate_limit": {"primary_window": None,
-                                           "secondary_window": {"used_percent": 80, "limit_window_seconds": 604800}}}
+                                           "secondary_window": {"used_percent": 92, "limit_window_seconds": 604800}}}
         terminal.send("/status\r")
         until_visible(terminal, "ChatGPT login from the Codex CLI")
-        until_visible(terminal, "Codex weekly limit · 20% left")
+        until_visible(terminal, "Codex weekly limit · █░░░░░░░░░ 8% left")
         mock.codex_usage = None
         terminal.send("/status\r")
         until_visible(terminal, "Codex usage unavailable")

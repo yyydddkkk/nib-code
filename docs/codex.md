@@ -67,7 +67,7 @@ NIB_THINKING=on defaults medium; NIB_REASONING_EFFORT explicitly selects support
 
 ## Checking remaining usage
 
-With Codex selected and signed in, `/status` also shows the percentage left in the Codex account's standard usage windows (typically 5 hours and one week), with reset times in UTC when available. It checks `GET /wham/usage` on the configured Codex backend using the existing login, without sending a model request or changing the credentials. If the lookup fails, `/status` still shows the local details and reports `Codex usage unavailable`.
+With Codex selected and signed in, `/status` shows a bar and the exact percentage left for each of the Codex account's standard usage windows (typically 5 hours and one week), with reset times in UTC when available. It checks `GET /wham/usage` on the configured Codex backend using the existing login, without sending a model request or changing the credentials. If the lookup fails, `/status` still shows the local details and reports `Codex usage unavailable`.
 
 ## Effort and prompt caching
 
