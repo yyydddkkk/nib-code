@@ -74,11 +74,12 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         if (s.cfg.simple) {
             const percent = s.context * 100 / @max(s.cfg.context_window, 1);
             if (percent >= 80) {
-                const label = std.fmt.bufPrint(&text.status, " context {d}% ", .{percent}) catch "";
+                const label = std.fmt.bufPrint(&text.context_label, " context {d}% ", .{percent}) catch "";
                 const w = win.gwidth(label);
                 if (w <= win.width - 2) _ = win.child(.{ .x_off = win.width - 1 - w, .y_off = input_y, .height = 1, .width = w }).printSegment(.{ .text = label, .style = .{ .dim = true } }, .{ .wrap = .none });
             }
-        } else {
+        }
+        {
             const meta = text.footer(s, win.width - 7);
             if (meta.len > 0) {
                 const meta_w = win.gwidth(meta);
@@ -494,9 +495,10 @@ test "Simple context label sits on the top border and Normal metadata is spaced"
             try testing.expectEqual(context >= 80, std.mem.endsWith(u8, top_row, " context 80% ╮"));
             try testing.expect(std.mem.indexOf(u8, bottom_row, "context") == null);
             try testing.expect(std.mem.indexOf(u8, bottom_row, "mock") == null);
+            try testing.expect(std.mem.endsWith(u8, bottom_row, " effort default ──╯"));
         } else {
             try testing.expect(std.mem.indexOf(u8, top_row, "context") == null);
-            try testing.expect(std.mem.endsWith(u8, bottom_row, if (context == 0) " mock ──╯" else " mock · context 79% ──╯") or std.mem.endsWith(u8, bottom_row, " mock · context 80% ──╯"));
+            try testing.expect(std.mem.endsWith(u8, bottom_row, if (context == 0) " mock · effort default ──╯" else " mock · effort default · context 79% ──╯") or std.mem.endsWith(u8, bottom_row, " mock · effort default · context 80% ──╯"));
             try testing.expect(std.mem.indexOf(u8, bottom_row, "% ─") != null or context == 0);
         }
     };
@@ -598,7 +600,7 @@ test "Fast appears on the input border only in Normal mode" {
                 try testing.expect(std.mem.indexOf(u8, bottom, "Fast") == null);
                 if (width >= 60) try testing.expect(std.mem.indexOf(u8, image, " context 100% ╮") != null);
             } else {
-                const meta = if (width == 11) " Fast ──╯\n" else " gpt-6.1-sol · Fast · context 100% ──╯\n";
+                const meta = if (width == 11) " Fast ──╯\n" else " gpt-6.1-sol · Fast · effort default · context 100% ──╯\n";
                 try testing.expect(std.mem.endsWith(u8, image, meta));
             }
         }
@@ -730,7 +732,7 @@ test "Simple layout snapshots and full-width hit testing" {
             defer gpa.free(image);
             try images.print(gpa, "--- {s} {d}x{d} context {d}% ---\n{s}", .{ if (simple) "simple" else "normal", size.w, size.h, context, image });
             try testing.expectEqual(@as(u16, 1), frame.window.x_off);
-            try testing.expectEqual(context >= 80, std.mem.indexOf(u8, image, "context 84%") != null);
+            try testing.expectEqual(context >= 80 and (simple or size.w >= 60), std.mem.indexOf(u8, image, "context 84%") != null);
             if (simple) {
                 try testing.expect(std.mem.indexOf(u8, image, "╭") != null);
                 try testing.expect(std.mem.indexOf(u8, image, "6.6k") == null);
