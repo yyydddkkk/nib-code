@@ -19,10 +19,10 @@ nib works in Runs: the model writes one JavaScript script that reads, edits and 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
-  <img src="docs/assets/bench-memory-light.svg" alt="Total idle RSS for ten instances: nib 0.19.0 46.2 MB; pi clean 1,134 MB; Codex CLI 1,164 MB; prime-agent 1,460 MB; Claude Code 1,750 MB; pi with extensions 1,984 MB; dsh 5,459 MB." width="880">
+  <img src="docs/assets/bench-memory-light.svg" alt="Total idle RSS for ten instances: nib 0.30.1 49.5 MB; pi clean 1,134 MB; Codex CLI 1,164 MB; prime-agent 1,460 MB; Claude Code 1,750 MB; pi with extensions 1,984 MB; dsh 5,459 MB." width="880">
 </picture>
 
-**nib 0.19.0:** 6.7 MB static Linux x86-64 binary · 4.6 MB idle RSS · no runtime dependencies. The chart uses fresh nib measurements; other agents retain their historical figures.
+**nib 0.30.1:** 6.9 MB static Linux x86-64 binary · 4.9 MB idle RSS in a 140×40 terminal · no runtime dependencies. Other agents retain their historical figures. [Measurement details →](docs/benchmarks.md#current-nib-resource-usage)
 
 ### Prompt length
 

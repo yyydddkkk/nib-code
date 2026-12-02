@@ -109,13 +109,13 @@ def main():
     data = json.loads((ROOT / "docs/benchmarks/data.json").read_text())
     output = ROOT / "docs/assets"
     output.mkdir(parents=True, exist_ok=True)
-    nib_ten_rss_mb = round(data["current_nib"]["ten_rss_kib"] * 1024 / 1_000_000, 1)
+    nib_ten_rss_mb = round(data["nib_memory"]["ten_rss_kib"] * 1024 / 1_000_000, 1)
     memory = [
         dict(row, ten_rss_mb=nib_ten_rss_mb) if row["name"] == "nib" else row
         for row in data["footprint"]
     ]
     prompt = [
-        dict(row, short="nib (shared)", prompt_tokens=data["current_nib"]["shared_prompt_tokens"])
+        dict(row, short="nib (shared)", prompt_tokens=data["nib_prompt"]["shared_prompt_tokens"])
         if row["name"] == "nib" else row
         for row in data["footprint"]
     ]
