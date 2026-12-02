@@ -46,11 +46,14 @@ pub fn read(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
     defer gpa.free(page.text);
     checkReadStat(stat, try file.stat(t.io)) catch |err|
         return fail(gpa, "{s}: {s}", .{ a.value.path, @errorName(err) });
-    const result = try std.json.Stringify.valueAlloc(gpa, page, .{});
+    var encoded: std.Io.Writer.Allocating = .init(gpa);
+    defer encoded.deinit();
+    std.json.Stringify.value(page, .{}, &encoded.writer) catch return error.OutOfMemory;
+    const result = try encoded.toOwnedSliceSentinel(0);
     errdefer gpa.free(result);
     try t.file_state.remember(t.io, gpa, path, stat);
     if (t.scope()) |scope| try scope.reads.read(t.io, gpa, path, .from(stat), first_offset, page.next_offset);
-    return .{ .ok = result };
+    return .{ .ok_z = result };
 }
 
 // Match the inclusive cap of allocRemaining(..., .limited(undo.file_limit + 1)).
@@ -345,7 +348,7 @@ test "edit reports factual hints when old_text is not found" {
     defer testing.allocator.free(read_args);
     const rr = try read(&t, testing.allocator, read_args);
     defer freeResult(rr);
-    try testing.expect(rr == .ok);
+    try testing.expect(rr == .ok_z);
 
     // Wrong indentation: closest line hint without claiming external change.
     const indent_args = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"old_text\":\"\\tbeta_target()\\n\",\"new_text\":\"x\"}}", .{path});
@@ -374,7 +377,8 @@ test "read slices lines and reports errors" {
 
     const r = try callTool("read", args);
     defer freeResult(r);
-    try testing.expectEqualStrings("{\"text\":\"b\\nc\\n\",\"next_offset\":4}", r.ok);
+    try testing.expectEqualStrings("{\"text\":\"b\\nc\\n\",\"next_offset\":4}", r.ok_z);
+    try testing.expectEqual(@as(u8, 0), r.ok_z[r.ok_z.len]);
 
     const missing = try callTool("read", "{\"path\":\"/nonexistent/x\"}");
     defer freeResult(missing);
@@ -396,13 +400,13 @@ test "read tail returns the last lines as a page" {
     defer testing.allocator.free(args);
     const r = try callTool("read", args);
     defer freeResult(r);
-    try testing.expectEqualStrings("{\"text\":\"c\\nd\",\"next_offset\":null}", r.ok);
+    try testing.expectEqualStrings("{\"text\":\"c\\nd\",\"next_offset\":null}", r.ok_z);
 
     const all_args = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":9}}", .{path});
     defer testing.allocator.free(all_args);
     const all = try callTool("read", all_args);
     defer freeResult(all);
-    try testing.expectEqualStrings("{\"text\":\"a\\nb\\nc\\nd\",\"next_offset\":null}", all.ok);
+    try testing.expectEqualStrings("{\"text\":\"a\\nb\\nc\\nd\",\"next_offset\":null}", all.ok_z);
 
     const overlap = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":2,\"offset\":1}}", .{path});
     defer testing.allocator.free(overlap);
@@ -666,7 +670,7 @@ test "read pagination boundaries do not add text" {
         defer freeResult(result);
         const expected = try std.json.Stringify.valueAlloc(testing.allocator, .{ .text = c.text, .next_offset = c.next_offset }, .{});
         defer testing.allocator.free(expected);
-        try testing.expectEqualStrings(expected, result.ok);
+        try testing.expectEqualStrings(expected, result.ok_z);
     }
 }
 
@@ -675,7 +679,7 @@ fn trackedCall(t: *Tools, name: []const u8, args: anytype) !void {
     defer testing.allocator.free(json);
     const result = Tools.call(t, testing.allocator, name, json);
     defer freeResult(result);
-    try testing.expect(result == .ok);
+    try testing.expect(result != .err);
 }
 
 test "change tracking excludes other writers between and after calls" {
@@ -780,7 +784,7 @@ const FileTest = struct {
         const result = try f.call(name, value);
         defer freeResult(result);
         if (result == .err) std.debug.print("tool failed: {s}\n", .{result.err});
-        try testing.expect(result == .ok);
+        try testing.expect(result != .err);
     }
 
     fn content(f: *FileTest, expected: []const u8) !void {
@@ -930,8 +934,8 @@ test "read preserves the inclusive size boundary for small and empty pages" {
             const result = try f.call("read", .{ .path = f.path, .limit = limit });
             defer freeResult(result);
             if (size <= read_file_limit) {
-                try testing.expect(result == .ok);
-                try testing.expectEqualStrings(if (limit == 0) "{\"text\":\"\",\"next_offset\":1}" else "{\"text\":\"a\\n\",\"next_offset\":2}", result.ok);
+                try testing.expect(result == .ok_z);
+                try testing.expectEqualStrings(if (limit == 0) "{\"text\":\"\",\"next_offset\":1}" else "{\"text\":\"a\\n\",\"next_offset\":2}", result.ok_z);
             } else {
                 try testing.expect(result == .err);
                 try testing.expect(std.mem.endsWith(u8, result.err, "StreamTooLong"));

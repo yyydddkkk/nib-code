@@ -157,7 +157,7 @@ pub const Recorder = struct {
 
     pub fn settle(r: *Recorder, index: usize, name: []const u8, args_json: []const u8, result: anytype) void {
         switch (result) {
-            .ok => |bytes| r.capture(index, name, args_json, true, bytes),
+            inline .ok, .ok_z => |bytes| r.capture(index, name, args_json, true, bytes),
             .err => |bytes| r.capture(index, name, args_json, false, bytes),
         }
     }
