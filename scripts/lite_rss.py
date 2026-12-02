@@ -2,7 +2,7 @@
 """Exercise the local --lite prototype and measure its Linux PTY footprint."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 import os
 from pathlib import Path
@@ -259,14 +259,38 @@ def trial(binary, cols, rows, tui_binary, *, check_timing=True):
     return result
 
 
+def startup_total(binary, cols, rows, count):
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        terminals = []
+        for i in range(count):
+            home = Path(directory) / str(i)
+            home.mkdir()
+            env = {'HOME': str(home), 'NIB_HOME': str(home / 'nib'), 'TERM': 'xterm-256color',
+                   'LANG': 'C.UTF-8', 'PATH': '/usr/bin:/bin'}
+            terminals.append(stack.enter_context(launch(binary, ['--lite'], home, env, cols, rows)))
+        for term in terminals:
+            term.until(PROMPT)
+        time.sleep(1)
+        assert all(not children(term.process.pid) for term in terminals)
+        return sum(memory(term.process.pid)[0] for term in terminals)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('--tui-binary', type=Path, help='Compare a standalone frontend with a full nib binary')
     parser.add_argument('--trials', type=int, default=5)
     parser.add_argument('--size', default='140x40')
+    parser.add_argument('--startup-instances', type=int, help='Measure summed startup RSS of concurrent signed-out Lite instances')
     args = parser.parse_args()
     cols, rows = map(int, args.size.split('x'))
+    if args.trials < 1 or (args.startup_instances is not None and args.startup_instances < 1):
+        parser.error('trial and instance counts must be positive')
+    if args.startup_instances is not None:
+        samples = [startup_total(args.binary.resolve(), cols, rows, args.startup_instances) for _ in range(args.trials)]
+        rss = median(samples)
+        print(f'{args.startup_instances} idle Lite instances: {rss:g} KiB ({rss * 1024 / 1_000_000:.2f} MB); RSS trials in KiB: {samples}')
+        return
     results = [trial(args.binary.resolve(), cols, rows, (args.tui_binary or args.binary).resolve()) for _ in range(args.trials)]
     for phase in results[0]:
         samples = [run[phase] for run in results]

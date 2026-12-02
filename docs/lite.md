@@ -28,6 +28,7 @@ zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseFast -Dstrip=true --prefi
 zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseFast -Dstrip=true -Dlite-layout=true --prefix zig-out/lite-layout
 python3 scripts/lite_rss.py zig-out/lite-baseline/bin/nib --trials 5
 python3 scripts/lite_rss.py zig-out/lite-layout/bin/nib --trials 5
+python3 scripts/lite_rss.py zig-out/lite-layout/bin/nib --startup-instances 10 --trials 5
 ```
 
 The probe uses 140×40 PTYs with isolated homes and a loopback mock provider. Startup RSS is sampled one second after `nib >` without typing. It also measures the parent and worker during a Turn (the summed RSS can double-count shared pages), and the parent after the worker exits. The Linux x86-64 experiment reached **156–160 KiB** at startup and **476–480 KiB** after a Turn across local test batches on one host; these are not CI thresholds or release guarantees. For before/after comparisons, measure both binaries on the same machine with the same terminal size and workload.

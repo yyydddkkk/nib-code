@@ -9,7 +9,9 @@
 
 <p align="center">English | <a href="README.zh-CN.md">中文</a></p>
 
-A small, focused, quiet coding agent.
+**The lightest coding agent on Earth.**
+
+A complete toolchain and persistent sessions, in one binary.
 
 nib works in Runs: the model writes one JavaScript script that reads, edits and checks your project in a single step.
 
@@ -17,12 +19,19 @@ nib works in Runs: the model writes one JavaScript script that reads, edits and 
 
 ### Memory: ten idle instances
 
+**Ten idle nib Lite instances: 1.59 MB total RSS.** Measured at startup on Linux x86-64 with the experimental linker layout. Other agents retain their historical measurements. [Measurement details →](docs/benchmarks.md#lite-startup-memory)
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
-  <img src="docs/assets/bench-memory-light.svg" alt="Total idle RSS for ten instances: nib 0.30.1 49.5 MB; pi clean 1,134 MB; Codex CLI 1,164 MB; prime-agent 1,460 MB; Claude Code 1,750 MB; pi with extensions 1,984 MB; dsh 5,459 MB." width="880">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-subpixel-dark.svg">
+  <img src="docs/assets/bench-lite-subpixel-light.svg" alt="Ten idle instances at true linear scale: nib Lite 1.59 MB, pi 1,134 MB, Codex CLI 1,164 MB, prime-agent 1,460 MB, Claude Code 1,750 MB, pi with extensions 1,984 MB, and dsh 5,459 MB. An inset magnifies the Lite bar 100 times." width="820">
 </picture>
 
-**nib 0.30.1:** 6.9 MB static Linux x86-64 binary · 4.9 MB idle RSS in a 140×40 terminal · no runtime dependencies. Other agents retain their historical figures. [Measurement details →](docs/benchmarks.md#current-nib-resource-usage)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-waffle-dark.svg">
+  <img src="docs/assets/bench-lite-waffle-light.svg" alt="A waffle grid shows Claude Code's per-instance average as about 1,101 Lite units. Scaled nested squares compare dsh, Claude Code, and Lite." width="820">
+</picture>
+
+**Default full-screen TUI (nib 0.30.1):** 4.9 MB idle RSS per instance in a 140×40 terminal. Linux x86-64 static binary: 6.9 MB, no runtime dependencies.
 
 ### Prompt length
 

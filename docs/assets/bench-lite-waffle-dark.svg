@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="502" viewBox="0 0 820 502" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+<title id="title">Footprint to scale: one instance vs. one instance</title>
+<desc id="desc">A waffle of 1101 Lite-sized cells approximates Claude Code's per-instance RSS. Separate nested squares compare dsh, Claude Code and Lite using the same area scale. Figures are per-instance averages of the measured ten-instance totals.</desc>
+<rect x="0.5" y="0.5" width="819" height="501" fill="#0d1117" rx="12" stroke="#30363d"/>
+<text x="36" y="42" font-size="22" font-weight="730" fill="#f0f6fc" letter-spacing="-.25">Footprint to scale: one instance vs. one instance</text>
+<text x="36" y="65" font-size="12.5" font-weight="500" fill="#a0aaba" >True 2D area comparison · Per-instance averages from ten-instance totals</text>
+<text x="36" y="104" font-size="13" font-weight="670" fill="#f0f6fc" >1 Claude Code (175 MB) ≈ 1,101 Lite instances</text>
+<defs>
+<pattern id="waffle" x="36" y="122" width="9" height="9" patternUnits="userSpaceOnUse">
+<rect width="7.5" height="7.5" rx="1.2" fill="#252e38"/>
+</pattern>
+</defs>
+<rect x="36" y="122" width="304.5" height="286.5" fill="url(#waffle)"/>
+<rect x="36" y="410" width="115.5" height="7.5" fill="url(#waffle)"/>
+<rect x="36" y="122" width="7.5" height="7.5" rx="1.2" fill="#60a5fa"/>
+<rect x="33.5" y="119.5" width="12.5" height="12.5" fill="none" rx="2.5" stroke="#60a5fa" stroke-width="1.2"/>
+<rect x="36" y="439" width="9" height="9" fill="#60a5fa" rx="1.5"/>
+<text x="51" y="448" font-size="11" font-weight="660" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">1 Lite (~159 kB)</text>
+<rect x="182" y="439" width="9" height="9" fill="#252e38" rx="1.5"/>
+<text x="197" y="448" font-size="11" font-weight="500" fill="#a0aaba" >1,100 more Lite units of RSS</text>
+<path d="M418 88V450" fill="none" stroke="#30363d" stroke-dasharray="4 4"/>
+<text x="454" y="104" font-size="13" font-weight="670" fill="#f0f6fc" >Nested area: dsh, Claude Code and Lite</text>
+<rect x="476" y="123" width="228" height="228" fill="#161b22" rx="8" stroke="#30363d" stroke-width="1.4"/>
+<text x="490" y="147" font-size="13" font-weight="660" fill="#c9d1d9" >1 dsh</text>
+<text x="490" y="165" font-size="11.5" font-weight="560" fill="#a0aaba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">545.9 MB (3,435×)</text>
+<rect x="562.909" y="209.909" width="129.091" height="129.091" fill="#252e38" rx="5" stroke="#576576" stroke-width="1"/>
+<text x="574.91" y="233.91" font-size="11.5" font-weight="660" fill="#f0f6fc" >1 Claude Code</text>
+<text x="574.91" y="250.91" font-size="10.5" font-weight="560" fill="#a0aaba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">175 MB (1,101×)</text>
+<rect x="679" y="326" width="3.890" height="3.890" fill="#60a5fa" />
+<circle cx="680.9451098851445" cy="327.94510988514446" r="9" fill="none" stroke="#60a5fa" stroke-width="1.2" stroke-dasharray="2 2"/>
+<path d="M680.95 337V384H633" fill="none" stroke="#60a5fa" stroke-width="1.2"/>
+<text x="625" y="388" font-size="11.5" font-weight="690" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="end">1 nib Lite (~159 kB)</text>
+<text x="625" y="407" font-size="11" font-weight="500" fill="#a0aaba" text-anchor="end">True area: 3.9 × 3.9 px</text>
+<path d="M36 466H784" fill="none" stroke="#30363d" />
+<text x="36" y="487" font-size="10.5" font-weight="500" fill="#a0aaba" >Lite: experimental Linux x86-64 build · Other agents: historical measurements · RSS equivalence, not a capacity test.</text>
+</svg>
