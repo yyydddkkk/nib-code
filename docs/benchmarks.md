@@ -16,6 +16,19 @@ The README's subpixel chart uses the ten-instance totals. Its inset enlarges the
 
 See [Lite measurement instructions](lite.md#linux-x86-64-measurement) to reproduce the build and measurement.
 
+## Lite memory during a Turn
+
+Two stripped, statically linked Linux x86-64 musl builds from `v0.31.0` with Zig 0.17.0, differing only in `-Dlite-layout`. The workload is a fresh Lite session in a 140×40 PTY, with a local HTTPS Responses mock and one QuickJS Run that executes a shell command and writes a file. Values are medians of five trials in KiB.
+
+| Measurement | Default layout | Experimental layout |
+| --- | ---: | ---: |
+| Startup idle RSS | 412 | 152 |
+| Largest sampled process-tree RSS during the Turn | 20,448 | 19,924 |
+| Largest sampled process-tree PSS during the Turn | 11,989 | 11,807 |
+| Post-Turn idle RSS | 672 | 412 |
+
+The largest samples in both builds occurred with shell-tool descendants alive. Samples sum the Lite process, worker, and tool descendants at roughly 5 ms intervals. RSS can count shared pages more than once; PSS apportions them across processes mapping them. This local run had no delegated memory cgroup, so it did not measure the kernel-recorded cgroup peak and may have missed short spikes. The experimental layout reduced cold idle RSS by 63%, but the sampled Turn maxima changed by less than 3% on this workload. See the [HTTPS probe](lite.md#active-turn-over-https) for reproduction steps.
+
 ## Current prompt footprint
 
 Last measured on nib 0.19.0: the **shared prompt is 1,493 tokens**. It includes the common system instructions and JavaScript tool API, but not selected strategy variants, patches, endpoint-only tool text, or outer request-tool definitions. It is a measure of shared text, not a request total.
