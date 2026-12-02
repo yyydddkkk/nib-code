@@ -109,7 +109,6 @@ pub const Status = struct {
 /// Printed slices must survive until vaxis renders the frame.
 pub const Text = struct {
     status: [512]u8 = undefined,
-    context_label: [32]u8 = undefined,
     activity: [512]u8 = undefined,
     narrow_activity: [512]u8 = undefined,
     orbit_cell: ?orbit.Cell = null,
@@ -201,21 +200,19 @@ pub const Text = struct {
     }
 
     pub fn footer(text: *Text, s: Status, width: u16) []const u8 {
-        if (s.signed_out) return if (!s.cfg.simple and width >= 14) "Not signed in" else "";
+        if (s.signed_out) return if (width >= 14) "Not signed in" else "";
         const effort = s.cfg.loggedEffort();
         const fast = if (s.fastRequested()) " · Fast" else "";
         const vaxis = @import("vaxis");
-        if (!s.cfg.simple) {
-            if (s.context > 0) {
-                const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s} · context {d}%", .{ s.cfg.model, fast, effort, s.context * 100 / @max(s.cfg.context_window, 1) }) catch "";
-                if (line.len > 0 and vaxis.gwidth.gwidth(line, .unicode) <= width) return line;
-            }
-            const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s}", .{ s.cfg.model, fast, effort }) catch "";
+        if (s.context > 0) {
+            const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s} · context {d}%", .{ s.cfg.model, fast, effort, s.context * 100 / @max(s.cfg.context_window, 1) }) catch "";
             if (line.len > 0 and vaxis.gwidth.gwidth(line, .unicode) <= width) return line;
         }
+        const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s}", .{ s.cfg.model, fast, effort }) catch "";
+        if (line.len > 0 and vaxis.gwidth.gwidth(line, .unicode) <= width) return line;
         const label = std.fmt.bufPrint(&text.status, "effort {s}", .{effort}) catch "";
         if (vaxis.gwidth.gwidth(label, .unicode) <= width and label.len > 0) return label;
-        return if (fast.len > 0 and width >= 4 and !s.cfg.simple) "Fast" else "";
+        return if (fast.len > 0 and width >= 4) "Fast" else "";
     }
 };
 
@@ -321,8 +318,7 @@ test "footer shows effective effort before usage is available" {
     try active.setEffort("high");
     try std.testing.expectEqualStrings("m · effort high", text.footer(.{ .cfg = active }, 200));
     try active.setEffort("off");
-    active.simple = true;
-    try std.testing.expectEqualStrings("effort off", text.footer(.{ .cfg = active }, 200));
+    try std.testing.expectEqualStrings("m · effort off", text.footer(.{ .cfg = active }, 200));
     try std.testing.expectEqualStrings("", text.footer(.{ .cfg = active }, 9));
 }
 

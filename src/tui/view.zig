@@ -74,12 +74,11 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         if (s.cfg.simple) {
             const percent = s.context * 100 / @max(s.cfg.context_window, 1);
             if (percent >= 80) {
-                const label = std.fmt.bufPrint(&text.context_label, " context {d}% ", .{percent}) catch "";
+                const label = std.fmt.bufPrint(&text.status, " context {d}% ", .{percent}) catch "";
                 const w = win.gwidth(label);
                 if (w <= win.width - 2) _ = win.child(.{ .x_off = win.width - 1 - w, .y_off = input_y, .height = 1, .width = w }).printSegment(.{ .text = label, .style = .{ .dim = true } }, .{ .wrap = .none });
             }
-        }
-        {
+        } else {
             const meta = text.footer(s, win.width - 7);
             if (meta.len > 0) {
                 const meta_w = win.gwidth(meta);
@@ -495,7 +494,7 @@ test "Simple context label sits on the top border and Normal metadata is spaced"
             try testing.expectEqual(context >= 80, std.mem.endsWith(u8, top_row, " context 80% ╮"));
             try testing.expect(std.mem.indexOf(u8, bottom_row, "context") == null);
             try testing.expect(std.mem.indexOf(u8, bottom_row, "mock") == null);
-            try testing.expect(std.mem.endsWith(u8, bottom_row, " effort default ──╯"));
+            try testing.expect(std.mem.indexOf(u8, bottom_row, "effort") == null);
         } else {
             try testing.expect(std.mem.indexOf(u8, top_row, "context") == null);
             try testing.expect(std.mem.endsWith(u8, bottom_row, if (context == 0) " mock · effort default ──╯" else " mock · effort default · context 79% ──╯") or std.mem.endsWith(u8, bottom_row, " mock · effort default · context 80% ──╯"));

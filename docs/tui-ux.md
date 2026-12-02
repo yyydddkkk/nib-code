@@ -26,7 +26,7 @@ With the top-level `open` key in `config.toml` ([config.md](config.md#open)), fi
 
 Recovery notices come only from the TUI, outside model history. `nib ask` (including non-TTY and NDJSON) adds no notices, preserving output channels and exit codes for scripts. `run_end` adds optional `background_id` to associate automatic background Runs; NDJSON event structure otherwise remains unchanged.
 
-The bottom border shows the model and current reasoning effort, plus context percentage when usage is available. Without usable credentials it shows `Not signed in` instead of a model, an empty transcript shows `No provider · /provider to sign in`. Normal-mode Turn footers show only dim, right-aligned elapsed time. When files changed, their expandable summary shares the row on the left, with a two-row fallback on narrow terminals. Run and Step counts, tokens, tool data, detailed model/Run timing and cache data live in `/status` (local, also available while running).
+In Normal mode, the bottom border shows the model and current reasoning effort, plus context percentage when usage is available. Without usable credentials it shows `Not signed in` instead of a model, an empty transcript shows `No provider · /provider to sign in`. Normal-mode Turn footers show only dim, right-aligned elapsed time. When files changed, their expandable summary shares the row on the left, with a two-row fallback on narrow terminals. Run and Step counts, tokens, tool data, detailed model/Run timing and cache data live in `/status` (local, also available while running).
 
 Sent user messages show `▎ text` with a blue accent and subtle terminal-background-derived shading for light/dark themes. During drag selection, hold the left button and scroll across screens. Release to keep the selection, then right-click to copy the complete historical range, including offscreen lines. Bottom following pauses during selection. See [undo.md](undo.md) for `/undo` scope and conflict handling.
 
@@ -42,7 +42,7 @@ The framed input sits flush with the last terminal row. At heights of at least 8
 
 Ctrl+S or `/simple` toggles between Normal and Simple. Changes persist without a notice, including during a Turn. Normal mode is the default. Ctrl+Shift+S also works when delivered distinctly by the terminal; Kitty binds that chord to paste-from-selection by default, so use Ctrl+S there. Raw mode disables IXON so Ctrl+S does not freeze output. `/help` lists `Ctrl+S toggle Simple mode`.
 
-Simple mode hides Turn footers; `/status` retains all details. Width, margins, turn spacing and the bordered input box match Normal mode, including the input flush with the last row. The input has no placeholder. Its bottom border shows only reasoning effort; at 80% context usage or above a dim ` context N% ` is right-aligned inside the corners of the top border.
+Simple mode hides Turn footers; `/status` retains all details. Width, margins, turn spacing and the bordered input box match Normal mode, including the input flush with the last row. The input has no placeholder. Its bottom border is always plain; at 80% context usage or above a dim ` context N% ` is right-aligned inside the corners of the top border.
 
 The signed-out hint, activity, menus, provider flows, notices, errors and warnings remain available.
 

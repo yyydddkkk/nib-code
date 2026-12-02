@@ -56,7 +56,7 @@ Streaming: once the header and delimiter rows are complete the table renders ali
 
 Ctrl+S or `/simple` toggles between Normal and Simple. Changes persist without a notice, including during a Turn. Normal mode is the default. Ctrl+Shift+S also works when delivered distinctly by the terminal; Kitty binds that chord to paste-from-selection by default, so use Ctrl+S there. Raw mode disables IXON so Ctrl+S does not freeze output. `/help` lists `Ctrl+S toggle Simple mode`.
 
-Simple mode hides Turn footers; `/status` retains all details. Width, margins, turn spacing and the bordered input box match Normal mode, including the input flush with the last row. The input has no placeholder. Its bottom border shows only reasoning effort; at 80% context usage or above a dim ` context N% ` is right-aligned inside the corners of the top border.
+Simple mode hides Turn footers; `/status` retains all details. Width, margins, turn spacing and the bordered input box match Normal mode, including the input flush with the last row. The input has no placeholder. Its bottom border is always plain; at 80% context usage or above a dim ` context N% ` is right-aligned inside the corners of the top border.
 
 The signed-out hint, activity, menus, provider flows, notices, errors and warnings remain available.
 
