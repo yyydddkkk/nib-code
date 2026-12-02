@@ -6,8 +6,11 @@ const session = @import("../session.zig");
 const stderr = std.Io.File.stderr;
 
 pub fn read(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
-    var erase = if (os == .linux or os == .macos) Utf8Erase.enable() else null;
-    defer if (erase) |*guard| guard.restore();
+    const supports_utf8_erase = os == .linux or os == .macos;
+    const erase = if (supports_utf8_erase) Utf8Erase.enable() else {};
+    defer if (supports_utf8_erase) {
+        if (erase) |*guard| guard.restore();
+    };
     try stderr().writeStreamingAll(io, "nib > ");
     var buffer: [4096]u8 = undefined;
     var reader = std.Io.File.stdin().reader(io, &buffer);
