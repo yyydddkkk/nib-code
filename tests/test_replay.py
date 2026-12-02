@@ -876,6 +876,28 @@ class ReplayTests(unittest.TestCase):
             plain = self.command("replay", session, "--all")
             self.assertIn(f"end={end}", plain.stdout)
 
+    def test_read_result_sentinel_preserves_json_and_replay(self):
+        first = '你😀"\\\\\t\x00\r\n'
+        second = "second\n"
+        (self.cwd / "mixed.txt").write_bytes((first + second).encode())
+        expected = [{"text": first, "next_offset": 2}, {"text": second, "next_offset": None}]
+        expected_js = json.dumps(expected, ensure_ascii=True, separators=(",", ":"))
+        code = (
+            'const pages = [await tools.read({path:"mixed.txt",limit:1}),'
+            'await tools.read({path:"mixed.txt",offset:2})];'
+            f'if(JSON.stringify(pages)!==JSON.stringify({expected_js})) throw new Error("read mismatch");'
+            'console.log("verified");'
+        )
+        session = self.ask([code])
+        calls = [r for r in jsonl(self.calls_path(session)) if r.get("name") == "read"]
+        self.assertEqual(len(calls), 2)
+        for row, page in zip(calls, expected):
+            raw = json.dumps(page, ensure_ascii=False, separators=(",", ":"))
+            self.assertEqual(row["result"], raw)
+            self.assertEqual(hashlib.sha256(raw.encode()).hexdigest(), row["sha256"])
+        report = self.replay(session, "--run", "1:0")
+        self.assertIs(report["match"], True, report)
+
     def test_large_result_is_complete_in_js_but_recording_and_replay_stay_bounded(self):
         payload = "x" * (1024 * 1024 + 64)
         (self.cwd / "large.txt").write_text(payload)

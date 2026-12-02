@@ -82,7 +82,7 @@ pub const State = struct {
             st.mutex.lockUncancelable(st.io);
             defer st.mutex.unlock(st.io);
             if (timing) |t| {
-                t.complete(call.timing_index.?, start_ms, end_ms, result == .ok);
+                t.complete(call.timing_index.?, start_ms, end_ms, result != .err);
                 if (result == .ok and std.mem.eql(u8, call.name, "mcp")) {
                     const parsed = std.json.parseFromSlice(struct { ok: bool = true }, st.gpa, result.ok, .{ .ignore_unknown_fields = true }) catch null;
                     if (parsed) |p| {
@@ -171,6 +171,10 @@ pub const State = struct {
                 defer st.gpa.free(source);
                 break :blk c.JS_ParseJSON(ctx, source.ptr, source.len, "<tool>");
             },
+            .ok_z => |json| if (call.string_result)
+                c.JS_NewStringLen(ctx, json.ptr, json.len)
+            else
+                c.JS_ParseJSON(ctx, json.ptr, json.len, "<tool>"),
             .err => |msg| blk: {
                 const err = c.JS_NewError(ctx);
                 _ = c.JS_SetPropertyStr(ctx, err, "message", c.JS_NewStringLen(ctx, msg.ptr, msg.len));

@@ -46,6 +46,8 @@ pub const Limits = struct {
 pub const ToolResult = union(enum) {
     /// JSON.
     ok: []u8,
+    /// JSON owned with its NUL sentinel for QuickJS.
+    ok_z: [:0]u8,
     err: []u8,
 };
 
