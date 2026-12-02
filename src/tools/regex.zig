@@ -3,7 +3,7 @@ const c = @import("qjs");
 
 extern fn lre_compile(plen: *c_int, error_msg: [*]u8, error_msg_size: c_int, buf: [*]const u8, buf_len: usize, re_flags: c_int, opaque_ptr: ?*anyopaque) ?[*]u8;
 extern fn lre_exec(capture: [*]?[*]u8, bc_buf: [*]const u8, cbuf: [*]const u8, cindex: c_int, clen: c_int, cbuf_type: c_int, opaque_ptr: ?*anyopaque) c_int;
-extern fn lre_get_capture_count(bc_buf: [*]const u8) c_int;
+extern fn lre_get_alloc_count(bc_buf: [*]const u8) c_int;
 
 const flag_ignore_case = 1 << 1;
 const flag_multiline = 1 << 2;
@@ -38,7 +38,8 @@ pub const Engine = struct {
 /// compilation and may be executed from any thread's Engine.
 pub const Regex = struct {
     bytecode: [*]u8,
-    captures: usize,
+    // QuickJS uses this buffer for captures and internal regex registers.
+    scratch_len: usize,
 
     /// libregexp's parser peeks at the byte after the pattern, hence the sentinel.
     pub fn compile(e: *Engine, pattern: [:0]const u8, ignore_case: bool, message: *[128]u8) !Regex {
@@ -46,7 +47,7 @@ pub const Regex = struct {
         const flags: c_int = if (ignore_case) flag_multiline | flag_ignore_case else flag_multiline;
         @memset(message, 0);
         const bc = lre_compile(&len, message, message.len, pattern.ptr, pattern.len, flags, e.ctx) orelse return error.InvalidPattern;
-        return .{ .bytecode = bc, .captures = @intCast(lre_get_capture_count(bc)) };
+        return .{ .bytecode = bc, .scratch_len = @intCast(lre_get_alloc_count(bc)) };
     }
 
     /// With the Engine that compiled it.
@@ -56,7 +57,7 @@ pub const Regex = struct {
 
     /// Start of the first match at or after `from`. `u8` text is matched as Latin-1, `u16` as UTF-16.
     pub fn find(r: Regex, e: *Engine, comptime T: type, text: []const T, from: usize, scratch: []?[*]u8) !?usize {
-        std.debug.assert(scratch.len >= r.captures * 2);
+        std.debug.assert(scratch.len >= r.scratch_len);
         if (from > text.len) return null;
         const bytes: [*]const u8 = @ptrCast(text.ptr);
         const ret = lre_exec(scratch.ptr, r.bytecode, bytes, @intCast(from), @intCast(text.len), if (T == u8) 0 else 1, e.ctx);
@@ -103,4 +104,18 @@ test "a set cancel flag interrupts catastrophic backtracking" {
     defer r.deinit(&e);
     var scratch: [8]?[*]u8 = undefined;
     try testing.expectError(error.Canceled, r.find(&e, u8, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", 0, &scratch));
+}
+
+test "bounded repetitions reserve scratch for QuickJS registers" {
+    var e: Engine = undefined;
+    try e.init(null);
+    defer e.deinit();
+    var message: [128]u8 = undefined;
+    const r = try Regex.compile(&e, "a.{0,60}b", false, &message);
+    defer r.deinit(&e);
+
+    try testing.expect(r.scratch_len > 2);
+    const scratch = try testing.allocator.alloc(?[*]u8, r.scratch_len);
+    defer testing.allocator.free(scratch);
+    try testing.expectEqual(@as(?usize, 2), try r.find(&e, u8, "xxa---b", 0, scratch));
 }
