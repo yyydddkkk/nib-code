@@ -90,6 +90,8 @@ Use `/btw <question>` to ask a separate, tool-free question while a Turn runs. E
 
 With no prompt argument, `nib ask` reads one line from a terminal and prints only the final answer or error. A temporary status line updates on stderr while it works. If your shell has no `n` command, `alias n='nib ask'` gives you a shorter entry point.
 
+On Linux x86-64, `nib --lite` opens an experimental line interface with normal terminal scrollback, without changing the default TUI. [Commands, measurements, and porting notes →](docs/lite.md)
+
 Project conventions go in `AGENTS.md`; personal ones in `~/.nib/AGENTS.md`.
 
 ## A Run

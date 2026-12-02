@@ -12,7 +12,7 @@ MACOS_SHARDS = 3
 # These tests use Linux process fixtures or Linux-calibrated PTY latency limits.
 LINUX_ONLY = frozenset({
     'session', 'agent', 'agent_reuse', 'agent_fork', 'background_agent',
-    'background_bash', 'background_run', 'limits', 'tui_stream',
+    'background_bash', 'background_run', 'limits', 'tui_stream', 'lite',
 })
 
 

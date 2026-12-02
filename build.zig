@@ -63,6 +63,13 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{ .name = "nib", .root_module = mod });
     exe.root_module.strip = b.option(bool, "strip", "Strip the nib executable");
+    if (b.option(bool, "lite-layout", "Group Lite startup code and data (x86_64-linux-musl)") orelse false) {
+        if (target.result.cpu.arch != .x86_64 or target.result.os.tag != .linux or target.result.abi != .musl)
+            @panic("-Dlite-layout requires -Dtarget=x86_64-linux-musl");
+        exe.link_function_sections = true;
+        exe.link_data_sections = true;
+        exe.setLinkerScript(b.path("scripts/lite-layout.ld"));
+    }
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);

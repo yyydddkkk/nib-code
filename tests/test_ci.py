@@ -65,7 +65,7 @@ class CiMatrixTest(unittest.TestCase):
 
     def test_platform_coverage_and_new_tests(self):
         linux_only = {'session', 'agent', 'agent_reuse', 'agent_fork', 'background_agent',
-                      'background_bash', 'background_run', 'limits', 'tui_stream'}
+                      'background_bash', 'background_run', 'limits', 'tui_stream', 'lite'}
         tests = [f'tests/test_{name}.py' for name in sorted(linux_only)]
         portable = ['tests/test_skills.py', 'tests/test_new.py']
         tests += portable

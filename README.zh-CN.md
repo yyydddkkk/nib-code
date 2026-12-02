@@ -86,6 +86,8 @@ Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/pro
 
 不带参数的 `nib ask` 从终端读一行，只保留最终回答或错误。执行中，状态在 stderr 的同一行刷新。如果 shell 里没有 `n` 命令，可以用 `alias n='nib ask'` 缩短入口。
 
+在 Linux x86-64 上，`nib --lite` 打开实验性的行式界面，用终端自带的滚动历史，不改变默认全屏 TUI。[指令、测量与移植说明 →](docs/lite.md)
+
 项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。
 
 ## 一个 Run
