@@ -69,7 +69,8 @@ def test_cross_screen_selection(tmp):
                           + mouse(64 if reverse else 65, 1, 10) * 8
                           + mouse(32, 8, 1 if reverse else 24)
                           + mouse(0, 8, 1 if reverse else 24, release=True)
-                          + mouse(2, 8, 1 if reverse else 24))
+                          + mouse(0, 8, 1 if reverse else 24)
+                          + mouse(0, 8, 1 if reverse else 24, release=True))
             copied = clipboard(terminal, start)
             lines = re.findall(r"line-(\d{3})", copied)
             numbers = list(map(int, lines))
@@ -95,12 +96,13 @@ def test_background_report_and_user_card(tmp):
             assert terminal.child.poll() is None
         start = len(terminal.read())
         terminal.send(mouse(0, 3, 1) + mouse(32, 12, 1) + mouse(0, 12, 1, release=True)
-                      + mouse(2, 12, 1))
+                      + mouse(2, 12, 1) + mouse(2, 12, 1, release=True)
+                      + mouse(0, 12, 1) + mouse(0, 12, 1, release=True))
         copied = clipboard(terminal, start)
         assert copied == "mouse test", repr(copied)
         start = len(terminal.read())
         terminal.send(mouse(0, 3, 0) + mouse(32, 12, 2) + mouse(0, 12, 2, release=True)
-                      + mouse(2, 12, 2))
+                      + mouse(0, 12, 2) + mouse(0, 12, 2, release=True))
         copied = clipboard(terminal, start)
         assert copied == " ▎ mouse test", repr(copied)
 

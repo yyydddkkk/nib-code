@@ -37,6 +37,11 @@ pub const History = struct {
         return if (h.end.before(h.anchor)) .{ .first = h.end, .last = h.anchor } else .{ .first = h.anchor, .last = h.end };
     }
 
+    pub fn contains(h: History, p: Position) bool {
+        const range = h.ordered();
+        return !p.before(range.first) and !range.last.before(p);
+    }
+
     pub fn highlight(h: History, screen: *vaxis.Screen, frame: Frame, entries: []Entry) void {
         const range = h.ordered();
         const y: usize = @intCast(frame.window.y_off);
