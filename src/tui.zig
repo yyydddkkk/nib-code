@@ -392,9 +392,8 @@ pub const App = struct {
                 } else if (app.selection.mouseInHistory(m, &app.vx.screen, app.body, app.transcript.entries.items)) {
                     const text = try app.selection.textInHistory(gpa, &app.vx.screen, app.body, app.transcript.entries.items);
                     defer gpa.free(text);
-                    if (std.mem.trim(u8, text, " \n").len == 0) {
-                        app.selection.clear();
-                    } else {
+                    app.selection.clear();
+                    if (std.mem.trim(u8, text, " \n").len != 0) {
                         try selection.copy(app.vx, app.w, gpa, app.io, app.environ, text);
                         app.notice = std.fmt.bufPrint(&app.notice_buf, "copied {d} chars", .{std.unicode.utf8CountCodepoints(text) catch text.len}) catch null;
                     }
