@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -40,6 +41,49 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("Missing prompt", result.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "requires byte-valued argv and a PTY")
+    def test_invalid_prompt_utf8(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, NIB_PROVIDER="invalid", NIB_HOME=directory)
+            for args, stdin in [([b"bad\xff"], b""), ([b"-"], b"bad\xff")]:
+                with self.subTest(args=args):
+                    result = subprocess.run([str(BIN), "ask", *args], env=env, input=stdin, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr, b"nib: Prompt is not valid UTF-8\n")
+            with TerminalAsk(directory, env) as term:
+                term.until(b"nib > ")
+                term.send(b"bad\xff\n")
+                self.assertEqual(term.finish(1), b"")
+                self.assertIn(b"nib: Prompt is not valid UTF-8", term.screen)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "requires IUTF8")
+    def test_terminal_utf8_erase_and_restore(self):
+        import termios
+
+        iutf8 = getattr(termios, "IUTF8", 0x4000)
+        with tempfile.TemporaryDirectory() as directory:
+            mock = Mock("responses", custom_run=True)
+            self.addCleanup(mock.close)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "OPENAI_"))}
+            env.update(HOME=directory, NIB_HOME=directory, NIB_PROVIDER="openai", NIB_MODEL="gpt-6.2-sol",
+                       OPENAI_API_KEY=mock.key, NIB_BASE_URL=mock.url, TERM="dumb")
+            for sig in (None, signal.SIGINT, signal.SIGTERM):
+                with self.subTest(sig=sig), TerminalAsk(directory, env, clear_iflag=iutf8) as term:
+                    term.until(b"nib > ")
+                    self.assertTrue(termios.tcgetattr(term.master)[0] & iutf8)
+                    if sig is None:
+                        term.send("中文错".encode() + b"\x7f" + "测试 again\n".encode())
+                        self.assertIn(b"mock answer", term.finish(0))
+                    else:
+                        term.child.send_signal(sig)
+                        self.assertEqual(term.finish(-sig), b"")
+                    self.assertEqual(termios.tcgetattr(term.master), term.initial_attrs)
+            self.assertFalse(mock.errors, mock.errors)
+            self.assertEqual(len(mock.requests), 1)
+            users = [m["content"] for m in mock.requests[0][2]["input"] if m["role"] == "user"]
+            self.assertEqual(users, ["中文测试 again"])
 
     @unittest.skipUnless(os.name == "posix", "requires a PTY")
     def test_terminal_prompt(self):
@@ -112,13 +156,19 @@ class CliTests(unittest.TestCase):
 
 
 class TerminalAsk:
-    def __init__(self, cwd, env):
+    def __init__(self, cwd, env, clear_iflag=0):
         import errno
         import pty
+        import termios
 
         self.eio = errno.EIO
         self.master, slave = pty.openpty()
         try:
+            if clear_iflag:
+                self.initial_attrs = termios.tcgetattr(slave)
+                self.initial_attrs[0] &= ~clear_iflag
+                self.initial_attrs[6][termios.VERASE] = b"\x7f"
+                termios.tcsetattr(slave, termios.TCSANOW, self.initial_attrs)
             self.child = subprocess.Popen([str(BIN), "ask"], cwd=cwd, env=env, stdin=slave,
                                           stderr=slave, stdout=subprocess.PIPE)
         finally:

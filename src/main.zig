@@ -121,6 +121,13 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
     if (interactive_ask) {
         prompt = (try ask_prompt.read(init.io, init.arena.allocator())) orelse return;
     } else if (ask and prompt == null) return error.MissingPrompt;
+    if (ask and !agent_input) {
+        if (!interactive_ask and std.mem.eql(u8, prompt.?, "-")) {
+            var input = std.Io.File.stdin().reader(init.io, &.{});
+            prompt = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
+        }
+        try validatePrompt(prompt.?);
+    }
 
     var client: std.http.Client = .{ .allocator = gpa, .io = init.io };
     defer client.deinit();
@@ -131,6 +138,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         var input = std.Io.File.stdin().reader(init.io, &.{});
         const data = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
         const envelope = try std.json.parseFromSliceLeaky(@import("tools/agent/input.zig").Input, init.arena.allocator(), data, .{});
+        try validatePrompt(envelope.prompt);
         cfg = envelope.config;
         const a = init.arena.allocator();
         var credentials = try @import("auth.zig").Lookup.init(a, init.io, init.environ_map, options.home);
@@ -202,10 +210,6 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
                 }
             }
         };
-        if (!interactive_ask and !agent_input and std.mem.eql(u8, prompt.?, "-")) {
-            var input = std.Io.File.stdin().reader(init.io, &.{});
-            prompt = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
-        }
         if (windows) {
             if (SetConsoleCtrlHandler(onConsoleControl, .TRUE) == .FALSE) return error.ConsoleControlHandlerFailed;
         } else {
@@ -304,10 +308,15 @@ fn onConsoleControl(event: u32) callconv(.winapi) std.os.windows.BOOL {
     return .TRUE;
 }
 
+fn validatePrompt(prompt: []const u8) !void {
+    if (!std.unicode.utf8ValidateSlice(prompt)) return error.InvalidPromptUtf8;
+}
+
 fn errorMessage(err: anyerror) []const u8 {
     return switch (err) {
         error.InvalidArguments => "Invalid arguments · run nib --help",
         error.MissingPrompt => "Missing prompt · run nib --help",
+        error.InvalidPromptUtf8 => "Prompt is not valid UTF-8",
         error.PromptTooLong => "Prompt is too long · use nib ask - for longer input",
         error.AgentSessionParentMismatch => "Cannot continue a session that is not a child of this parent session.",
         error.SessionBusy => "Session is busy in another process; wait for its current task to finish.",

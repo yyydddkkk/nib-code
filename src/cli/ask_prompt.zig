@@ -1,9 +1,13 @@
 const std = @import("std");
+const os = @import("builtin").os.tag;
+const posix = std.posix;
 const session = @import("../session.zig");
 
 const stderr = std.Io.File.stderr;
 
 pub fn read(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
+    var erase = if (os == .linux or os == .macos) Utf8Erase.enable() else null;
+    defer if (erase) |*guard| guard.restore();
     try stderr().writeStreamingAll(io, "nib > ");
     var buffer: [4096]u8 = undefined;
     var reader = std.Io.File.stdin().reader(io, &buffer);
@@ -17,6 +21,45 @@ pub fn read(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
     if (std.mem.trim(u8, line, " \t\r").len == 0) return null;
     return try allocator.dupe(u8, std.mem.trimEnd(u8, line, "\r"));
 }
+
+const Utf8Erase = struct {
+    const signals = [_]posix.SIG{ .INT, .TERM, .HUP, .QUIT };
+    const fd = posix.STDIN_FILENO;
+
+    // Only the initial CLI read owns this snapshot; it stays fixed while the handlers are installed.
+    var saved: posix.termios = undefined;
+    previous: [signals.len]posix.Sigaction = undefined,
+
+    fn enable() ?Utf8Erase {
+        const original = posix.tcgetattr(fd) catch return null;
+        if (!original.lflag.ICANON or original.iflag.IUTF8) return null;
+        var enabled = original;
+        enabled.iflag.IUTF8 = true;
+        saved = original;
+        var guard: Utf8Erase = .{};
+        const action: posix.Sigaction = .{
+            .handler = .{ .handler = interrupted },
+            .mask = posix.sigemptyset(),
+            .flags = posix.SA.RESETHAND,
+        };
+        for (signals, &guard.previous) |sig, *previous| posix.sigaction(sig, &action, previous);
+        posix.tcsetattr(fd, .NOW, enabled) catch {
+            guard.restore();
+            return null;
+        };
+        return guard;
+    }
+
+    fn restore(guard: *const Utf8Erase) void {
+        posix.tcsetattr(fd, .NOW, saved) catch {};
+        for (signals, &guard.previous) |sig, *previous| posix.sigaction(sig, previous, null);
+    }
+
+    fn interrupted(sig: posix.SIG) callconv(.c) void {
+        posix.tcsetattr(fd, .NOW, saved) catch {};
+        posix.raise(sig) catch {};
+    }
+};
 
 pub fn turn(s: *session.Session, env: *const std.process.Environ.Map, prompt: []const u8, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !void {
     var status: Status = .{ .io = s.io };
