@@ -201,22 +201,18 @@ pub const Text = struct {
 
     pub fn footer(text: *Text, s: Status, width: u16) []const u8 {
         if (s.signed_out) return if (width >= 14) "Not signed in" else "";
-        const fast = s.fastRequested();
-        const fast_only = if (fast and width >= 4) "Fast" else "";
-        const model = s.cfg.model;
-        const suffix = if (fast) " · Fast" else "";
-        var line = if (s.context > 0)
-            std.fmt.bufPrint(&text.status, "{s}{s} · context {d}%", .{ model, suffix, s.context * 100 / @max(s.cfg.context_window, 1) }) catch return fast_only
-        else if (fast)
-            std.fmt.bufPrint(&text.status, "{s}{s}", .{ model, suffix }) catch return fast_only
-        else
-            model;
-        while (@import("vaxis").gwidth.gwidth(line, .unicode) > width) {
-            const separator = std.mem.lastIndexOf(u8, line, " · ") orelse return fast_only;
-            if (fast and std.mem.eql(u8, line[separator..], suffix)) return fast_only;
-            line = line[0..separator];
+        const effort = s.cfg.loggedEffort();
+        const fast = if (s.fastRequested()) " · Fast" else "";
+        const vaxis = @import("vaxis");
+        if (s.context > 0) {
+            const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s} · context {d}%", .{ s.cfg.model, fast, effort, s.context * 100 / @max(s.cfg.context_window, 1) }) catch "";
+            if (line.len > 0 and vaxis.gwidth.gwidth(line, .unicode) <= width) return line;
         }
-        return line;
+        const line = std.fmt.bufPrint(&text.status, "{s}{s} · effort {s}", .{ s.cfg.model, fast, effort }) catch "";
+        if (line.len > 0 and vaxis.gwidth.gwidth(line, .unicode) <= width) return line;
+        const label = std.fmt.bufPrint(&text.status, "effort {s}", .{effort}) catch "";
+        if (vaxis.gwidth.gwidth(label, .unicode) <= width and label.len > 0) return label;
+        return if (fast.len > 0 and width >= 4) "Fast" else "";
     }
 };
 
@@ -286,9 +282,9 @@ test "activity is optional and footer shows latest reported usage" {
     try std.testing.expectEqualStrings("", text.format(.{ .cfg = cfg }, true));
     try std.testing.expectEqualStrings("⠙ Running Run · turn <1s · copied 3 chars", text.format(.{ .cfg = cfg, .busy = .{ .phase = .running, .ms = 150 }, .notice = "copied 3 chars" }, false));
     const line = text.footer(.{ .cfg = cfg, .context = 250, .steps = 2, .usage = .{ .prompt_tokens = 1_800_000, .prompt_cache_hit_tokens = 1_692_000, .completion_tokens = 18_000 } }, 200);
-    try std.testing.expectEqualStrings("m · context 25%", line);
+    try std.testing.expectEqualStrings("m · effort default · context 25%", line);
     const busy = text.footer(.{ .cfg = cfg, .context = 400, .steps = 1, .usage = .{ .prompt_tokens = 1200, .completion_tokens = 50, .prompt_cache_hit_tokens = 600 }, .busy = .{ .phase = .running, .ms = 100 } }, 200);
-    try std.testing.expectEqualStrings("m · context 40%", busy);
+    try std.testing.expectEqualStrings("m · effort default · context 40%", busy);
 }
 
 test "background task count remains visible during model work" {
@@ -296,7 +292,7 @@ test "background task count remains visible during model work" {
     var text: Text = .{};
     const s: Status = .{ .cfg = .{ .base_url = "", .api_key = "", .model = "m" }, .busy = .{ .phase = .thinking, .ms = 0 }, .background_count = 2 };
     try t.expectEqualStrings("⠋ Waiting for model · turn <1s · 2 background tasks", text.format(s, false));
-    try t.expectEqualStrings("m", text.footer(s, 200));
+    try t.expectEqualStrings("m · effort default", text.footer(s, 200));
     try t.expectEqualStrings("2 background tasks", text.format(.{ .cfg = s.cfg, .background_count = 2 }, false));
 }
 
@@ -325,12 +321,18 @@ test "only content advances progress; stage changes preserve Turn duration" {
     }
 }
 
-test "footer is quiet initially and contains only model and context" {
+test "footer shows effective effort before usage is available" {
     var text: Text = .{};
     const cfg: provider.Config = .{ .base_url = "", .api_key = "", .model = "m", .context_window = 1000 };
-    try std.testing.expectEqualStrings("m", text.footer(.{ .cfg = cfg }, 200));
-    try std.testing.expectEqualStrings("m · context 25%", text.footer(.{ .cfg = cfg, .context = 250 }, 200));
-    try std.testing.expectEqualStrings("m", text.footer(.{ .cfg = cfg, .context = 250 }, 10));
+    try std.testing.expectEqualStrings("m · effort default", text.footer(.{ .cfg = cfg }, 200));
+    try std.testing.expectEqualStrings("m · effort default · context 25%", text.footer(.{ .cfg = cfg, .context = 250 }, 200));
+    try std.testing.expectEqualStrings("effort default", text.footer(.{ .cfg = cfg, .context = 250 }, 14));
+    var active = cfg;
+    try active.setEffort("high");
+    try std.testing.expectEqualStrings("m · effort high", text.footer(.{ .cfg = active }, 200));
+    try active.setEffort("off");
+    try std.testing.expectEqualStrings("m · effort off", text.footer(.{ .cfg = active }, 200));
+    try std.testing.expectEqualStrings("", text.footer(.{ .cfg = active }, 9));
 }
 
 test "retry line names the next attempt and a concise cause" {
@@ -378,6 +380,6 @@ test "signed-out footer names no model and a provider step hint joins the activi
     const cfg: provider.Config = .{ .base_url = "", .api_key = "", .model = "gpt-6.1-sol" };
     var text: Text = .{};
     try t.expectEqualStrings("Not signed in", text.footer(.{ .cfg = cfg, .signed_out = true, .context = 10 }, 40));
-    try t.expectEqualStrings("gpt-6.1-sol", text.footer(.{ .cfg = cfg }, 40));
+    try t.expectEqualStrings("gpt-6.1-sol · effort default", text.footer(.{ .cfg = cfg }, 40));
     try t.expectEqualStrings("Waiting for ChatGPT sign-in", text.format(.{ .cfg = cfg, .hint = "Waiting for ChatGPT sign-in" }, false));
 }
