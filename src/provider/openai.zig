@@ -80,15 +80,20 @@ pub fn stream(
     });
     defer req.deinit();
 
-    req.transfer_encoding = .{ .content_length = body.len };
-    var bw = try req.sendBodyUnflushed(&.{});
-    try bw.writer.writeAll(body);
-    try bw.end();
-    try req.connection.?.flush();
-    monitor.attach(req.connection.?);
-    defer monitor.detach(req.connection.?);
+    const upload_error: ?std.Io.Writer.Error = if (upload(&req, body)) |_| null else |err| err;
+    const connection = req.connection.?;
+    defer if (upload_error != null) {
+        connection.closing = true;
+    };
+    if (upload_error != null and cancel.load(.acquire)) return error.Canceled;
+    monitor.attach(connection);
+    defer monitor.detach(connection);
 
-    var response = try req.receiveHead(&.{});
+    // A gateway can send an HTTP error before closing a connection mid-upload.
+    var response = req.receiveHead(&.{}) catch |err| return upload_error orelse err;
+    if (response.head.status.class() == .success) {
+        if (upload_error) |err| return err;
+    }
 
     const buf = try gpa.alloc(u8, 64 * 1024);
     defer gpa.free(buf);
@@ -190,6 +195,14 @@ pub fn stream(
         for (tool_calls, 0..) |_, index| timing.bind(index, index);
     }
     return .{ .text = try out.dupe(u8, text.items), .reasoning = if (reasoning.items.len > 0) .{ .provider = cfg.provider, .data = try out.dupe(u8, reasoning.items) } else null, .tool_calls = tool_calls, .usage = usage };
+}
+
+fn upload(req: *std.http.Client.Request, body: []const u8) std.Io.Writer.Error!void {
+    req.transfer_encoding = .{ .content_length = body.len };
+    var writer = try req.sendBodyUnflushed(&.{});
+    try writer.writer.writeAll(body);
+    try writer.end();
+    try req.connection.?.flush();
 }
 
 fn observeTiming(timing: *@import("../provider.zig").ModelTiming, chunk: Chunk) void {

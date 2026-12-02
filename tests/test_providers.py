@@ -1,11 +1,15 @@
 """Provider selection, wire round trips, resume and inheritance; local mocks only."""
+import http.server
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 
+from mock_http import ThreadingHTTPServer
 from mock_providers import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +111,42 @@ class Providers(unittest.TestCase):
                 self.assertEqual(runs, ['console.log("fragmented");'] if structured else [])
                 self.assertEqual(len(mock.requests), 2 if structured else 1)
                 self.assertFalse(mock.errors, mock.errors)
+
+    def test_chat_preserves_http_rejection_during_upload(self):
+        requests = []
+
+        class RejectUpload(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                requests.append(int(self.headers["Content-Length"]))
+                body = b"request body exceeds gateway limit"
+                self.send_response(413)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.connection.shutdown(socket.SHUT_WR)
+
+        with tempfile.TemporaryDirectory(prefix="nib-early-rejection-") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), RejectUpload) as server:
+            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "DEEPSEEK_"))}
+                env.update(HOME=tmp, NIB_HOME=str(Path(tmp) / "nib"), NIB_PROVIDER="deepseek", DEEPSEEK_API_KEY="mock", NIB_BASE_URL=f"http://127.0.0.1:{server.server_port}")
+                result = subprocess.run([str(BIN), "ask", "--json", "-"], input="Start\n" + " " * (3 * 1024 * 1024) + "\nEnd", cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+            finally:
+                server.shutdown()
+                thread.join()
+
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(events[-1]["error"]["message"], "HTTP 413: request body exceeds gateway limit")
+        self.assertFalse(any("retry" in e for e in events), events)
+        self.assertEqual(len(requests), 1)
+        self.assertGreater(requests[0], 3 * 1024 * 1024)
 
     def test_builtins(self):
         for name, protocol, key in [("openai", "responses", "OPENAI_API_KEY"), ("xai", "responses", "XAI_API_KEY"), ("anthropic", "anthropic_messages", "ANTHROPIC_API_KEY"), ("deepseek", "chat_completions", "DEEPSEEK_API_KEY")]:
