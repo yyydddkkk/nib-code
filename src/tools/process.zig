@@ -1,6 +1,29 @@
 const std = @import("std");
+const builtin = @import("builtin");
+const windows = builtin.os.tag == .windows;
+const detach_tty = builtin.os.tag == .macos or builtin.os.tag == .linux;
+const WindowsJob = @import("windows_job.zig").Job;
 const secrets = @import("secrets.zig");
 const Execution = @import("../sandbox/timing.zig").Execution;
+
+pub const helper_command = "__tool_exec";
+
+pub fn helper(io: std.Io, args: []const []const u8) !noreturn {
+    if (!detach_tty) return error.UnsupportedOs;
+    if (args.len == 0) return error.InvalidArguments;
+    // Zig's Darwin ioctl constants omit TIOCNOTTY (_IO('t', 113)).
+    const tiocnotty = if (builtin.os.tag == .macos) 0x20007471 else std.posix.T.IOCNOTTY;
+    const tty = std.c.open("/dev/tty", .{ .NONBLOCK = true, .CLOEXEC = true });
+    switch (std.posix.errno(tty)) {
+        .SUCCESS => {
+            defer _ = std.c.close(tty);
+            if (std.c.ioctl(tty, tiocnotty) != 0) return error.DetachTerminalFailed;
+        },
+        .NOENT, .NXIO, .NODEV, .NOTTY => {},
+        else => return error.OpenTerminalFailed,
+    }
+    return std.process.replace(io, .{ .argv = args });
+}
 
 pub const Result = struct {
     term: std.process.Child.Term,
@@ -28,13 +51,28 @@ pub const Options = struct {
     on_line: ?struct { ctx: *anyopaque, emit: *const fn (*anyopaque, []const u8) void } = null,
 };
 
-const Group = struct {
+const Group = if (windows) struct {
+    job: WindowsJob,
+
+    fn kill(group: *@This()) void {
+        group.job.close();
+    }
+
+    fn finish(group: *@This()) void {
+        group.kill();
+    }
+} else struct {
     pid: std.posix.pid_t,
     io: std.Io,
     grace_ms: u32,
     stopped: bool = false,
 
-    fn kill(group: *Group) void {
+    fn finish(group: *@This()) void {
+        group.grace_ms = 0;
+        group.kill();
+    }
+
+    fn kill(group: *@This()) void {
         if (group.stopped) return;
         group.stopped = true;
         if (group.grace_ms > 0) {
@@ -59,12 +97,29 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
     };
     opts.environ_map = &env;
     if (options.input != null) opts.stdin = .pipe;
-    opts.pgid = 0;
+    var group: Group = undefined;
+    if (windows) {
+        group = .{ .job = try WindowsJob.init() };
+        opts.start_suspended = true;
+        opts.create_no_window = true;
+    } else opts.pgid = 0;
+    errdefer if (windows) group.kill();
+    var launch = std.heap.ArenaAllocator.init(gpa);
+    defer launch.deinit();
+    // The unit test executable cannot dispatch nib's internal commands.
+    if (detach_tty and !builtin.is_test) {
+        const a = launch.allocator();
+        const executable = try std.process.executablePathAlloc(io, a);
+        opts.argv = try std.mem.concat(a, []const u8, &.{ &.{ executable, helper_command }, opts.argv });
+    }
     if (options.execution) |execution| execution.start_ms_epoch = Execution.now(io);
     var child = try std.process.spawn(io, opts);
-    const pid = child.id.?;
     defer child.kill(io);
-    var group: Group = .{ .pid = pid, .io = io, .grace_ms = options.termination_grace_ms };
+    if (windows) {
+        try group.job.start(&child);
+    } else {
+        group = .{ .pid = child.id.?, .io = io, .grace_ms = options.termination_grace_ms };
+    }
     defer group.kill();
     const Input = struct {
         fn write(file: std.Io.File, i: std.Io, bytes: []const u8) anyerror!void {
@@ -120,8 +175,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
     while (true) {
         if (options.on_tick) |observer| observer.emit(observer.ctx);
         if (done.isSet()) {
-            group.grace_ms = 0;
-            group.kill();
+            group.finish();
             if (exited_at == null) exited_at = .now(io, .awake);
         } else if (stop == null) check(io, options.cancel, deadline) catch |err| {
             stop = err;
@@ -160,7 +214,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
         };
     }
     const term = try waiter.await(io);
-    group.grace_ms = 0;
+    group.finish();
     if (feeder) |*f| {
         f.cancel(io) catch |err| {
             if (stop == null) return err;
@@ -176,7 +230,7 @@ fn check(io: std.Io, cancel: *const std.atomic.Value(bool), deadline: ?std.Io.Cl
 }
 
 pub fn inheritedEnvironment(gpa: std.mem.Allocator) !std.process.Environ.Map {
-    const environ: std.process.Environ = .{ .block = .{ .slice = std.mem.span(std.c.environ) } };
+    const environ: std.process.Environ = .{ .block = if (windows) .global else .{ .slice = std.mem.span(std.c.environ) } };
     return environ.createMap(gpa);
 }
 

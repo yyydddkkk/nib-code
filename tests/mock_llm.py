@@ -17,8 +17,8 @@ catches a failed child's error. "delegate_progress" runs two children through th
 writes its pid to PATH and sleeps. "child probe" answers without a Run. A /reflect request answers with two
 issue drafts, one carrying a fake credential. "interrupt me" streams
 partial text, then stalls for a second; "interrupt stalled" stalls for 30 seconds. "edit_test" writes and
-edits files. "fetch_test" fetches GET /redirect (to /page) and
-/slow (3 s) with a short timeout; GET serves those pages.
+edits files. "fetch_test" fetches GET /redirect (to /page), /slow (3 s) with a
+short timeout, and /large-json past the text cap; GET serves those pages.
 Child Runs report the exposed tools, allowing depth-limit checks.
 Each request is logged to LOGFILE as one JSON line, with a monotonic received time."""
 from mock_http import ThreadingHTTPServer
@@ -34,6 +34,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == '/large':
             body = b'x' * (1024 * 1024 + 10)
             self.send_response(200); self.send_header('content-type','text/plain'); self.send_header('content-length',str(len(body))); self.end_headers()
+            try: self.wfile.write(body)
+            except OSError: pass
+            return
+        if self.path == '/large-json':
+            body = b'["' + b'x' * (1024 * 1024 + 10) + b'"]'
+            self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(body))); self.end_headers()
             try: self.wfile.write(body)
             except OSError: pass
             return
@@ -108,6 +114,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 "usage":{"prompt_tokens":prompt_tokens(100),"completion_tokens":10}})
         elif last['role']=='user' or (progress_child and completed_runs < 3):
             code = 'const r = await tools.bash({command: "echo hello from bash; printf \'a\\\\nb\\\\nc\\\\n\' | wc -l"});\nconsole.log("exit", r.exit_code);\nr.output.trim().split("\\n")'
+            if lastuser == 'compaction evidence':
+                code = 'console.log("q".repeat(24).concat("\\n").repeat(200) + "ARCHIVED_FIXTURE_MIDDLE\\n" + "q".repeat(24).concat("\\n").repeat(200))'
+            elif lastuser == 'recover compaction evidence':
+                reference = next(line for m in reversed(msgs) for line in m.get('content', '').splitlines()
+                                 if line.startswith('[recorded output: '))
+                path = reference.removeprefix('[recorded output: ').removesuffix(']')
+                code = 'const page = await tools.read({path: ' + json.dumps(path) + ', offset: 201, limit: 1}); console.log(page.text.trim());'
             if lastuser.startswith('delegate_cancel '):
                 code = 'await tools.agent({prompt: ' + json.dumps('child cancel ' + lastuser.split(' ', 1)[1]) + '})'
             elif lastuser.startswith('delegate_timeout '):
@@ -162,8 +175,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 code = ('const page = await tools.fetch({url: "' + base + '/redirect"});\n'
                         'const slow = await tools.fetch({url: "' + base + '/slow", timeout_ms: 300}).catch(e => e.message);\n'
                         'const large = await tools.fetch({url: "' + base + '/large", raw: true});\n'
+                        'const largeJson = await tools.fetch({url: "' + base + '/large-json"}).catch(e => e.message);\n'
                         '({url: page.url, status: page.status, text: page.text, truncated: page.truncated, '
-                        'large: {length: large.text.length, truncated: large.truncated, clean: /^x+$/.test(large.text)}, slow})')
+                        'large: {length: large.text.length, truncated: large.truncated, clean: /^x+$/.test(large.text)}, '
+                        'largeJson, slow})')
             elif lastuser == 'delegate':
                 code = 'await Promise.all([tools.agent({prompt: "child alpha"}), tools.agent({prompt: "child beta"})])'
             elif progress_child:
@@ -196,7 +211,8 @@ class H(http.server.BaseHTTPRequestHandler):
             ev({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"run","arguments":""}}]}}]})
             for i in range(0,len(args),7):
                 ev({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":args[i:i+7]}}]}}]})
-            ev({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":prompt_tokens(100),"completion_tokens":20,"prompt_cache_hit_tokens":64}})
+            used = 24_600 if lastuser == 'compaction evidence' else prompt_tokens(100)
+            ev({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":used,"completion_tokens":20,"prompt_cache_hit_tokens":64}})
         else:
             if thinking: ev({"choices":[{"delta":{"reasoning_content":"The result is ready."}}]})
             ev({"choices":[{"delta":{"content":"Tool output: " + last['content'].replace('\n',' | ')}}]})

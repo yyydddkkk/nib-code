@@ -71,39 +71,90 @@ pub const Transcript = struct {
     }
 
     pub fn backgroundResult(t: *Transcript, gpa: std.mem.Allocator, kind: BackgroundKind, id: []const u8, ok: bool, result: []const u8) !void {
+        try t.finishBackground(gpa, kind, id, ok, result, null);
+    }
+
+    pub const RunDetails = struct { changes: ChangeText, summary: ToolSummary };
+
+    pub fn finishBackground(t: *Transcript, gpa: std.mem.Allocator, kind: BackgroundKind, id: []const u8, ok: bool, message: []const u8, details: ?RunDetails) !void {
+        const bash = if (kind == .bash) BashHeading.parse(message, id) else null;
+        const result = if (bash) |heading| heading.body else message;
         t.revision +%= 1;
-        try t.settleBackgroundProgress(gpa, kind, id, ok);
-        if (kind == .run) if (t.backgroundRunEntry(id)) |entry| {
-            entry.output.clearRetainingCapacity();
-            try entry.output.appendSlice(gpa, result);
-            try entry.refreshLabel(gpa);
-            entry.cached = null;
-            return;
-        };
+        const run = if (kind == .run) t.backgroundRunEntry(id) else null;
+        try t.settleBackgroundProgress(gpa, kind, id, ok, run);
+        if (run) |entry| {
+            const state: @TypeOf(entry.run) = if (ok) .ok else switch (entry.run) {
+                .timed_out, .canceled => entry.run,
+                else => .failed,
+            };
+            const changes = if (details) |facts| try facts.changes.clone(gpa) else null;
+            return presentRun(entry, gpa, state, result, changes, if (details) |facts| facts.summary else null);
+        }
         var e: Entry = .{ .kind = .background, .run = if (ok) .ok else .failed };
         errdefer e.deinit(gpa);
         e.task_id = try gpa.dupe(u8, id);
         try e.text.appendSlice(gpa, result);
         try e.label.print(gpa, "{s} {s} · {s}", .{ id, if (kind == .run) "Run" else @tagName(kind), if (ok) "completed" else "failed" });
-        const Summary = struct { superseded_by: ?[]const u8 = null, exit_code: ?u8 = null, @"error": ?[]const u8 = null };
+        const Summary = struct { superseded_by: ?[]const u8 = null, exit_code: ?u8 = null, timed_out: bool = false, @"error": ?[]const u8 = null };
         const parsed = std.json.parseFromSlice(Summary, gpa, result, .{ .ignore_unknown_fields = true }) catch null;
+        defer if (parsed) |summary| summary.deinit();
         if (parsed) |summary| {
-            defer summary.deinit();
             if (summary.value.superseded_by) |replacement| {
                 e.run = .superseded;
                 e.label.clearRetainingCapacity();
                 try e.label.print(gpa, "{s} superseded by {s}", .{ id, replacement });
                 try t.replaceBash(gpa, id, replacement);
             }
-            if (!ok and std.mem.indexOf(u8, summary.value.@"error" orelse "", "timed out") != null) {
-                e.run = .warning;
-                e.label.clearRetainingCapacity();
-                try e.label.print(gpa, "{s} {s} · timed out", .{ id, @tagName(kind) });
-            }
             if (kind == .bash) if (summary.value.exit_code) |code| try e.label.print(gpa, " · exit {d}", .{code});
+        }
+        const timed_out = if (parsed) |summary|
+            summary.value.timed_out or std.mem.indexOf(u8, summary.value.@"error" orelse "", "timed out") != null
+        else
+            kind == .bash and std.mem.startsWith(u8, result, "{\"timed_out\":true,");
+        if (!ok and timed_out) {
+            e.run = .warning;
+            e.label.clearRetainingCapacity();
+            try e.label.print(gpa, "{s} {s} · timed out", .{ id, @tagName(kind) });
+        }
+        if (bash) |heading| {
+            if (std.mem.eql(u8, heading.status, "timed out")) e.run = .warning;
+            if (std.mem.eql(u8, heading.status, "canceled")) e.run = .canceled;
+            if (e.run != .superseded) {
+                e.label.clearRetainingCapacity();
+                try e.label.print(gpa, "{s} bash · {s}", .{ id, heading.status });
+            }
+            if (heading.elapsed_ms) |ms| {
+                var time: [32]u8 = undefined;
+                try e.label.print(gpa, " · {s}", .{@import("format.zig").duration(&time, ms)});
+            }
         }
         try t.entries.append(gpa, e);
     }
+
+    const BashHeading = struct {
+        status: []const u8,
+        elapsed_ms: ?u64,
+        body: []const u8,
+
+        fn parse(message: []const u8, id: []const u8) ?BashHeading {
+            const nl = std.mem.indexOfScalar(u8, message, '\n') orelse return null;
+            const line = message[0..nl];
+            const prefix = "[background bash ";
+            if (!std.mem.startsWith(u8, line, prefix) or !std.mem.endsWith(u8, line, "]")) return null;
+            const end = line.len - 1;
+            const after_id = prefix.len + id.len;
+            if (after_id > end or !std.mem.eql(u8, line[prefix.len..after_id], id)) return null;
+            const marker = " finished · ";
+            if (!std.mem.startsWith(u8, line[after_id..end], marker)) return null;
+            var fields = std.mem.splitSequence(u8, line[after_id + marker.len .. end], " · ");
+            const status = fields.first();
+            const elapsed = if (fields.next()) |time| blk: {
+                if (!std.mem.endsWith(u8, time, " ms")) break :blk null;
+                break :blk std.fmt.parseInt(u64, time[0 .. time.len - 3], 10) catch null;
+            } else null;
+            return .{ .status = status, .elapsed_ms = elapsed, .body = message[nl + 1 ..] };
+        }
+    };
 
     fn replaceBash(t: *Transcript, gpa: std.mem.Allocator, id: []const u8, replacement: []const u8) !void {
         for (t.entries.items) |*entry| {
@@ -123,15 +174,9 @@ pub const Transcript = struct {
 
     pub fn lostBackground(t: *Transcript, gpa: std.mem.Allocator, kind: BackgroundKind, id: []const u8, result: []const u8) !void {
         t.revision +%= 1;
-        try t.settleBackgroundProgress(gpa, kind, id, false);
-        if (kind == .run) if (t.backgroundRunEntry(id)) |entry| {
-            entry.run = .lost;
-            entry.output.clearRetainingCapacity();
-            try entry.output.appendSlice(gpa, result);
-            try entry.refreshLabel(gpa);
-            entry.cached = null;
-            return;
-        };
+        const run = if (kind == .run) t.backgroundRunEntry(id) else null;
+        try t.settleBackgroundProgress(gpa, kind, id, false, run);
+        if (run) |entry| return presentRun(entry, gpa, .lost, result, null, null);
         var e: Entry = .{ .kind = .background, .run = .warning };
         errdefer e.deinit(gpa);
         e.task_id = try gpa.dupe(u8, id);
@@ -140,13 +185,7 @@ pub const Transcript = struct {
         try t.entries.append(gpa, e);
     }
 
-    fn settleBackgroundProgress(t: *Transcript, gpa: std.mem.Allocator, kind: BackgroundKind, id: []const u8, ok: bool) !void {
-        for (t.entries.items) |*entry| {
-            if (kind != .run or entry.kind != .run or !std.mem.eql(u8, entry.task_id orelse "", id)) continue;
-            entry.run = if (ok) .ok else if (entry.run == .timed_out or entry.run == .canceled) entry.run else .failed;
-            try entry.refreshLabel(gpa);
-            entry.cached = null;
-        }
+    fn settleBackgroundProgress(t: *Transcript, gpa: std.mem.Allocator, kind: BackgroundKind, id: []const u8, ok: bool, run: ?*Entry) !void {
         // Results have only task IDs; registration order is the delivery FIFO.
         for (t.entries.items) |*e| {
             if (e.kind != .run) continue;
@@ -157,8 +196,10 @@ pub const Transcript = struct {
                     if (p.invocation == call.invocation and std.mem.eql(u8, p.id, id)) settleProgress(p, ok);
                 }
                 try e.refreshAgents(gpa);
-                try e.refreshLabel(gpa);
-                e.cached = null;
+                if (run != e) {
+                    try e.refreshLabel(gpa);
+                    e.cached = null;
+                }
                 return;
             }
         }
@@ -353,8 +394,12 @@ pub const Transcript = struct {
     }
 
     pub fn startRunWithEffort(t: *Transcript, gpa: std.mem.Allocator, code: []const u8, effort: ?provider.StepEffort) !void {
+        try t.startRunIn(gpa, code, null, effort);
+    }
+
+    pub fn startRunIn(t: *Transcript, gpa: std.mem.Allocator, code: []const u8, cwd: ?[]const u8, effort: ?provider.StepEffort) !void {
         t.revision +%= 1;
-        try t.addRun(gpa, code, false, effort);
+        try t.addRun(gpa, code, cwd, effort);
         t.next_run += 1;
         t.entries.items[t.entries.items.len - 1].run_number = t.next_run;
     }
@@ -474,14 +519,8 @@ pub const Transcript = struct {
             c.deinit(gpa);
             return;
         };
-        e.run = if (e.task_id != null) .background else if (ok) .ok else .failed;
         e.elapsed_ms = elapsed_ms;
-        e.changes.deinit(gpa);
-        e.changes = changes;
-        if (summary) |value| e.tool_summary = try value.clone(gpa);
-        try e.output.appendSlice(gpa, output);
-        try e.refreshLabel(gpa);
-        e.cached = null;
+        try presentRun(e, gpa, if (e.task_id != null) .background else if (ok) .ok else .failed, output, changes, summary);
     }
 
     fn backgroundRunEntry(t: *Transcript, id: []const u8) ?*Entry {
@@ -496,25 +535,26 @@ pub const Transcript = struct {
         t.revision +%= 1;
     }
 
-    pub fn updateBackgroundRun(t: *Transcript, gpa: std.mem.Allocator, id: []const u8, output: []const u8, changes: ChangeText, summary: ToolSummary) !void {
-        for (t.entries.items) |*entry| {
-            if (entry.kind != .run or !std.mem.eql(u8, entry.task_id orelse "", id)) continue;
-            entry.output.clearRetainingCapacity();
-            try entry.output.appendSlice(gpa, output);
-            const changed = try changes.clone(gpa);
-            const used = summary.clone(gpa) catch |err| {
-                var owned = changed;
-                owned.deinit(gpa);
-                return err;
-            };
-            entry.changes.deinit(gpa);
-            entry.changes = changed;
-            if (entry.tool_summary) |old| old.deinit(gpa);
-            entry.tool_summary = used;
-            try entry.refreshLabel(gpa);
-            entry.cached = null;
-            return;
+    // Takes ownership of supplied changes; null leaves existing facts intact.
+    fn presentRun(e: *Entry, gpa: std.mem.Allocator, state: @import("transcript/entry.zig").RunState, output: []const u8, changes: ?ChangeText, summary: ?ToolSummary) !void {
+        var owned = changes;
+        defer if (owned) |*value| value.deinit(gpa);
+        try e.output.ensureTotalCapacity(gpa, output.len);
+        if (summary) |value| {
+            const copy = try value.clone(gpa);
+            if (e.tool_summary) |old| old.deinit(gpa);
+            e.tool_summary = copy;
         }
+        if (owned) |value| {
+            e.changes.deinit(gpa);
+            e.changes = value;
+            owned = null;
+        }
+        e.run = state;
+        e.output.clearRetainingCapacity();
+        e.output.appendSliceAssumeCapacity(output);
+        e.cached = null;
+        try e.refreshLabel(gpa);
     }
 
     pub fn backgroundRun(t: *Transcript, gpa: std.mem.Allocator, id: []const u8) !void {
@@ -547,9 +587,12 @@ pub const Transcript = struct {
                     defer changes.deinit(gpa);
                     const summary = try ToolSummary.init(gpa, completion.calls, completion.run_index, completion.calls_omitted);
                     defer summary.deinit(gpa);
-                    try t.updateBackgroundRun(gpa, m.background_id orelse "?", completion.output, changes, summary);
+                    try t.finishBackground(gpa, kind, m.background_id orelse "?", m.background_ok orelse parsed_ok, shown orelse completion.output, .{ .changes = changes, .summary = summary });
+                } else {
+                    const id = m.background_id orelse "?";
+                    const display = if (kind == .bash and BashHeading.parse(content, id) != null) content else result;
+                    try t.backgroundResult(gpa, kind, id, m.background_ok orelse parsed_ok, display);
                 }
-                try t.backgroundResult(gpa, kind, m.background_id orelse "?", m.background_ok orelse parsed_ok, shown orelse result);
             } else if (m.source == .undo) {
                 try t.add(gpa, .info, content);
             } else if (std.mem.eql(u8, m.role, "user")) {
@@ -561,13 +604,15 @@ pub const Transcript = struct {
                     const args = std.json.parseFromSlice(Args, gpa, call.function.arguments, .{ .ignore_unknown_fields = true }) catch continue;
                     defer args.deinit();
                     var code = args.value.code;
+                    var cwd: ?[]const u8 = null;
                     for (history) |result| {
                         if (std.mem.eql(u8, result.tool_call_id orelse "", call.id)) {
                             code = result.executed_source orelse code;
+                            cwd = result.run_cwd;
                             break;
                         }
                     }
-                    try t.addRun(gpa, code, false, m.step_effort);
+                    try t.addRun(gpa, code, cwd, m.step_effort);
                     try runs.put(call.id, t.entries.items.len - 1);
                 }
                 if (m.step_calls_omitted) |omitted| {
@@ -578,24 +623,22 @@ pub const Transcript = struct {
             } else if (std.mem.eql(u8, m.role, "tool")) {
                 if (runs.get(m.tool_call_id orelse "")) |index| {
                     const e = &t.entries.items[index];
-                    e.run = if (m.background_id != null) .background else if (m.run_ok orelse true) .ok else .failed;
                     if (m.background_id) |id| e.task_id = try gpa.dupe(u8, id);
                     for (m.bash_replacements orelse &.{}) |b| {
                         const p: Progress = .{ .id = b.id, .kind = .bash, .prompt = b.command orelse "", .state = .done, .elapsed_ms = b.elapsed_ms orelse 0, .superseded_by = b.superseded_by };
                         try e.agents.append(gpa, try p.clone(gpa));
                     }
                     try e.refreshAgents(gpa);
-                    if (m.tool_summary) |summary| e.tool_summary = try summary.clone(gpa);
-                    try e.output.appendSlice(gpa, content);
-                    try e.refreshLabel(gpa);
+                    try presentRun(e, gpa, if (m.background_id != null) .background else if (m.run_ok orelse true) .ok else .failed, content, .{ .file_count = m.run_changed_files orelse 0 }, m.tool_summary);
                 }
             }
         }
     }
 
-    fn addRun(t: *Transcript, gpa: std.mem.Allocator, code: []const u8, open: bool, effort: ?provider.StepEffort) !void {
-        var e: Entry = .{ .kind = .run, .open = open };
+    fn addRun(t: *Transcript, gpa: std.mem.Allocator, code: []const u8, cwd: ?[]const u8, effort: ?provider.StepEffort) !void {
+        var e: Entry = .{ .kind = .run, .open = false };
         errdefer e.deinit(gpa);
+        if (cwd) |dir| e.cwd_label = try std.fmt.allocPrint(gpa, "cwd {f}", .{std.json.fmt(dir, .{})});
         if (effort) |value| e.step_effort = .{ .effort = try gpa.dupe(u8, value.effort) };
         try e.text.appendSlice(gpa, std.mem.trim(u8, code, "\n"));
         try e.refreshLabel(gpa);
@@ -612,6 +655,24 @@ pub const Transcript = struct {
         return null;
     }
 };
+
+test "Run directory is visible live and after history restoration" {
+    const a = std.testing.allocator;
+    var transcript: Transcript = .{};
+    defer transcript.deinit(a);
+    try transcript.startRunIn(a, "1", "/work/feature", null);
+    try transcript.addHistory(a, &.{
+        .{ .role = "assistant", .tool_calls = &.{.{ .id = "retry", .function = .{ .name = "rerun", .arguments = "{}" } }} },
+        .{ .role = "tool", .tool_call_id = "retry", .executed_source = "2", .run_cwd = "/work/feature" },
+    });
+    try std.testing.expectEqual(@as(usize, 2), transcript.entries.items.len);
+    for (transcript.entries.items) |*entry| for ([_]bool{ false, true }) |simple| {
+        entry.simple = simple;
+        const rendered = try entryText(a, entry, 60);
+        defer a.free(rendered);
+        try std.testing.expect(std.mem.indexOf(u8, rendered, "cwd \"/work/feature\"") != null);
+    };
+}
 
 fn settleProgress(p: *Progress, ok: bool) void {
     p.background = false;
@@ -695,7 +756,7 @@ test "turn cleanup removes background working rows without removing delivered re
     try testing.expectEqual(@as(usize, 2), t.entries.items[0].agents.items.len);
     try t.clearBackgroundProgress(gpa);
     try testing.expectEqual(@as(usize, 1), t.entries.items[0].agents.items.len);
-    try testing.expectEqualStrings("  └─ b2 bash echo done · <1s · completed", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("  └─ b2 echo done · <1s · completed", t.entries.items[0].agent_tree.rows.items[0].text);
     try testing.expectEqualStrings("Run", t.entries.items[0].label.items);
     try testing.expectEqualStrings("b2 bash · completed · exit 0", t.entries.items[1].label.items);
 }
@@ -721,7 +782,7 @@ test "background bash shows command and elapsed time until its result arrives" {
     try testing.expectEqualStrings("Run · b1 running", t.entries.items[0].label.items);
     toggleAll(&t);
     var segs: [max_segments]vaxis.Segment = undefined;
-    try testing.expectEqualStrings("  └─ b1 bash sleep 2 echo done · 1s · running", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("  └─ b1 sleep 2 echo done · 1s · running", t.entries.items[0].agent_tree.rows.items[0].text);
     try t.backgroundResult(gpa, .bash, "b1", true, "{\"exit_code\":0,\"output\":\"done\\n\"}");
     try testing.expectEqualStrings("Run", t.entries.items[0].label.items);
     try testing.expectEqualStrings("b1 bash · completed · exit 0", t.entries.items[1].label.items);
@@ -957,7 +1018,7 @@ test "user cards tint wrapped rows, retain terminal foreground and leave gaps un
     const entry = &t.entries.items[0];
     entry.user_bg = .{ .rgb = .{ 15, 20, 28 } };
     const height = entry.height(win);
-    try testing.expect(height >= 3);
+    try testing.expect(height >= 5);
     try testing.expectEqual(height, entry.print(win, true));
     for (0..height) |row| {
         try testing.expectEqualStrings("▎", screen.readCell(0, @intCast(row)).?.char.grapheme);
@@ -966,12 +1027,14 @@ test "user cards tint wrapped rows, retain terminal foreground and leave gaps un
         try testing.expect(body.style.fg == .default);
         try testing.expect(!body.style.bold);
     }
-    try testing.expectEqualStrings("h", screen.readCell(2, 0).?.char.grapheme);
-    try testing.expectEqualStrings(" ", screen.readCell(1, 0).?.char.grapheme);
+    try testing.expectEqualStrings(" ", screen.readCell(2, 0).?.char.grapheme);
+    try testing.expectEqualStrings("h", screen.readCell(2, 1).?.char.grapheme);
+    try testing.expectEqualStrings(" ", screen.readCell(2, height - 1).?.char.grapheme);
     try testing.expect(screen.readCell(0, height).?.style.bg == .default);
     win.clear();
     _ = entry.print(win.child(.{ .y_off = -1, .height = height }), true);
     try testing.expectEqualStrings("▎", screen.readCell(0, 0).?.char.grapheme);
+    try testing.expectEqualStrings("h", screen.readCell(2, 0).?.char.grapheme);
     try testing.expect(screen.readCell(0, height - 1).?.style.bg == .default);
 }
 
@@ -985,28 +1048,32 @@ test "long user messages fold live and replayed, truncate the first line, and ex
     const raw = "a very long first line that must be clipped\n2\n3\n4\n5\n6";
     try t.add(gpa, .user, raw);
     var e = &t.entries.items[0];
-    try testing.expectEqual(@as(u16, 1), e.height(win));
+    try testing.expectEqual(@as(u16, 3), e.height(win));
+    try testing.expectEqual(@as(u16, 3), e.toggleRows(win));
     _ = e.print(win, true);
-    try testing.expectEqualStrings("s", screen.readCell(28, 0).?.char.grapheme);
-    try testing.expect(screen.readCell(28, 0).?.style.dim);
+    try testing.expectEqualStrings("s", screen.readCell(28, 1).?.char.grapheme);
+    try testing.expect(screen.readCell(28, 1).?.style.dim);
     toggleAll(&t);
-    try testing.expect(e.height(win) > 5);
+    try testing.expect(e.height(win) >= 8);
+    try testing.expectEqual(@as(u16, 2), e.toggleRows(win));
+    try testing.expect(e.control(win, 1) != null);
+    try testing.expect(e.control(win, 2) == null);
     t.clear(gpa);
     try t.addHistory(gpa, &.{.{ .role = "user", .content = raw }});
     e = &t.entries.items[0];
-    try testing.expectEqual(@as(u16, 1), e.height(win));
+    try testing.expectEqual(@as(u16, 3), e.height(win));
     toggleAll(&t);
-    try testing.expect(e.height(win) > 5);
+    try testing.expect(e.height(win) >= 8);
     try t.add(gpa, .user, raw);
     try testing.expect(!t.entries.items[1].open);
-    try testing.expectEqual(@as(u16, 1), t.entries.items[1].height(win));
+    try testing.expectEqual(@as(u16, 3), t.entries.items[1].height(win));
     const long = try gpa.alloc(u8, 801);
     defer gpa.free(long);
     @memset(long, 'x');
     try t.add(gpa, .user, long);
-    try testing.expectEqual(@as(u16, 1), t.entries.items[2].height(win));
+    try testing.expectEqual(@as(u16, 3), t.entries.items[2].height(win));
     try t.add(gpa, .user, long[0..800]);
-    try testing.expect(t.entries.items[3].height(win) > 1);
+    try testing.expect(t.entries.items[3].height(win) > 3);
 }
 
 test "bills stay dim and one row when resized or expanded" {
@@ -1227,6 +1294,47 @@ test "restored Run summaries follow run_index and tool_call_id and survive compa
     try testing.expectEqualStrings("Run · bash ×2 · +3", t.entries.items[1].label.items);
 }
 
+test "restored foreground Run keeps the rendered changed-file count without a diff" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const log = @import("../session/log.zig");
+    const calls: []const @import("../sandbox/timing.zig").Call = &.{
+        .{ .name = "edit", .start_ms = 0, .end_ms = 1, .ok = true, .run_index = 0 },
+    };
+    var live: Transcript = .{};
+    defer live.deinit(gpa);
+    try live.startRun(gpa, "edit");
+    const summary = try ToolSummary.init(a, calls, 0, 0);
+    try live.endRunWithSummary(gpa, true, "updated", 0, try .init(gpa, &.{.{ .path = "file", .added = 1, .removed = 0, .diff = "+updated\n" }}), summary);
+
+    for ([_]?usize{ 1, null }) |count| {
+        const data = try std.fmt.allocPrint(a, "{f}\n", .{std.json.fmt(log.Record{ .messages = &.{
+            .{ .role = "system", .content = "system" },
+            .{ .role = "assistant", .tool_calls = &.{.{ .id = "edit", .function = .{ .name = "run", .arguments = "{\"code\":\"edit\"}" } }} },
+            .{ .role = "tool", .tool_call_id = "edit", .content = "updated", .run_changed_files = count },
+        }, .calls = calls }, .{ .emit_null_optional_fields = false })});
+        var history: std.ArrayList(provider.Message) = .empty;
+        var tokens: u64 = 0;
+        _ = try log.replay(a, a, data, &history, &tokens);
+        var restored: Transcript = .{};
+        defer restored.deinit(gpa);
+        try restored.addHistory(gpa, history.items);
+        try testing.expectEqual(@as(usize, 0), restored.entries.items[0].changes.files.len);
+        for ([_]bool{ false, true }) |simple| {
+            live.entries.items[0].simple = simple;
+            restored.entries.items[0].simple = simple;
+            const live_text = try entryText(a, &live.entries.items[0], 60);
+            const restored_text = try entryText(a, &restored.entries.items[0], 60);
+            const live_row = std.mem.trimEnd(u8, live_text[0..std.mem.indexOfScalar(u8, live_text, '\n').?], " ");
+            const restored_row = std.mem.trimEnd(u8, restored_text[0..std.mem.indexOfScalar(u8, restored_text, '\n').?], " ");
+            try testing.expectEqualStrings("  edit 1 file", live_row);
+            try testing.expectEqualStrings(if (count == null) "  edit" else live_row, restored_row);
+        }
+    }
+}
+
 test "legacy logs without tool facts keep a plain Run title" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1300,14 +1408,14 @@ test "mixed ids replace in creation order and settle only when delivered" {
     try testing.expectEqualStrings("b2", t.entries.items[0].agents.items[1].id);
     try testing.expectEqualStrings("a2", t.entries.items[0].agents.items[2].id);
     try testing.expectEqualStrings("  ├─ a10 updated · running · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  ├─ b2 bash echo ready · 3m12s · waiting", t.entries.items[0].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("  ├─ b2 echo ready · 3m12s · waiting", t.entries.items[0].agent_tree.rows.items[1].text);
     try testing.expectEqualStrings("  └─ a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
     try t.endRun(gpa, true, "started", 100, .{});
     try t.startRun(gpa, "tools.read({})");
     try t.progress(gpa, .{ .id = "b2", .kind = .bash, .prompt = "echo ready", .background = true, .state = .done, .elapsed_ms = 192_000 });
     try testing.expectEqual(@as(usize, 0), t.entries.items[1].agents.items.len);
     try t.backgroundResult(gpa, .bash, "b2", true, "{\"exit_code\":0,\"output\":\"ready\"}");
-    try testing.expectEqualStrings("  ├─ b2 bash echo ready · 3m12s · completed", t.entries.items[0].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("  ├─ b2 echo ready · 3m12s · completed", t.entries.items[0].agent_tree.rows.items[1].text);
     try testing.expect(t.entries.items[0].agents.items[2].background);
     try t.lostBackground(gpa, .agent, "a2", "[background agent a2 lost: process ended]");
     try testing.expectEqualStrings("  └─ a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
@@ -1382,17 +1490,51 @@ test "session IDs route progress across repeated Turn Run numbers and late termi
     try t.progress(gpa, .{ .id = "b1", .run = 1, .kind = .bash, .prompt = "sleep 30", .elapsed_ms = 4000 });
     try t.endRun(gpa, false, "stop", 4000, .{});
     try t.progress(gpa, .{ .id = "b1", .run = 1, .kind = .bash, .prompt = "sleep 30", .elapsed_ms = 4100, .state = .canceled });
-    try testing.expectEqualStrings("  └─ b1 bash sleep 30 · 4s · canceled", t.entries.items[1].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("  └─ b1 sleep 30 · 4s · canceled", t.entries.items[1].agent_tree.rows.items[1].text);
 }
 
-test "background failures without output preview the error and keep complete JSON" {
+test "background Bash heading survives truncation and Session restoration" {
+    const gpa = testing.allocator;
+    const Case = struct {
+        id: []const u8,
+        ok: bool,
+        message: []const u8,
+        label: []const u8,
+        body: []const u8,
+    };
+    for ([_]Case{
+        .{ .id = "b1", .ok = true, .message = "[background bash b1 finished · exit 0 · 15 ms]\nfailed command\n[bytes omitted]", .label = "b1 bash · exit 0 · <1s", .body = "failed command\n[bytes omitted]" },
+        .{ .id = "b2", .ok = false, .message = "[background bash b2 finished · timed out · 2000 ms]\npartial output", .label = "b2 bash · timed out · 2s", .body = "partial output" },
+        .{ .id = "b3", .ok = false, .message = "[background bash b3 finished · canceled]\n{\"error\":\"canceled\"}", .label = "b3 bash · canceled", .body = "{\"error\":\"canceled\"}" },
+    }) |c| {
+        var live: Transcript = .{};
+        defer live.deinit(gpa);
+        try live.backgroundResult(gpa, .bash, c.id, c.ok, c.message);
+        var restored: Transcript = .{};
+        defer restored.deinit(gpa);
+        try restored.addHistory(gpa, &.{.{ .role = "user", .source = .background, .background_kind = .bash, .background_id = c.id, .background_ok = c.ok, .content = c.message }});
+        for ([_]*Transcript{ &live, &restored }) |transcript| {
+            const entry = transcript.entries.items[0];
+            try testing.expectEqualStrings(c.label, entry.label.items);
+            try testing.expectEqualStrings(c.body, entry.text.items);
+        }
+    }
+}
+
+test "background bash timeout is labeled without discarding the result" {
     const gpa = testing.allocator;
     var t: Transcript = .{};
     defer t.deinit(gpa);
-    const result = "{\"error\":\"timed out after 4000 ms\"}";
-    try t.backgroundResult(gpa, .bash, "b1", false, result);
-    try testing.expectEqualStrings("b1 bash · timed out", t.entries.items[0].label.items);
-    try testing.expectEqualStrings(result, t.entries.items[0].text.items);
+    const results = [_][]const u8{
+        "{\"error\":\"timed out after 4000 ms\"}",
+        "{\"timed_out\":true,\"elapsed_ms\":4000,\"exit_code\":null,\"output\":\"before\\n\"}",
+        "{\"timed_out\":true,\"elapsed_ms\":4000,\"exit_code\":null,\"output\":\"head … omitted … tail\"}\n[full output: saved]",
+    };
+    for (results, 0..) |result, i| {
+        try t.backgroundResult(gpa, .bash, "b1", false, result);
+        try testing.expectEqualStrings("b1 bash · timed out", t.entries.items[i].label.items);
+        try testing.expectEqualStrings(result, t.entries.items[i].text.items);
+    }
 }
 
 test "foreground agent reuse creates a new Run row and late progress stays in the old tree" {
@@ -1645,7 +1787,8 @@ test "Run facts name changed files and retain warning without changing script su
     const e = &t.entries.items[0];
     try testing.expectEqual(.ok, e.run);
     try testing.expectEqualStrings("Run · a1 timed out · edit 2 files · bash", e.label.items);
-    try testing.expectEqualStrings("read a.zig", e.files.items);
+    try testing.expectEqualStrings("read", e.file_parts.items[0].text);
+    try testing.expectEqualStrings("a.zig", e.file_parts.items[2].text);
     var segs: [max_segments]vaxis.Segment = undefined;
     try testing.expectEqualStrings("! ", e.segments(&segs)[0].text);
     try testing.expectEqual(@as(u8, 3), segs[0].style.fg.index);
@@ -1751,7 +1894,7 @@ test "foreground command facts remain attached after their Run moves to backgrou
     try t.backgroundResult(a, .run, "r1", true, "script returned");
     const e = &t.entries.items[0];
     try testing.expectEqual(@as(usize, 1), e.agents.items.len);
-    try testing.expectEqualStrings("  └─ b1 bash zig build test · <1s · failed ✗ exit 1", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("  └─ b1 zig build test · <1s · failed ✗ exit 1", e.agent_tree.rows.items[0].text);
     try testing.expect(e.hasWarning());
 }
 
@@ -1824,13 +1967,13 @@ test "Simple collapsed Run shows path facts on its title row" {
     const gpa = testing.allocator;
     const Case = struct { files: []const @import("../session/tool_summary.zig").File, counts: []const @import("../session/tool_summary.zig").Count, changed: usize, simple: []const u8, normal: []const u8 };
     const cases = [_]Case{
-        .{ .files = &.{.{ .tool = "glob", .path = "**/*.md" }}, .counts = &.{.{ .name = "glob", .count = 1 }}, .changed = 0, .simple = "  Run · glob **/*.md", .normal = "  Run" },
+        .{ .files = &.{.{ .tool = "glob", .path = "**/*.md" }}, .counts = &.{.{ .name = "glob", .count = 1 }}, .changed = 0, .simple = "  glob **/*.md", .normal = "  glob **/*.md" },
         .{
             .files = &.{ .{ .tool = "read", .path = "src/a.zig" }, .{ .tool = "read", .path = "src/b.zig" } },
             .counts = &.{ .{ .name = "read", .count = 2 }, .{ .name = "edit", .count = 1 } },
             .changed = 1,
-            .simple = "  Run · read src/a.zig · read src/b.zig · edit 1 file",
-            .normal = "  Run · edit 1 file",
+            .simple = "  read src/a.zig · read src/b.zig · edit 1 file",
+            .normal = "  edit 1 file",
         },
     };
     for (cases) |c| for ([_]bool{ true, false }) |simple| {
@@ -1850,6 +1993,13 @@ test "Simple collapsed Run shows path facts on its title row" {
         defer gpa.free(row);
         const expected = if (simple) c.simple else c.normal;
         try testing.expectEqualStrings(expected, std.mem.trimEnd(u8, row, " "));
+        const cyan = @import("transcript/label.zig").object.fg;
+        try testing.expectEqual(cyan, screen.readCell(2, 0).?.style.fg);
+        const filename: u16 = if (c.changed == 0) 10 else 11;
+        if (c.changed == 0 or simple) {
+            try testing.expectEqual(.default, screen.readCell(filename - 1, 0).?.style.fg);
+            try testing.expectEqual(cyan, screen.readCell(filename, 0).?.style.fg);
+        }
     };
 }
 

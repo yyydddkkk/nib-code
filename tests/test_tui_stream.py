@@ -1,7 +1,9 @@
 """Incremental TUI output through a PTY, including a paused stream and live input."""
+import base64
 import contextlib
 import json
 import random
+import re
 import sys
 from pathlib import Path
 import tempfile
@@ -137,10 +139,10 @@ def test_large_paste_does_not_redraw_per_key(tmp):
     payload = "first line\n" + "/help\n  indented text\twith a tab\n" * 96 + "last line"
     reply = Reply("paste received")
     with fixture(tmp, [reply]) as (terminal, _, _):
-        offset = len(terminal.read())
+        before = terminal.wait_frame("Ask about this project")
         terminal.send("\x1b[200~" + payload + "\x1b[201~")
-        terminal.until(b"[Pasted #1")
-        frames = terminal.read()[offset:].count(b"\x1b[?2026h")
+        after = terminal.wait_frame("[Pasted #1")
+        frames = after[len(before):].count(b"\x1b[?2026h")
         assert 1 <= frames <= 4, f"pasting repainted {frames} frames"
         assert not reply.received.is_set(), "pasted newlines must not submit input"
         terminal.send("\r")
@@ -149,8 +151,88 @@ def test_large_paste_does_not_redraw_per_key(tmp):
         terminal.wait_turn(reply.text)
 
 
+def test_legacy_pages_config_uses_normal_view(tmp):
+    config = 'ui = "pages" # keep\n'
+    model = "mock-view-model"
+    first, second = Reply("First answer"), Reply("Second answer")
+    with fixture(tmp, [first, second], config=config, environment={"NIB_MODEL": model}) as (terminal, home, _):
+        def visible():
+            return screen(terminal.read(), 120, 32)
+
+        config_path = home / "config.toml"
+        terminal.wait_frame("Ask about this project")
+        assert model in visible()[-1]
+        assert config_path.read_text() == config
+
+        terminal.send("First prompt\r")
+        terminal.wait_turn(first.text)
+        terminal.send("Second prompt\r")
+        terminal.wait_turn(second.text)
+        terminal.send("Frst draft" + "\x1b[D" * 10 + "\x1b[C" + "i")
+        wait_for(lambda: "First draft" in visible()[-2], "arrows move the cursor in the draft")
+
+        plain_border = "╰" + "─" * 118 + "╯"
+        terminal.send("\x13")
+        wait_for(lambda: visible()[-1] == plain_border, "Ctrl+S enters Simple")
+        assert config_path.read_text() == 'ui = "simple" # keep\n'
+        assert "First draft" in visible()[-2]
+
+        terminal.send("\x13")
+        wait_for(lambda: model in visible()[-1], "Ctrl+S returns to Normal")
+        assert config_path.read_text() == 'ui = "normal" # keep\n'
+        rows = visible()
+        assert "First draft" in rows[-2]
+        assert first.text in "\n".join(rows) and second.text in "\n".join(rows)
+
+def test_orbital_activity(tmp):
+    reply = StreamReply()
+    reply.chunks, reply.gaps = ["streaming_while_orbiting"], [0]
+    frame_pattern = re.compile(rb"\x1b_Ga=T,f=32,s=(\d+),v=(\d+),c=2,r=1,C=1,i=(\d+),q=2;([A-Za-z0-9+/=]+)\x1b\\")
+    with patch("test_interjections.Handler", StreamHandler):
+        with fixture(tmp, [reply]) as (terminal, home, _):
+            terminal.send("\x1b_Gi=1;OK\x1b\\")
+            terminal.send("orbit test\r")
+            assert reply.received.wait(5)
+
+            def received_frames(start=0):
+                frames = frame_pattern.findall(terminal.read()[start:])
+                return frames if len(frames) >= 3 else None
+
+            frames = wait_for(received_frames, "three orbital frames")
+            w, h, image, first = frames[0]
+            assert all(frame[:3] == (w, h, image) for frame in frames)
+            pixels = base64.b64decode(first, validate=True)
+            assert len(pixels) == int(w) * int(h) * 4
+            assert 0 in pixels[3::4] and any(pixels[3::4])
+            assert len({frame[3] for frame in frames}) > 1
+
+            start = len(terminal.read())
+            reply.reasoning_done.set()
+            reply.continue_stream.set()
+            assert reply.paused.wait(5)
+
+            def visible():
+                output = re.sub(rb"\x1b7\x1b\[\d+;\d+H\x1b_G[^\x1b]*\x1b\\\x1b8|\x1b_G[^\x1b]*\x1b\\", b"", terminal.read())
+                return any(reply.chunks[0] in row for row in screen(output, 120, 32))
+
+            wait_for(visible, "streamed text is visible while the orbit is active")
+            streamed = wait_for(lambda: received_frames(start), "animation continues during streaming")
+            during = terminal.read()[start:]
+            assert all(frame[2] == image for frame in streamed)
+            assert b"\x1b_Ga=d\x1b\\" not in during, "a text redraw must not erase the orbit"
+            assert b"\x1b_Ga=d,d=I" not in during, "the orbit must remain placed until the Turn ends"
+            reply.release.set()
+            text = reply.prefix + "".join(reply.chunks) + reply.tail + reply.end
+            wait_for(lambda: finished(home, text), "orbital Turn finished")
+            terminal.until(b"\x1b_Ga=d,d=I,i=" + image + b",q=2;\x1b\\")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-stream-") as directory:
+        test_orbital_activity(Path(directory) / "orbit")
+        print("test_orbital_activity: ok")
+        test_legacy_pages_config_uses_normal_view(Path(directory) / "legacy-pages")
+        print("test_legacy_pages_config_uses_normal_view: ok")
         test_large_paste_does_not_redraw_per_key(Path(directory) / "paste")
         print("test_large_paste_does_not_redraw_per_key: ok")
         test_incremental_stream(Path(directory) / "incremental")

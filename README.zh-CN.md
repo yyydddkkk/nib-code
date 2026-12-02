@@ -15,16 +15,7 @@ nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、
 
 ## 数据
 
-与 Codex CLI 使用同一模型：
-
-**快 12% · 费用低 44% · 请求少 32% · 20/20 通过**
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-versus-dark.svg">
-  <img src="docs/assets/bench-versus-light.svg" alt="nib 与 Codex CLI 同模型对比：耗时 128 秒 vs 144 秒；每个任务费用 $0.044 vs $0.079；请求 13 vs 19；输入 token 192k vs 623k。" width="880">
-</picture>
-
-**同时打开十个 agent：**
+### 内存占用：十个空闲实例
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
@@ -33,9 +24,25 @@ nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、
 
 **nib 0.19.0**：Linux x86-64 静态二进制 6.7 MB · 单实例空闲 RSS 4.6 MB · 无运行时依赖。内存图仅更新 nib 的实测值，其他 agent 沿用历史数据。
 
-*任务基准：2026 年 11 月 · gpt-6.1-terra、medium · 对比 Codex CLI 0.166.0 共 20 次运行，按 API 价格计费。*
+### 提示词长度
 
-**通用提示词为 1,493 tokens**，含通用工具说明。[各模型家族的完整请求开销 →](docs/benchmarks.md#current-prompt-footprint)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-prompt-dark.svg">
+  <img src="docs/assets/bench-prompt-light.svg" alt="提示词 token 数：nib 0.19.0 仅通用部分 1,493。其他 agent 的历史完整数据：pi 纯净版 1,282；pi 日常扩展版 2,417；dsh 6,236；prime-agent 8,891；Codex CLI 10,260；Claude Code 11,275。" width="880">
+</picture>
+
+**nib 0.19.0 的通用提示词为 1,493 tokens**，含通用工具说明，不含模型配置和请求工具定义。其他 agent 显示历史完整固定提示词长度，口径不同。[各模型家族的完整固定开销 →](docs/benchmarks.md#current-prompt-footprint)
+
+### 同模型对比：Codex CLI
+
+**快 12% · 费用低 44% · 请求少 32% · 20/20 通过**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-versus-dark.svg">
+  <img src="docs/assets/bench-versus-light.svg" alt="nib 与 Codex CLI 同模型对比：耗时 128 秒 vs 144 秒；每个任务费用 $0.044 vs $0.079；请求 13 vs 19；输入 token 192k vs 623k。" width="880">
+</picture>
+
+*任务基准：2026 年 11 月 · gpt-6.1-terra、medium · 对比 Codex CLI 0.166.0 共 20 次运行，按 API 价格计费。*
 
 ## 安装
 
@@ -47,17 +54,26 @@ curl -fsSL https://raw.githubusercontent.com/yyydddkkk/nib-code/main/install.sh 
 
 安装到 `~/.local/bin`，`nib update` 原地升级。`NIB_VERSION` 指定版本，`NIB_INSTALL_DIR` 更换目录。
 
+Windows x64 预览版（在 PowerShell 中运行）：
+
+```powershell
+irm https://raw.githubusercontent.com/yyydddkkk/nib-code/main/install.ps1 | iex
+```
+
+安装到 `%LOCALAPPDATA%\nib\bin`。把该目录加入用户 `PATH`，或用完整路径运行 `nib.exe`。平台限制见 [Windows 预览版](docs/windows-cli-preview.md)。
+
 从源码构建（Zig 0.17）：`zig build -Doptimize=ReleaseFast --prefix ~/.local`
 
 ## 使用
 
-`/simple` 或 Ctrl+S 只留下对话。
+按 Ctrl+S 或输入 `/simple`，可在 Normal 和更安静的 Simple 视图之间切换。
 
 可选的沙箱内 `after_edit` 和 `turn_end` 命令：[hooks 配置](docs/config.md#hooks)。
 
 ```sh
 cd your-project
 nib                          # 交互界面
+nib ask                      # 在 nib > 输入一句，执行完就回到 shell
 nib ask '讲讲这个项目的入口'
 nib -c                       # 继续本目录上次的会话
 ```
@@ -68,6 +84,8 @@ Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/pro
 
 `/mcp` 启用 config.toml 中配置的 MCP 服务器。
 
+不带参数的 `nib ask` 从终端读一行，只保留最终回答或错误。执行中，状态在 stderr 的同一行刷新。如果 shell 里没有 `n` 命令，可以用 `alias n='nib ask'` 缩短入口。
+
 项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。
 
 ## 一个 Run
@@ -76,7 +94,7 @@ Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/pro
   Run · edit 2 files · bash
     src/grep.zig +38 −9 · src/tools.zig +2 −1
     read src/grep.zig · read src/tools.zig · grep src
-    └─ b1 bash zig build test · 1s · completed ✓ exit 0
+    └─ b1 zig build test · 1s · completed ✓ exit 0
 
   1 Run · 2 steps · 41s · 6.6k tokens
 ```

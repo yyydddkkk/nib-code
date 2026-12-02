@@ -6,11 +6,11 @@ TUI `/undo` uses independent local snapshots for edit/write effects. Main logs r
 
 Resume current-directory latest root Session (skip children) with nib -c / --continue, or nib --resume <32-character-lowercase-hex-ID>. ask supports options before/after prompt.
 
-Within the same service, resume uses the currently selected model, including after TUI `/model`. The Session keeps its ID, messages and tool history; encrypted or signed continuation data is only sent back to the model that produced it. Changing services still requires selecting the old service to resume.
+Within the same service, TUI `/model` and resume use the selected model without changing the Session ID, messages, or tool history. An in-place switch after a committed Step records the new model and context estimate without adding messages or rewriting the header. Responses and Messages send encrypted or signed continuation data only to the model that produced it. Select the original service to resume a Session after switching away.
 
 New systems concatenate base instructions, global `$NIB_HOME/AGENTS.md` (default `~/.nib/AGENTS.md`), project `AGENTS.md`, later taking precedence. Project root: first cwd ancestor with .git, otherwise cwd. Read only AGENTS.md. Resume keeps original logged system; changes affect new Sessions only.
 
-After resume, `/status` shows the current model and retained Session Profile when the model's family or Profile differs from the log header. If the header has no Profile, the line shows `unknown` only when its model differs from the current one. A fork's header describes its runtime, not the inherited system text, so its original Profile is treated as unknown.
+After resume or an in-place model switch, `/status` shows the current model and retained Session Profile when the model's family or Profile differs from the log header. If the header has no Profile, the line shows `unknown` only when its model differs from the current one. A fork's header describes its runtime, not the inherited system text, so its original Profile is treated as unknown.
 
 Codex custom `tool_calls` carry `type:"custom"`; `function.arguments` remains JSON {code}, complete raw JS including optional effort line. Old entries default function. Resume/replay require no migration. Raw Responses outputs/types/argument-byte definitions: [custom Run](codex.md#custom-run-tool).
 
@@ -26,7 +26,7 @@ Main `$NIB_HOME/sessions/<session_id>.jsonl` stores messages/Steps; independent 
 
 Replay step is **1-based assistant Step ordinal over the Session**, including final answers, never resetting per Turn; run is **0-based `tool_calls` index**. Not `turn_step` or internal tool index. Commands/format/truncation/dedup/undetermined cases: [replay.md](replay.md).
 
-Sidecars may contain undisplayed full files/output/secrets, not sent to providers/reflection. Reflection only reads specified main logs, without sessions enumeration or sidecar/sibling/child reads: prompt constraint, not separate access control. Inspect both before sharing; main redaction does not cover sidecars.
+Newly formatted [Run and background output](run-output.md#credential-masking) is masked for known credential formats before being logged, including saved full output. This does not sanitize other Session data or existing files. Sidecars may contain undisplayed full files/output/secrets, not sent to providers/reflection. Reflection only reads specified main logs, without sessions enumeration or sidecar/sibling/child reads: prompt constraint, not separate access control. Inspect both before sharing; main redaction does not cover sidecars.
 
 ## Experiment tags (header)
 
@@ -59,7 +59,7 @@ When the OS write sandbox is on but unavailable, the first bash command appends 
 
 ## Background task results
 
-Before agent/bash background start, synchronously append independent background: {id, kind: "agent"|"bash"|"run", state: "started"}. The commit that carries a result includes its terminal event; unfinished tasks on resume receive a lost result. Separate Session a1,a2…/b1,b2… counters share foreground/background per type. Resume scans lifecycles/bash/calls[].id and continues each prefix maximum, including old shared-counter logs without filling gaps. Start records carry at/turn_step and change no history/context_tokens. Results separately commit user source: "background", background_kind/id/ok before main requests. Optional `background_ok` lets TUI restore status despite truncated body JSON. Agent body [background agent a1 finished] newline plus truncated {ok,id,text,changes,error?}, no usage. Bash body `{exit_code,output}`, `{superseded_by}`, or {error}, no ok. Unfinished resume never restarts, inserting lost process-ended messages. Source metadata stays local; bodies reach models. No new Turns. Legacy `background_agent` remains countable.
+Before agent/bash background start, synchronously append independent background: {id, kind: "agent"|"bash"|"run", state: "started"}. The commit that carries a result includes its terminal event; unfinished tasks on resume receive a lost result. Separate Session a1,a2…/b1,b2… counters share foreground/background per type. Resume scans lifecycles/bash/calls[].id and continues each prefix maximum, including old shared-counter logs without filling gaps. Start records carry at/turn_step and change no history/context_tokens. Results separately commit user source: "background", background_kind/id/ok before main requests. Optional `background_ok` lets TUI restore status despite truncated body JSON. Agent body [background agent a1 finished] newline plus truncated {ok,id,text,changes,error?}, no usage. Bash body `{exit_code,output}`, a structured timeout `{timed_out:true,elapsed_ms,exit_code:null,output}`, `{superseded_by}`, or `{error}`, no `ok`. Unfinished resume never restarts, inserting lost process-ended messages. Source metadata stays local; bodies reach models. No new Turns. Legacy `background_agent` remains countable.
 
 After first child start, parent synchronously logs agent_session:{id:"a1",session:"internal-child-ID"}, outside history/context/Step counts/model input. Continuation keeps ids/mappings through compaction/failure/cancel; resume reconstructs mappings/high-water ids. Models use tasks only, internally nib ask --resume. Same-id background invocations pair in start order. For old logs, resume still reads separate terminal records and repairs missing terminal events for committed background user messages.
 
@@ -121,7 +121,7 @@ child_costs.by_parent_system joins `parent_session_id` to input parent header sy
 
 `--group-by version|system|patches|profile|tuning` uses header nib_version/system_sha/patches_off/profile/tuning (tuning groups as sorted `name=variant` pairs; missing is unknown) (the model-family [Profile](../CONTEXT.md) resolved when the Session started), retaining overall/core reports per group via group_by/groups JSON. Missing old tags unknown; newer version/hash headers omitting patches mean none; lists group as sorted sets. transport uses actual complete-Step transports below.
 
-Optional complete-Step `turn_step` is 1-based within Turn; interjections do not start Turns, new resumed Turns reset 1. Old logs estimate user-message boundaries excluding backgrounds and may overcount interjections as Turns.
+Optional complete-Step `turn_step` is 1-based within Turn; interjections do not start Turns, new resumed Turns reset 1. Old logs estimate user-message boundaries excluding backgrounds and may overcount interjections as Turns. User messages inserted mid-Turn carry `interjection: true` in the log; this field is not sent to providers.
 
 agents/bash_calls report foreground/background counts and background_steps. Valid calls drive foreground; agents roots only, bash includes children; exclude dispatched=false. Background counts prefer independent started, old fallback background: true/id calls. Join ids to finished/lost/source=background results, supporting old background_agent. Count complete main Steps after starting Step/before result insertion, excluding start/consuming requests; median/p90/samples per task. Require same Session, full selected/uninterrupted pairs, no zero-fill across gaps/incomplete pairs.
 
@@ -144,6 +144,8 @@ Machine events: [ask-json.md](ask-json.md).
 Automatic transitions sync `background:{id:"rN",kind:"run",state:"started"}`; current complete-Step run_results records `background_id`, omits undetermined ok, tool content notification, `tool_bytes`:0/empty summary. Never sample moving timings. Ignore unfinished Run effort declarations. Step `run_ms` records foreground wait/output_bytes notification; ordinary completed Runs retain meanings.
 
 Run deliveries include `event.completion:{step,run_index,ok,output,source_reference,run_ms,tool_bytes,calls,calls_omitted,changes}`. The Step and Run index identify the original Run (Session-global 1-based Step, 0-based Run index). `output` uses normal final formatting; `source_reference` distinguishes rerunnable script failures from timeouts and cancellations. `run_ms` is full original wall duration, calls are original-Run-relative, and changes belong to the original Run. Inserted user messages retain their local `background_run` metadata for the transcript, and ask events still carry the completion for parent change aggregation. Neither adds a Step. r ids continue lifecycles/task_ids.run maxima, never reused.
+
+Optional `run_results[].completion_summary` and `event.completion.completion_summary` preserve the rendered prefix for replay of the original Run. The prefix is already included in the displayed `output`.
 
 For the Run that receives a fold, `run_results[].output` preserves its own formatted output before the Inbox text was appended. Replay uses that output for the receiving Run, and `event.completion.output` for the original background Run; `rerun` uses the same committed Run lookup. Older logs can use `background_run` messages or standalone `background.completion` records, the stored original byte length for old folded tool messages, and the old source failure flag. If an old fold/wait has no surviving terminal record, there is no reliable delivery fact to recover; unbilled folded bytes likewise cannot be inferred reliably from old presentation text.
 
@@ -192,7 +194,7 @@ Top-level at uses ms; old logs lack events. Resume skips history, restores b max
 
 stats `bash_superseded` counts selected superseded events, text “Bash supersessions”. --since filters event at; no Step/Turn/failure counts. Resolve data/background results retain existing recording/message paths; [semantics](tool-delegation.md#identical-commands-supersede-stale-execution).
 
-`task_stop` separately records id/reason/stopped without history; TUI reason user requested stop. Tool run_ok/background_id are local restore metadata, not changes to provider bodies.
+`task_stop` separately records id/reason/stopped without history; TUI reason user requested stop. Tool message fields `run_ok`, `background_id`, and `run_changed_files` are local restore metadata, not changes to Provider request bodies. `run_changed_files` preserves the count of confirmed file changes for the foreground Run title without recording the diff; older records without it show Tool counts alone.
 
 Custom headers combine `provider:"custom"` and `custom_provider`; cross-custom-id resume rejects. Optional usage `prompt_cache_write_tokens` defaults zero, already included in prompt totals. stats accumulates cache writes where present.
 

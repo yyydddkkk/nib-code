@@ -9,6 +9,10 @@ on:
       matrix:
         required: true
         type: string
+      build:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,13 +25,21 @@ jobs:
       matrix: ${{ fromJSON(inputs.matrix) }}
     runs-on: ${{ inputs.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - if: ${{ inputs.build }}
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: true
+      - if: ${{ inputs.build }}
+        run: zig build -Dcpu=baseline
+      - if: ${{ !inputs.build }}
+        uses: actions/download-artifact@v8
         with:
           name: nib-${{ inputs.os }}
           path: zig-out/bin
       - run: chmod +x zig-out/bin/nib
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Run mock e2e test
@@ -45,7 +57,7 @@ jobs:
             echo "Duration: $test $((SECONDS - started))s"
           done
           exit "$failed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-${{ inputs.os }}-${{ matrix.name }}

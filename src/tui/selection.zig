@@ -62,7 +62,7 @@ pub const Selection = struct {
         const p: Point = .{ .col = @intCast(m.col), .row = @intCast(m.row) };
         if (s.history) |h| {
             const f = frame orelse return false;
-            if (p.row >= f.window.height) return false;
+            if (p.row < f.window.y_off or p.row >= @as(i32, f.window.y_off) + f.window.height) return false;
             return h.contains(history.position(f, entries, p.col, p.row) orelse return false);
         }
         const r = s.range() orelse return false;
@@ -85,7 +85,7 @@ pub const Selection = struct {
         if (click) |c| s.click = c;
         if (m.type == .press and m.button == .left) {
             if (frame) |f| {
-                if (m.row >= 0 and m.row < f.window.height and s.anchor != null) {
+                if (m.row >= f.window.y_off and m.row < @as(i32, f.window.y_off) + f.window.height and s.anchor != null) {
                     if (history.position(f, entries, s.end.col, s.end.row)) |p| s.history = .{ .anchor = p, .end = p };
                 }
             }
@@ -93,10 +93,11 @@ pub const Selection = struct {
     }
 
     fn updateEnd(s: *Selection, frame: history.Frame, entries: []Entry, col: u16, row: u16) void {
-        if (entries.len == 0) return;
-        const p = history.position(frame, entries, col, row) orelse history.Position{
-            .entry = entries.len - 1,
-            .row = entries[entries.len - 1].height(frame.window),
+        if (frame.top.entry >= entries.len) return;
+        const last = entries.len - 1;
+        const p = history.position(frame, entries, col, @max(row, @as(u16, @intCast(frame.window.y_off)))) orelse history.Position{
+            .entry = last,
+            .row = entries[last].height(frame.window),
             .col = col,
         };
         s.history.?.end = p;
@@ -330,7 +331,7 @@ test "history copy spans scratch buffers without losing wrapped text or blank li
     try std.testing.expectEqualStrings(std.mem.trimEnd(u8, expected.items, "\n"), copied);
 }
 
-test "selection forward and reverse on one row, click clears" {
+test "left release keeps the selection, right press copies, left click clears" {
     var screen = try testScreen();
     defer screen.deinit(std.testing.allocator);
     for ([_]bool{ false, true }) |reverse| {
@@ -401,7 +402,7 @@ test "selection preserves empty rows and clamps coordinates to the screen" {
     s.mouse(mouse(0, 0, .release), &screen);
 }
 
-test "selection reads the screen at release rather than press" {
+test "selection reads the screen at copy rather than drag start" {
     var screen = try testScreen();
     defer screen.deinit(std.testing.allocator);
     var s: Selection = .{};

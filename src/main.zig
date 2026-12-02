@@ -1,7 +1,9 @@
 const std = @import("std");
+const windows = @import("builtin").os.tag == .windows;
 const sandbox = @import("sandbox.zig");
 const provider = @import("provider.zig");
 const config = @import("config.zig");
+const ask_prompt = @import("cli/ask_prompt.zig");
 const tui = @import("tui.zig");
 const JsonEvent = @import("session/events.zig").JsonEvent;
 const Session = @import("session.zig").Session;
@@ -35,6 +37,13 @@ pub fn main(init: std.process.Init) void {
 
 fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer, json: bool, detail: *?[]u8, failure: *JsonEvent.Failure) !void {
     const gpa = init.gpa;
+    const tool_process = @import("tools/process.zig");
+    if (args.len > 1 and std.mem.eql(u8, args[1], tool_process.helper_command)) {
+        tool_process.helper(init.io, args[2..]) catch |err| {
+            std.debug.print("nib: tool launch: {s}\n", .{@errorName(err)});
+            std.process.exit(126);
+        };
+    }
     if (args.len > 1 and std.mem.eql(u8, args[1], @import("tools/bash/jail.zig").helper_command)) {
         @import("tools/bash/jail.zig").helper(init.io, args[2..]) catch |err| {
             std.debug.print("nib: sandbox: {s}\n", .{@errorName(err)});
@@ -59,6 +68,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         return stdout.flush();
     }
     if (args.len > 1 and (std.mem.eql(u8, args[1], "login") or std.mem.eql(u8, args[1], "logout"))) {
+        if (windows) return error.WindowsLoginUnavailable;
         const cli = @import("auth/cli.zig");
         return if (args[1].len == 5) cli.login(init, args[2..], stdout) else cli.logout(init, args[2..], stdout);
     }
@@ -66,7 +76,9 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         return @import("replay.zig").run(init, args[2..], stdout);
     }
     if (args.len > 1 and std.mem.eql(u8, args[1], "plugin")) return @import("plugin.zig").cli(init, args[2..], stdout);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "update")) return @import("update.zig").run(init, args[2..], stdout, detail);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "update")) {
+        return @import("update.zig").run(init, args[2..], stdout, detail);
+    }
     const js = args.len >= 3 and std.mem.eql(u8, args[1], "js");
 
     var options: Session.Options = .{
@@ -74,7 +86,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         .depth = if (init.environ_map.get("NIB_AGENT_DEPTH")) |v| try std.fmt.parseInt(u32, v, 10) else 0,
         .parent_session_id = init.environ_map.get("NIB_PARENT_SESSION_ID"),
         .home = try config.home(init.arena.allocator(), init.environ_map),
-        .user_home = init.environ_map.get("HOME") orelse "",
+        .user_home = config.userHome(init.environ_map) orelse "",
     };
     var effort: ?[]const u8 = null;
     var agent_input = false;
@@ -105,7 +117,10 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         } else return error.InvalidArguments;
     }
     if (options.continue_latest and options.resume_id != null) return error.ConflictingResumeOptions;
-    if (ask and prompt == null) return error.MissingPrompt;
+    const interactive_ask = ask and prompt == null and !agent_input and !json and try std.Io.File.stdin().isTty(init.io);
+    if (interactive_ask) {
+        prompt = (try ask_prompt.read(init.io, init.arena.allocator())) orelse return;
+    } else if (ask and prompt == null) return error.MissingPrompt;
 
     var client: std.http.Client = .{ .allocator = gpa, .io = init.io };
     defer client.deinit();
@@ -139,6 +154,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         if (!r.ok) return error.ScriptFailed;
         return;
     }
+    if (windows and cfg.sandbox.mode == .workspace) return error.WindowsWorkspaceUnavailable;
     if (effort) |value| try cfg.setEffort(value);
     if (ask and !@import("auth.zig").current(init.arena.allocator(), init.io, cfg).available()) {
         const explicit = init.environ_map.get("NIB_PROVIDER") != null;
@@ -173,7 +189,9 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
                         try self.w.writeAll(d.text);
                         try self.w.flush();
                     },
-                    .run_start => |code| std.debug.print("\n\x1b[33mrun ▸\x1b[0m {s}\n", .{code}),
+                    .run_start => |started| {
+                        if (started.cwd) |cwd| std.debug.print("\n\x1b[33mrun\x1b[0m · cwd {f}\n{s}\n", .{ std.json.fmt(cwd, .{}), started.code }) else std.debug.print("\n\x1b[33mrun ▸\x1b[0m {s}\n", .{started.code});
+                    },
                     .run_end => |r| {
                         std.debug.print("\x1b[2m{s}\x1b[0m\n", .{r.output});
                         for (r.changes) |c| std.debug.print("\x1b[2mchanged {s}{s} +{d} −{d}\x1b[0m\n", .{ c.path, if (c.created) " (new)" else "", c.added, c.removed });
@@ -184,23 +202,40 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
                 }
             }
         };
-        if (!agent_input and std.mem.eql(u8, prompt.?, "-")) {
+        if (!interactive_ask and !agent_input and std.mem.eql(u8, prompt.?, "-")) {
             var input = std.Io.File.stdin().reader(init.io, &.{});
             prompt = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
         }
+        if (windows) {
+            if (SetConsoleCtrlHandler(onConsoleControl, .TRUE) == .FALSE) return error.ConsoleControlHandlerFailed;
+        } else {
+            const action: std.posix.Sigaction = .{ .handler = .{ .handler = onSignal }, .mask = std.posix.sigemptyset(), .flags = 0 };
+            session.interrupt_signal = &ask_signal;
+            std.posix.sigaction(.TERM, &action, null);
+            std.posix.sigaction(.INT, &action, null);
+        }
+        defer if (windows) {
+            _ = SetConsoleCtrlHandler(onConsoleControl, .FALSE);
+        };
         if (json) try JsonEvent.write(.{ .start = .{ .session_id = session.id } }, stdout);
         var p: Print = .{ .w = stdout, .json = json };
-        const action: std.posix.Sigaction = .{ .handler = .{ .handler = onSignal }, .mask = std.posix.sigemptyset(), .flags = 0 };
-        session.interrupt_signal = &ask_signal;
-        std.posix.sigaction(.TERM, &action, null);
-        std.posix.sigaction(.INT, &action, null);
         var hook_status: []const u8 = "failed";
         defer @import("session/hooks.zig").TurnJob.start(&session, hook_status, null) catch {};
         errdefer if (ask_cancel.load(.acquire)) {
             hook_status = "cancelled";
         };
-        try session.turn(prompt.?, .{ .ctx = &p, .emit = Print.emit }, &ask_cancel, detail);
+        if (interactive_ask) {
+            try ask_prompt.turn(&session, init.environ_map, prompt.?, &ask_cancel, detail);
+        } else {
+            try session.turn(prompt.?, .{ .ctx = &p, .emit = Print.emit }, &ask_cancel, detail);
+        }
         hook_status = "completed";
+        if (interactive_ask) {
+            const text = session.history.items[session.history.items.len - 1].content orelse "";
+            try stdout.writeAll(text);
+            if (text.len != 0 and text[text.len - 1] != '\n') try stdout.writeByte('\n');
+            return stdout.flush();
+        }
         if (json) {
             try JsonEvent.write(.{ .end = .{
                 .text = session.history.items[session.history.items.len - 1].content orelse "",
@@ -227,7 +262,7 @@ const help =
     \\
     \\Usage:
     \\  nib [options]                         Open the TUI
-    \\  nib ask [options] <prompt|->           Ask once; - reads stdin
+    \\  nib ask [options] [prompt|-]           Ask once; prompts on a terminal if omitted
     \\  nib js <code>                         Run sandbox JavaScript
     \\  nib login [service] [--device]        Sign in or store a key; no service lists them
     \\  nib plugin [list|install|uninstall|on|off] Manage extension packages
@@ -244,7 +279,7 @@ const help =
     \\  --json                Stream NDJSON events (ask only)
     \\
     \\TUI: Enter sends · Shift+Enter adds a line · Esc cancels · Ctrl+O opens latest details · click a Run
-    \\Type / for commands, /help for keys, /status for timing and cache details.
+    \\Type / for commands, /help for keys, /status for timing, cache and Codex usage.
     \\First run: nib, then /provider to sign in; /model picks a model.
     \\Setup: see README.md and docs/config.md.
     \\
@@ -259,10 +294,21 @@ fn onSignal(signal: std.posix.SIG) callconv(.c) void {
     ask_cancel.store(true, .release);
 }
 
+extern "kernel32" fn SetConsoleCtrlHandler(handler: *const fn (u32) callconv(.winapi) std.os.windows.BOOL, add: std.os.windows.BOOL) callconv(.winapi) std.os.windows.BOOL;
+
+fn onConsoleControl(event: u32) callconv(.winapi) std.os.windows.BOOL {
+    switch (event) {
+        0, 1 => ask_cancel.store(true, .release), // CTRL_C_EVENT and CTRL_BREAK_EVENT
+        else => return .FALSE,
+    }
+    return .TRUE;
+}
+
 fn errorMessage(err: anyerror) []const u8 {
     return switch (err) {
         error.InvalidArguments => "Invalid arguments · run nib --help",
         error.MissingPrompt => "Missing prompt · run nib --help",
+        error.PromptTooLong => "Prompt is too long · use nib ask - for longer input",
         error.AgentSessionParentMismatch => "Cannot continue a session that is not a child of this parent session.",
         error.SessionBusy => "Session is busy in another process; wait for its current task to finish.",
         error.InvalidSessionId => "Session ID must be exactly 32 lowercase hexadecimal characters.",
@@ -272,6 +318,9 @@ fn errorMessage(err: anyerror) []const u8 {
         error.InvalidReasoningEffort, error.MissingReasoningEffort => "Use --effort default|off|none|minimal|low|medium|high|xhigh|max (model support varies).",
         error.UnknownService => "Unknown service · run nib login to list services",
         error.EmptyKey => "API key cannot be empty",
+        error.WindowsLoginUnavailable => "The login command is unavailable on Windows; use /provider in the TUI or set your provider's API key environment variable.",
+        error.WindowsTerminalRequired => "Run nib in a Windows terminal to use the TUI, or use nib ask.",
+        error.WindowsWorkspaceUnavailable => "Workspace isolation is unavailable in the Windows preview.",
         error.SessionProviderMismatch => "Cannot resume this session with a different provider; use its original NIB_PROVIDER or start a new session.",
         error.SessionModelMismatch => "Cannot fork this session with a different model; use the parent session's model.",
         error.UnknownCodexModelContextWindow => "Unknown Codex model context window; set NIB_CONTEXT_WINDOW explicitly (see pi model catalog).",

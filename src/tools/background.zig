@@ -1,6 +1,7 @@
 const std = @import("std");
 const Tools = @import("../tools.zig").Tools;
 const agent = @import("agent.zig");
+const bash = @import("bash.zig");
 const Inbox = @import("../session/inbox.zig").Inbox;
 const Log = @import("../session/log.zig").Log;
 const BackgroundEvent = @import("../session/events.zig").Background;
@@ -96,23 +97,31 @@ pub const Background = struct {
         fn finish(job: *Job) !void {
             const gpa = job.gpa;
             const t = job.t;
+            var bash_outcome: bash.Outcome = .unknown;
             const result = switch (job.kind) {
                 .agent => agent.execute(t, gpa, job.args, &job.cancel, job.id, job.run, true, job.fork_input),
                 .run => unreachable,
-                .bash => @import("bash.zig").executeBackground(t, gpa, job.args, &job.cancel, .{ .id = job.id, .run = job.run, .background = true, .kind = .bash, .prompt = "" }, &job.execution),
+                .bash => bash.executeBackground(t, gpa, job.args, &job.cancel, .{ .id = job.id, .run = job.run, .background = true, .kind = .bash, .prompt = "" }, &job.execution, &bash_outcome),
             } catch |err| try @import("../tools.zig").fail(gpa, "{s}", .{@errorName(err)});
             defer switch (result) {
                 inline else => |bytes| gpa.free(bytes),
             };
-            try job.deliver(result);
+            try job.deliver(result, bash_outcome);
         }
 
-        fn deliver(job: *Job, result: @import("../sandbox.zig").ToolResult) !void {
+        fn deliver(job: *Job, result: @import("../sandbox.zig").ToolResult, bash_outcome: bash.Outcome) !void {
             const t = job.t;
             const gpa = job.gpa;
             const bg = &t.background;
+            const bash_status = if (bash_outcome == .reported) bash_outcome.reported else null;
+            const state = if (job.kind == .bash) switch (bash_outcome) {
+                .reported => |status| if (status.elapsed_ms != null) "timed_out" else if (status.exit_code == 0) "done" else "failed",
+                .canceled => "canceled",
+                .superseded => "superseded",
+                .unknown => "failed",
+            } else taskState(gpa, result);
             bg.mutex.lockUncancelable(t.io);
-            job.state = taskState(gpa, result);
+            job.state = state;
             bg.mutex.unlock(t.io);
             if (t.background.cancel.load(.acquire)) {
                 if (job.kind == .agent) t.agent_sessions.release(t.io, job.id);
@@ -122,42 +131,45 @@ pub const Background = struct {
             defer gpa.free(json);
             const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json, .{});
             defer parsed.deinit();
-            const ok = switch (job.kind) {
-                .run => unreachable,
-                .agent => parsed.value.object.get("ok").?.bool,
-                .bash => if (parsed.value.object.get("exit_code")) |code| code == .integer and code.integer == 0 else parsed.value.object.contains("superseded_by"),
-            };
-            const prefix = try std.fmt.allocPrint(gpa, "[background {s} {s} finished]\n", .{ @tagName(job.kind), job.id });
+            const ok = std.mem.eql(u8, state, "done") or std.mem.eql(u8, state, "superseded");
+            const execution = if (job.execution.end_ms_epoch > 0) job.execution else null;
+            const prefix = if (job.kind == .bash)
+                try bashPrefix(gpa, job.id, bash_outcome, execution)
+            else
+                try std.fmt.allocPrint(gpa, "[background {s} {s} finished]\n", .{ @tagName(job.kind), job.id });
             defer gpa.free(prefix);
             const outputs_dir = try t.outputsDir(gpa);
             defer if (outputs_dir) |dir| gpa.free(dir);
-            const raw_full: ?[]u8 = switch (job.kind) {
-                .bash => if (parsed.value.object.get("output")) |out_val| switch (out_val) {
-                    .string => |text| blk: {
-                        const code = if (parsed.value.object.get("exit_code")) |c| switch (c) {
-                            .integer => |n| n,
-                            else => @as(i64, -1),
-                        } else @as(i64, -1);
-                        break :blk try std.fmt.allocPrint(gpa, "exit_code: {d}\n\n{s}", .{ code, text });
-                    },
-                    else => null,
-                } else null,
-                .agent => if (parsed.value.object.get("text")) |text_val| switch (text_val) {
-                    .string => |text| try gpa.dupe(u8, text),
-                    else => null,
-                } else null,
-                .run => unreachable,
-            };
-            defer if (raw_full) |raw| gpa.free(raw);
+            const bash_body: []const u8 = if (bash_status != null) parsed.value.object.get("output").?.string else "";
+            const heading: ?[]u8 = if (bash_status) |status| blk: {
+                if (status.elapsed_ms) |elapsed| break :blk try std.fmt.allocPrint(gpa, "timed out after {d} ms\n\n", .{elapsed});
+                if (status.exit_code) |code| break :blk try std.fmt.allocPrint(gpa, "exit_code: {d}\n\n", .{code});
+                break :blk try gpa.dupe(u8, "exit_code: null\n\n");
+            } else null;
+            defer if (heading) |text| gpa.free(text);
+            const full_bash = if (heading) |text| try std.mem.concat(gpa, u8, &.{ text, bash_body }) else null;
+            defer if (full_bash) |text| gpa.free(text);
+            const full_text: ?[]const u8 = if (full_bash) |text| text else if (job.kind == .agent) blk: {
+                const value = parsed.value.object.get("text") orelse break :blk null;
+                break :blk if (value == .string) value.string else null;
+            } else null;
             const save: ?output.Save = if (outputs_dir) |dir| .{ .io = t.io, .dir = dir } else null;
-            const formatted = try output.formatMessageSaved(gpa, prefix, json, if (t.cfg) |cfg| cfg.limits.run_output_bytes else output.max_bytes, save, raw_full);
-            defer gpa.free(formatted);
+            const message = try output.renderMessage(gpa, prefix, json, if (t.cfg) |cfg| cfg.limits.run_output_bytes else output.max_bytes, .{
+                .save = save,
+                .raw_full = full_text,
+                .truncated = if (heading) |text| .{ .heading = text, .body = bash_body } else null,
+            });
+            defer message.deinit(gpa);
+            const inbox = bg.inbox.?;
             if (job.kind == .agent) {
                 t.agent_sessions.mutex.lockUncancelable(t.io);
                 defer t.agent_sessions.mutex.unlock(t.io);
-                _ = try t.background.inbox.?.enqueueBackground(gpa, t.io, job.id, job.kind, .finished, ok, formatted, job.detached, job.invocation, if (job.execution.end_ms_epoch > 0) job.execution else null);
+                _ = try inbox.enqueueBackground(gpa, t.io, job.id, job.kind, .finished, ok, message.text, job.detached, job.invocation, execution);
                 t.agent_sessions.releaseLocked(job.id);
-            } else _ = try t.background.inbox.?.enqueueBackground(gpa, t.io, job.id, job.kind, .finished, ok, formatted, job.detached, job.invocation, if (job.execution.end_ms_epoch > 0) job.execution else null);
+            } else {
+                const completion: ?@import("../session/inbox.zig").BashCompletion = if (bash_status) |value| .{ .status = value, .output_path = message.output_path } else null;
+                _ = try inbox.enqueueCompletion(gpa, t.io, job.id, job.kind, .finished, ok, message.text, job.detached, job.invocation, null, execution, null, completion);
+            }
         }
     };
 
@@ -214,7 +226,7 @@ pub const Background = struct {
         job.thread = std.Thread.spawn(.{}, Job.work, .{job}) catch |err| {
             if (kind == .bash) bg.bash_active -= 1;
             try t.progress.update(gpa, t.io, .{ .id = id, .run = job.run, .invocation = job.invocation, .kind = kind, .background = true, .detached = detached, .fork = if (kind == .agent) t.agent_sessions.isFork(t.io, id) else false, .prompt = prompt, .state = .failed });
-            try job.deliver(.{ .err = @constCast(@errorName(err)) });
+            try job.deliver(.{ .err = @constCast(@errorName(err)) }, .unknown);
             if (kind == .agent) t.agent_sessions.release(t.io, id);
             job.done.store(true, .release);
             return result;
@@ -338,7 +350,7 @@ pub const Background = struct {
             };
             const text = try std.fmt.allocPrint(job.gpa, "[background run {s} finished]\n{s}", .{ job.id, completion.output });
             defer job.gpa.free(text);
-            _ = try bg.inbox.?.enqueueCompletion(job.gpa, io, job.id, .run, .finished, completion.ok, text, false, 0, completion, completion.execution, job.scope.id);
+            _ = try bg.inbox.?.enqueueCompletion(job.gpa, io, job.id, .run, .finished, completion.ok, text, false, 0, completion, completion.execution, job.scope.id, null);
             job.collected = true;
             job.releaseExecution();
         }
@@ -523,16 +535,75 @@ pub const Background = struct {
     }
 };
 
-fn messageResult(gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, id: []const u8, result: @import("../sandbox.zig").ToolResult) ![]u8 {
-    if (result == .err) return if (kind == .agent)
-        std.json.Stringify.valueAlloc(gpa, .{ .ok = false, .id = id, .text = "", .changes = @as([]const struct {}, &.{}), .@"error" = result.err }, .{})
+fn bashPrefix(gpa: std.mem.Allocator, id: []const u8, outcome: bash.Outcome, execution: ?@import("../sandbox/timing.zig").Execution) ![]u8 {
+    var buf: [16]u8 = undefined;
+    const status = switch (outcome) {
+        .reported => |value| if (value.elapsed_ms != null) "timed out" else if (value.exit_code) |code|
+            try std.fmt.bufPrint(&buf, "exit {d}", .{code})
+        else
+            "exit status unknown",
+        .canceled => "canceled",
+        .superseded => "superseded",
+        .unknown => "exit status unknown",
+    };
+    const elapsed = if (outcome == .reported and outcome.reported.elapsed_ms != null) outcome.reported.elapsed_ms else if (execution) |e| @as(u64, @intCast(@max(0, e.end_ms_epoch -| e.start_ms_epoch))) else null;
+    return if (elapsed) |ms|
+        std.fmt.allocPrint(gpa, "[background bash {s} finished · {s} · {d} ms]\n", .{ id, status, ms })
     else
-        std.json.Stringify.valueAlloc(gpa, .{ .@"error" = result.err }, .{});
-    if (kind == .bash) return gpa.dupe(u8, result.ok);
+        std.fmt.allocPrint(gpa, "[background bash {s} finished · {s}]\n", .{ id, status });
+}
+
+fn messageResult(gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, id: []const u8, result: @import("../sandbox.zig").ToolResult) ![]u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (result == .err) {
+        const safe = try maskText(a, result.err);
+        return if (kind == .agent)
+            std.json.Stringify.valueAlloc(gpa, .{ .ok = false, .id = id, .text = "", .changes = @as([]const struct {}, &.{}), .@"error" = safe }, .{})
+        else
+            std.json.Stringify.valueAlloc(gpa, .{ .@"error" = safe }, .{});
+    }
+    if (kind == .bash) {
+        const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, result.ok, .{});
+        try maskField(a, parsed, "output");
+        return std.json.Stringify.valueAlloc(gpa, parsed, .{});
+    }
     const Parsed = struct { ok: bool, id: ?[]const u8 = null, text: []const u8, changes: std.json.Value, @"error": ?[]const u8 = null };
-    const parsed = try std.json.parseFromSlice(Parsed, gpa, result.ok, .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    return std.json.Stringify.valueAlloc(gpa, parsed.value, .{ .emit_null_optional_fields = false });
+    var parsed = try std.json.parseFromSliceLeaky(Parsed, a, result.ok, .{ .ignore_unknown_fields = true });
+    parsed.text = try maskText(a, parsed.text);
+    if (parsed.@"error") |text| parsed.@"error" = try maskText(a, text);
+    if (parsed.changes == .array) for (parsed.changes.array.items) |change| try maskField(a, change, "path");
+    return std.json.Stringify.valueAlloc(gpa, parsed, .{ .emit_null_optional_fields = false });
+}
+
+fn maskText(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    return (try @import("../sandbox/redaction.zig").mask(a, text, .plain)) orelse text;
+}
+
+fn maskField(a: std.mem.Allocator, value: std.json.Value, key: []const u8) !void {
+    if (value != .object) return error.InvalidBackgroundResult;
+    if (value.object.getPtr(key)) |field| if (field.* == .string) {
+        field.string = try maskText(a, field.string);
+    };
+}
+
+test "background agent text and failures are masked before formatting" {
+    const t = std.testing;
+    const token = @import("../sandbox/redaction.zig").test_openai;
+    for ([_]@import("../sandbox.zig").ToolResult{
+        .{ .ok = @constCast("{\"ok\":true,\"id\":\"a1\",\"text\":\"\\n" ++ token ++ "\",\"changes\":[{\"path\":\"" ++ token ++ "\"}],\"usage\":{}}") },
+        .{ .ok = @constCast("{\"ok\":false,\"id\":\"a1\",\"text\":\"partial\",\"changes\":[],\"error\":\"failure: " ++ token ++ "\"}") },
+        .{ .err = @constCast("failed: " ++ token) },
+    }, [_][]const u8{
+        "{\"ok\":true,\"id\":\"a1\",\"text\":\"\\n[REDACTED]\",\"changes\":[{\"path\":\"[REDACTED]\"}]}",
+        "{\"ok\":false,\"id\":\"a1\",\"text\":\"partial\",\"changes\":[],\"error\":\"failure: [REDACTED]\"}",
+        "{\"ok\":false,\"id\":\"a1\",\"text\":\"\",\"changes\":[],\"error\":\"failed: [REDACTED]\"}",
+    }) |result, expected| {
+        const published = try messageResult(t.allocator, .agent, "a1", result);
+        defer t.allocator.free(published);
+        try t.expectEqualStrings(expected, published);
+    }
 }
 
 test "background worker failures are reported once and stop being pending" {
@@ -883,8 +954,9 @@ fn taskState(gpa: std.mem.Allocator, result: @import("../sandbox.zig").ToolResul
         if (std.mem.indexOf(u8, result.err, "canceled") != null) return "canceled";
         return "failed";
     }
-    const parsed = std.json.parseFromSlice(struct { superseded_by: ?[]const u8 = null, ok: ?bool = null, exit_code: ?i64 = null }, gpa, result.ok, .{ .ignore_unknown_fields = true }) catch return "failed";
+    const parsed = std.json.parseFromSlice(struct { superseded_by: ?[]const u8 = null, ok: ?bool = null, exit_code: ?i64 = null, timed_out: bool = false }, gpa, result.ok, .{ .ignore_unknown_fields = true }) catch return "failed";
     defer parsed.deinit();
+    if (parsed.value.timed_out) return "timed_out";
     if (parsed.value.superseded_by != null) return "superseded";
     return if (parsed.value.ok orelse (parsed.value.exit_code != null and parsed.value.exit_code.? == 0)) "done" else "failed";
 }
@@ -893,7 +965,7 @@ test "normal Turn cleanup and stopping finished Runs preserve their completed st
     const t = std.testing;
     var tools: Tools = .{ .io = t.io, .home = "/unused" };
     defer tools.background.stop(t.allocator);
-    const job = try @import("../session/run_job.zig").Job.create(&tools, t.allocator, "1", 1, 0, null);
+    const job = try @import("../session/run_job.zig").Job.create(&tools, t.allocator, "1", null, 1, 0, null);
     try tools.background.runs.append(t.allocator, job);
     job.join();
     tools.background.finishTurn(t.allocator, t.io, false);

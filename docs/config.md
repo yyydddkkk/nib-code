@@ -23,7 +23,7 @@ New Sessions assemble system from base instructions, `$NIB_HOME/AGENTS.md`, then
 
 ## `config.toml`
 
-Prefer TUI `/provider` for services (including `Add endpoint…`, which appends a `[providers.<id>]` section) and `/model` for models, atomically saving to `config.toml` and starting new Sessions when Steps exist. Direct file/environment edits remain alternatives; NIB_PROVIDER/NIB_MODEL override saved values at startup. Syntax, credential filtering, Session semantics: [providers.md](providers.md).
+Prefer TUI `/provider` for services (including `Add endpoint…`, which appends a `[providers.<id>]` section) and `/model` for models, atomically saving to `config.toml`. Model switches within a service keep the Session; switching services starts a new Session when Steps exist. Direct file/environment edits remain alternatives; NIB_PROVIDER/NIB_MODEL override saved values at startup. Syntax, credential filtering, Session semantics: [providers.md](providers.md).
 
 ```toml
 # Optional top-level keys
@@ -128,7 +128,7 @@ Linux uses Landlock (kernel 5.19+ with Landlock enabled, ABI 2+), applied in the
 | `llm_input_kib` | UTF-8 prompt + serialized input cap per call (KiB); excess rejects, never truncates | 256 | 1–65536 |
 | `agent_concurrency` | Concurrent children per process; excess queues | 4 | 1–64 |
 | `max_steps` | Steps per Turn; exhaustion returns TooManySteps; omission means unlimited (internal null) | Unlimited | 1–100000 |
-| `run_background_after_ms` | Model-initiated Run automatically backgrounds after this wall time while waiting for tools | 10000 | 1–3600000 |
+| `run_background_after_ms` | Model-initiated Run automatically backgrounds after this wall time while waiting for tools; a Run waiting on one tool gets up to 3× this value, at most 20 s longer | 10000 | 1–3600000 |
 | `stream_content_timeout_s` | Seconds without nonempty reasoning/text/tool-argument deltas; heartbeat/metadata do not reset | 120 | 1–3600 |
 | `request_timeout_s` | Total seconds per model attempt; reasoning does not extend it; cancel/join then retry by policy | 300 | 1–3600 |
 | `stream_idle_timeout_s` | Seconds without stream bytes, including first-data wait; heartbeat/metadata reset; timeout retries as disconnection | 300 | 1–3600 |
@@ -209,6 +209,7 @@ TUI Run summaries and logs record the effort of the request that produced them; 
 - TUI `/effort` queries current request settings without writing.
 - TUI `/effort high` switches while idle for later Turns, atomically saving top-level effort only, preserving other lines/comments without serializing environment/effective configuration wholesale.
 - TUI `/effort default` clears process thinking/effort and removes file top-level effort, preserving the rest. Next startup follows normal precedence; environment may override again.
+- Selecting a different service or model applies the same reset and removes the saved effort in the same write as the model selection. Reselecting the current service and model leaves effort unchanged.
 
 Children inherit effective configuration; summaries use independent minimum reasoning. Resume uses current launch settings within provider/Codex-model boundaries; [codex.md](codex.md).
 
@@ -244,4 +245,4 @@ Session logs record the event, expanded command, exit code (124 for timeout), an
 
 `open = "zed {path}:{line}"` makes file paths in the TUI clickable (see [tui-ux.md](tui-ux.md)). The value is a command template: it is split on whitespace into arguments (no shell, so there is no quoting), `{path}` becomes the absolute path and `{line}` the line from a `:line` suffix (1 when absent) in every argument. The command starts detached with stdin, stdout and stderr closed, so it must open a GUI editor or an already running one; it is not waited for. Unset by default, which leaves paths as plain text. An empty value is a configuration error.
 
-`/simple` and Ctrl+S atomically persist the top-level `ui` choice for the next launch. Invalid values are configuration errors.
+`/simple` and Ctrl+S toggle between Normal and Simple and atomically persist the top-level `ui` choice for the next launch. Legacy `ui = "pages"` loads as Normal without rewriting the file. Other invalid values are configuration errors.

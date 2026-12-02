@@ -8,12 +8,20 @@ const file_state = @import("file_state.zig");
 const undo = @import("undo.zig");
 
 pub fn read(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
-    const A = struct { path: []const u8, offset: usize = 1, limit: usize = 2000 };
+    const A = struct { path: []const u8, offset: ?usize = null, limit: ?usize = null, tail: ?usize = null };
     const a = std.json.parseFromSlice(A, gpa, args, .{ .ignore_unknown_fields = true }) catch
-        return fail(gpa, "expected {{ path: string, offset?: number, limit?: number }}", .{});
+        return fail(gpa, "expected {{ path: string, offset?: number, limit?: number, tail?: number }}", .{});
     defer a.deinit();
+    if (a.value.tail) |tail| {
+        if (a.value.offset != null or a.value.limit != null)
+            return fail(gpa, "tail cannot be combined with offset or limit", .{});
+        if (tail == 0 or tail > max_tail)
+            return fail(gpa, "tail must be between 1 and {d}", .{max_tail});
+    }
+    const offset = a.value.offset orelse 1;
+    const limit = a.value.limit orelse 2000;
 
-    const path = try tools.normalizedPath(t.io, gpa, a.value.path);
+    const path = try t.resolveRunPath(gpa, a.value.path);
     defer gpa.free(path);
     try t.checkCredentialPath(gpa, path);
     const lock = try file_state.lock(t, gpa, path);
@@ -24,21 +32,91 @@ pub fn read(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
     const stat = try file.stat(t.io);
     if (stat.size > read_file_limit) return fail(gpa, "{s}: StreamTooLong", .{a.value.path});
     var reader = file.reader(t.io, &.{});
-    const page = readPage(gpa, &reader.interface, a.value.offset, a.value.limit, if (stat.kind == .file and stat.size != 0) stat.size else null) catch |err|
-        return fail(gpa, "{s}: {s}", .{ a.value.path, @errorName(err) });
+    var page: Page = undefined;
+    var first_offset = offset;
+    if (a.value.tail) |tail| {
+        const tail_page = readTail(gpa, &reader.interface, tail) catch |err|
+            return fail(gpa, "{s}: {s}", .{ a.value.path, @errorName(err) });
+        page = .{ .text = tail_page.text, .next_offset = null };
+        first_offset = tail_page.first_line;
+    } else {
+        page = readPage(gpa, &reader.interface, offset, limit, if (stat.kind == .file and stat.size != 0) stat.size else null) catch |err|
+            return fail(gpa, "{s}: {s}", .{ a.value.path, @errorName(err) });
+    }
     defer gpa.free(page.text);
     checkReadStat(stat, try file.stat(t.io)) catch |err|
         return fail(gpa, "{s}: {s}", .{ a.value.path, @errorName(err) });
     const result = try std.json.Stringify.valueAlloc(gpa, page, .{});
     errdefer gpa.free(result);
     try t.file_state.remember(t.io, gpa, path, stat);
+    if (t.scope()) |scope| try scope.reads.read(t.io, gpa, path, .from(stat), first_offset, page.next_offset);
     return .{ .ok = result };
 }
 
 // Match the inclusive cap of allocRemaining(..., .limited(undo.file_limit + 1)).
 const read_file_limit = undo.file_limit + 1;
 const read_buffer_size = 16 * 1024;
+const max_tail = 2000;
 const Page = struct { text: []const u8, next_offset: ?usize };
+const Tail = struct { text: []const u8, first_line: usize };
+
+fn readTail(gpa: std.mem.Allocator, reader: *std.Io.Reader, tail: usize) !Tail {
+    if (tail == 0) return error.InvalidTail;
+    var lines: std.ArrayList([]u8) = .empty;
+    defer {
+        for (lines.items) |line| gpa.free(line);
+        lines.deinit(gpa);
+    }
+    var head: usize = 0;
+    var pushed: usize = 0;
+    var current: std.ArrayList(u8) = .empty;
+    defer current.deinit(gpa);
+    var buffer: [read_buffer_size]u8 = undefined;
+    var total: usize = 0;
+    while (true) {
+        const len = try reader.readSliceShort(&buffer);
+        if (len == 0) break;
+        total += len;
+        if (total > read_file_limit) return error.StreamTooLong;
+        var pos: usize = 0;
+        while (pos < len) {
+            const nl = std.mem.indexOfScalarPos(u8, buffer[0..len], pos, '\n');
+            const end = if (nl) |index| index + 1 else len;
+            try current.appendSlice(gpa, buffer[pos..end]);
+            if (nl != null) {
+                try pushTailLine(gpa, &lines, &head, tail, try current.toOwnedSlice(gpa));
+                current = .empty;
+                pushed += 1;
+            }
+            pos = end;
+        }
+    }
+    if (current.items.len > 0) {
+        try pushTailLine(gpa, &lines, &head, tail, try current.toOwnedSlice(gpa));
+        pushed += 1;
+    }
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(gpa);
+    var bytes: usize = 0;
+    for (lines.items) |line| bytes += line.len;
+    try text.ensureTotalCapacity(gpa, bytes);
+    for (0..lines.items.len) |i| {
+        const index = (head + i) % lines.items.len;
+        try text.appendSlice(gpa, lines.items[index]);
+    }
+    return .{ .text = try text.toOwnedSlice(gpa), .first_line = if (pushed == 0) 1 else pushed - lines.items.len + 1 };
+}
+
+fn pushTailLine(gpa: std.mem.Allocator, lines: *std.ArrayList([]u8), head: *usize, tail: usize, line: []u8) !void {
+    errdefer gpa.free(line);
+    if (lines.items.len < tail) {
+        try lines.append(gpa, line);
+        return;
+    }
+    gpa.free(lines.items[head.*]);
+    lines.items[head.*] = line;
+    head.* = (head.* + 1) % tail;
+}
 
 fn readPage(gpa: std.mem.Allocator, reader: *std.Io.Reader, offset: usize, limit: usize, known_size: ?u64) !Page {
     var text: std.ArrayList(u8) = .empty;
@@ -95,7 +173,7 @@ pub fn edit(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
         return fail(gpa, "expected {{ path: string, old_text: string, new_text: string, all?: boolean }}", .{});
     defer a.deinit();
     const v = a.value;
-    const path = try tools.normalizedPath(t.io, gpa, v.path);
+    const path = try t.resolveRunPath(gpa, v.path);
     defer gpa.free(path);
     try t.checkCredentialPath(gpa, path);
     if (try writeBlocked(t, gpa, path)) |why| return fail(gpa, "{s}: {s}", .{ v.path, why });
@@ -134,6 +212,7 @@ pub fn edit(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
     if (!std.mem.eql(u8, data, out)) try t.recovery.record(gpa, t.io, path, data, out);
     try t.file_state.remember(t.io, gpa, path, written);
     try t.noteChange(gpa, path, data, out);
+    if (t.scope()) |scope| scope.reads.forget(t.io, gpa, path);
     return .{ .ok = try std.fmt.allocPrint(gpa, "{{\"replaced\":{d}}}", .{count}) };
 }
 
@@ -143,7 +222,7 @@ pub fn write(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
         return fail(gpa, "expected {{ path: string, content: string }}", .{});
     defer a.deinit();
     const v = a.value;
-    const path = try tools.normalizedPath(t.io, gpa, v.path);
+    const path = try t.resolveRunPath(gpa, v.path);
     defer gpa.free(path);
     try t.checkCredentialPath(gpa, path);
     if (try writeBlocked(t, gpa, path)) |why| return fail(gpa, "{s}: {s}", .{ v.path, why });
@@ -166,6 +245,9 @@ pub fn write(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
         break :before null;
     };
     defer if (before) |data| gpa.free(data);
+    const changed = before == null or !std.mem.eql(u8, before.?, v.content);
+    const scope = t.scope();
+    const incomplete = changed and current != null and scope != null and scope.?.reads.incomplete(t.io, path, .from(current.?));
     if (!can_track) undo.markIncomplete(t, gpa, .snapshot_unavailable);
     var snapshot = if (can_track) undo.prepare(t, gpa, path, before, v.content) else null;
     defer if (snapshot) |*s| s.deinit(t, gpa);
@@ -174,10 +256,12 @@ pub fn write(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
     const written = atomic_file.replace(t.io, gpa, path, v.content, .{}) catch |err|
         return fail(gpa, "{s}: {s}", .{ v.path, @errorName(err) });
     if (snapshot) |*s| s.commit(t, gpa, v.content);
-    if (before == null or !std.mem.eql(u8, before.?, v.content)) try t.recovery.record(gpa, t.io, path, before, v.content);
+    if (changed) try t.recovery.record(gpa, t.io, path, before, v.content);
     try t.file_state.remember(t.io, gpa, path, written);
     if (can_track) try t.noteChange(gpa, path, before, v.content) else t.bash_commands.changed(t.io);
-    return .{ .ok = try std.fmt.allocPrint(gpa, "{{\"bytes\":{d}}}", .{v.content.len}) };
+    if (scope) |run_scope| run_scope.reads.forget(t.io, gpa, path);
+    const warning: ?[]const u8 = if (incomplete) "Overwrote a file not fully read in this Run; unread content may have been lost. Use tools.edit or read all pages from line 1." else null;
+    return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .bytes = v.content.len, .warning = warning }, .{ .emit_null_optional_fields = false }) };
 }
 
 fn closestLine(data: []const u8, old_text: []const u8) ?usize {
@@ -299,6 +383,79 @@ test "read slices lines and reports errors" {
     const bad = try callTool("read", "{}");
     defer freeResult(bad);
     try testing.expect(std.mem.startsWith(u8, bad.err, "expected"));
+}
+
+test "read tail returns the last lines as a page" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "f.txt", .data = "a\nb\nc\nd" });
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/f.txt", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+
+    const args = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":2}}", .{path});
+    defer testing.allocator.free(args);
+    const r = try callTool("read", args);
+    defer freeResult(r);
+    try testing.expectEqualStrings("{\"text\":\"c\\nd\",\"next_offset\":null}", r.ok);
+
+    const all_args = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":9}}", .{path});
+    defer testing.allocator.free(all_args);
+    const all = try callTool("read", all_args);
+    defer freeResult(all);
+    try testing.expectEqualStrings("{\"text\":\"a\\nb\\nc\\nd\",\"next_offset\":null}", all.ok);
+
+    const overlap = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":2,\"offset\":1}}", .{path});
+    defer testing.allocator.free(overlap);
+    const rejected = try callTool("read", overlap);
+    defer freeResult(rejected);
+    try testing.expect(std.mem.startsWith(u8, rejected.err, "tail cannot be combined"));
+
+    const zero = try std.fmt.allocPrint(testing.allocator, "{{\"path\":\"{s}\",\"tail\":0}}", .{path});
+    defer testing.allocator.free(zero);
+    const bad = try callTool("read", zero);
+    defer freeResult(bad);
+    try testing.expect(std.mem.startsWith(u8, bad.err, "tail must be between"));
+}
+
+test "read tail handles buffer boundaries, long lines, empty input, and the size cap" {
+    const long = try testing.allocator.alloc(u8, read_buffer_size + 5);
+    defer testing.allocator.free(long);
+    @memset(long, 'x');
+    const suffix = "\none\ntwo\nthree";
+    const data = try std.mem.concat(testing.allocator, u8, &.{ long, suffix[0..] });
+    defer testing.allocator.free(data);
+    var reader = std.Io.Reader.fixed(data);
+    const tail = try readTail(testing.allocator, &reader, 2);
+    defer testing.allocator.free(tail.text);
+    try testing.expectEqualStrings("two\nthree", tail.text);
+    try testing.expectEqual(@as(usize, 3), tail.first_line);
+
+    const prefix = "a\n";
+    const last = try std.mem.concat(testing.allocator, u8, &.{ prefix[0..], long });
+    defer testing.allocator.free(last);
+    var last_reader = std.Io.Reader.fixed(last);
+    const only = try readTail(testing.allocator, &last_reader, 1);
+    defer testing.allocator.free(only.text);
+    try testing.expectEqualStrings(long, only.text);
+    try testing.expectEqual(@as(usize, 2), only.first_line);
+
+    var newline_reader = std.Io.Reader.fixed("a\nb\n");
+    const newline = try readTail(testing.allocator, &newline_reader, 1);
+    defer testing.allocator.free(newline.text);
+    try testing.expectEqualStrings("b\n", newline.text);
+    try testing.expectEqual(@as(usize, 2), newline.first_line);
+
+    var empty_reader = std.Io.Reader.fixed("");
+    const empty = try readTail(testing.allocator, &empty_reader, 2);
+    defer testing.allocator.free(empty.text);
+    try testing.expectEqualStrings("", empty.text);
+    try testing.expectEqual(@as(usize, 1), empty.first_line);
+
+    const huge = try testing.allocator.alloc(u8, read_file_limit + 1);
+    defer testing.allocator.free(huge);
+    @memset(huge, 'x');
+    var huge_reader = std.Io.Reader.fixed(huge);
+    try testing.expectError(error.StreamTooLong, readTail(testing.allocator, &huge_reader, 1));
 }
 
 test "parallel edits lock the normalized path through read and write" {

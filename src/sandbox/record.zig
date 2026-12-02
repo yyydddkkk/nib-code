@@ -106,7 +106,7 @@ pub const Recorder = struct {
             else => return err,
         };
         r.file = file;
-        try file.setPermissions(r.io, .fromMode(0o600));
+        try file.setPermissions(r.io, @import("../tools/atomic_file.zig").private_file);
         r.offset = (try file.stat(r.io)).size;
         var read_buffer: [8192]u8 = undefined;
         var reader = file.reader(r.io, &read_buffer);
@@ -215,15 +215,15 @@ pub const Recorder = struct {
     }
 
     fn flush(r: *Recorder, end: End) !void {
-        try r.line(.{ .step = r.step, .run = r.run, .meta = .{ .start_ms_epoch = r.start_ms_epoch, .run_output_bytes = r.run_output_bytes, .end = @tagName(end), .incomplete = if (r.incomplete) @as(?bool, true) else null } });
+        try r.line(.{ .step = r.step, .run = r.run, .meta = .{ .start_ms_epoch = r.start_ms_epoch, .run_output_bytes = r.run_output_bytes, .output_policy = @backingInt(@import("redaction.zig").Policy.current), .end = @tagName(end), .incomplete = if (r.incomplete) @as(?bool, true) else null } });
         const target = r.parent orelse r;
         target.mutex.lockUncancelable(r.io);
         defer target.mutex.unlock(r.io);
         if (!target.enabled) return error.RecordingDisabled;
         if (target.file == null) {
-            const file = try std.Io.Dir.cwd().createFile(r.io, target.path, .{ .read = true, .truncate = false, .permissions = .fromMode(0o600), .lock = .exclusive, .lock_nonblocking = true });
+            const file = try std.Io.Dir.cwd().createFile(r.io, target.path, .{ .read = true, .truncate = false, .permissions = @import("../tools/atomic_file.zig").private_file, .lock = .exclusive, .lock_nonblocking = true });
             target.file = file;
-            try file.setPermissions(r.io, .fromMode(0o600));
+            try file.setPermissions(r.io, @import("../tools/atomic_file.zig").private_file);
             target.offset = (try file.stat(r.io)).size;
         }
         try target.file.?.writePositionalAll(r.io, r.buffer.items, target.offset);

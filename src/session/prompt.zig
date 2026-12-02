@@ -2,12 +2,15 @@ const std = @import("std");
 const tools = @import("../tools.zig");
 const sandbox = @import("../sandbox.zig");
 const Profile = @import("profile.zig").Profile;
+const Tuning = @import("tuning.zig").Resolved;
+
+const known_next = "When the next command or read is already known and only depends on this tool's result, do it in the same Run. For example, after a successful edit, run the relevant existing check if one is already known; on failure, return the first useful diagnostic. Do not invent checks to fill the Run.";
 
 pub const tools_json =
     \\[{"type":"function","function":{"name":"run",
     \\"description":"Run JavaScript in a fresh sandbox. The `tools` API it can call is described in the system prompt.",
     \\"parameters":{"type":"object","properties":{"code":{"type":"string",
-    \\"description":"JavaScript source. Top-level await is allowed; the last expression's value is returned."}},
+    \\"description":"JavaScript source. Top-level await is allowed; the last expression's value is returned."},"cwd":{"type":"string","description":"Optional working directory for this Run's file, search, and bash tools. Relative to the Session directory. Does not change writable roots."}},
     \\"required":["code"]}}},
     \\{"type":"function","function":{"name":"rerun","description":"Apply exact edits to a failed Run source reference and execute from the beginning in a fresh sandbox. Prior effects may repeat. Each old_text must match exactly once; edits apply in order.","parameters":{"type":"object","properties":{"base":{"type":"string"},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["base","edits"]}}}]
 ;
@@ -30,16 +33,17 @@ pub const patches = [_]Patch{
     },
 };
 
-pub fn patchLines(a: std.mem.Allocator, environ: ?*const std.process.Environ.Map, profile: Profile) ![]const u8 {
-    return renderPatches(a, &patches, environ, profile);
+fn patchLines(a: std.mem.Allocator, environ: ?*const std.process.Environ.Map, profile: Profile, continuation: Tuning.Continuation) ![]const u8 {
+    return renderPatches(a, &patches, environ, profile, continuation);
 }
 
-fn renderPatches(a: std.mem.Allocator, list: []const Patch, environ: ?*const std.process.Environ.Map, profile: Profile) ![]const u8 {
+fn renderPatches(a: std.mem.Allocator, list: []const Patch, environ: ?*const std.process.Environ.Map, profile: Profile, continuation: Tuning.Continuation) ![]const u8 {
     const off = if (environ) |e| e.get("NIB_PATCHES_OFF") orelse "" else "";
     var out: std.ArrayList(u8) = .empty;
     for (list) |patch| {
         if (!patch.applies_to.contains(profile) or patchDisabled(off, patch.id)) continue;
-        try out.print(a, "- {s}\n", .{patch.text});
+        const text = if (continuation == .@"known-next" and std.mem.eql(u8, patch.id, "expected-continuation")) known_next else patch.text;
+        try out.print(a, "- {s}\n", .{text});
     }
     return out.toOwnedSlice(a);
 }
@@ -84,7 +88,7 @@ pub const system_template =
     \\
     \\Writing scripts:
     \\- Top-level `await` works. Each Step is a full model round trip; one Run can read several files and make independent edits, returning only what you need.
-++ std.fmt.comptimePrint("\n- Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to {d} at a time; commands chained inside one bash call (&&, ;) run one after another.\n", .{sandbox.tool_concurrency}) ++
+++ std.fmt.comptimePrint("\n- Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to {d} at a time. Use && for dependent shell commands. With semicolons, a bash call normally reports only the last command's exit status. For independent checks, use separate bash calls in the same Run (parallel only when safe) and inspect each exit_code or timed_out.\n", .{sandbox.tool_concurrency}) ++
     \\- Long Runs auto-background while awaiting tools; scripts and captured output stay intact. Continue useful work; no ps, cat/tail logs, sleep, empty Runs or timeout reruns to check/wait. Do not read their redirected logs before completion.
 ++ "{s}" ++
     \\- Default to doing the task yourself. Unless the user requests delegation, delegate only independent read-only investigations that can run in parallel with useful parent work and whose results can be discarded. Keep serial edits, builds, tests and reviews in the main loop. Waiting on a foreground agent is serial; background delegation does not help if you must wait for it to proceed.
@@ -95,9 +99,7 @@ pub const system_template =
     \\When the task is done, answer the user directly without calling the tool.
 ;
 
-const Validation = @import("tuning.zig").Resolved.Validation;
-
-fn validationRuleText(variant: Validation) []const u8 {
+fn validationRuleText(variant: Tuning.Validation) []const u8 {
     return switch (variant) {
         .single => "- Before full builds/tests, finish implementation, known regression tests, expected results/fixtures and formatting; aim for one full validation. On failure, fix the failures and revalidate. Keep all necessary checks.\n",
         .@"existing-only" => "- Run the project's existing tests or checks when they exist. Unless the user asks, do not write new test scripts or install toolchains only to verify your work.\n",
@@ -105,18 +107,15 @@ fn validationRuleText(variant: Validation) []const u8 {
     };
 }
 
-const BackgroundMode = @import("tuning.zig").Resolved.BackgroundMode;
-
-pub fn backgroundDelivery(mode: BackgroundMode) []const u8 {
-    return switch (mode) {
-        .user => "Results arrive automatically as messages.",
-        .tool => "Results are appended to a later Run's output.",
-        .tool_without_wait => "Results are appended to a later Run's output while you work; if you reply without tools, Session delivers them as messages.",
+pub fn backgroundDelivery(delivery: Tuning.Delivery, can_wait: bool) []const u8 {
+    return switch (delivery) {
+        .user => "Unclaimed results arrive automatically as messages.",
+        .tool => if (can_wait) "Results are appended to a later Run's output." else "Results are appended to a later Run's output while you work; if you reply without tools, Session delivers them as messages.",
     };
 }
 
-pub fn backgroundWait(mode: BackgroundMode) []const u8 {
-    return if (mode == .tool)
+pub fn backgroundWait(can_wait: bool) []const u8 {
+    return if (can_wait)
         "If no independent work remains, call `await tools.wait()`."
     else
         "If no independent work remains, reply briefly without tools; Session waits locally and continues the Turn.";
@@ -161,11 +160,11 @@ pub fn renderCommon(a: std.mem.Allocator, cwd: []const u8) ![]u8 {
 pub fn renderSystem(a: std.mem.Allocator, cwd: []const u8, host: *const tools.Tools, profile: Profile, environ: ?*const std.process.Environ.Map) ![]u8 {
     const docs = try host.documentation(a);
     defer a.free(docs);
-    const lines = try patchLines(a, environ, profile);
+    const lines = try patchLines(a, environ, profile, host.tuning.continuation);
     defer a.free(lines);
     const bytes = if (host.cfg) |cfg| cfg.limits.run_output_bytes else @import("output.zig").max_bytes;
-    const mode = host.backgroundMode();
-    const background = try std.fmt.allocPrint(a, " {s} {s}", .{ backgroundDelivery(mode), backgroundWait(mode) });
+    const can_wait = host.waitEnabled();
+    const background = try std.fmt.allocPrint(a, " {s} {s}", .{ backgroundDelivery(host.tuning.delivery, can_wait), backgroundWait(can_wait) });
     defer a.free(background);
     return render(a, .{
         .cwd = cwd,
@@ -205,10 +204,12 @@ test "system prompt documents every tool in JavaScript" {
     try std.testing.expect(std.mem.indexOf(u8, prompt, "backticks, ${ or backslashes") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "last expression and console.log output share 16 KiB per Run") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "tool results inside JS remain complete") != null);
-    try std.testing.expect(std.mem.indexOf(u8, prompt, "Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to 8 at a time;") != null);
-    for ([_][]const u8{ "Results arrive automatically as messages", "ps, cat/tail logs, sleep, empty Runs or timeout reruns", "Do not read their redirected logs before completion" }) |text|
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to 8 at a time.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "With semicolons, a bash call normally reports only the last command's exit status.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "inspect each exit_code or timed_out") != null);
+    for ([_][]const u8{ "Unclaimed results arrive automatically as messages", "ps, cat/tail logs, sleep, empty Runs or timeout reruns", "Do not read their redirected logs before completion" }) |text|
         try std.testing.expect(std.mem.indexOf(u8, prompt, text) != null);
-    try std.testing.expect(std.mem.indexOf(u8, prompt, "Session waits locally and continues the Turn") != null);
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "call `await tools.wait()`") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "independent read-only investigations") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "Keep serial edits, builds, tests and reviews in the main loop") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "1800000 (30 min)") != null);
@@ -256,12 +257,12 @@ test "prompt patches can be disabled individually or all at once" {
     const gpa = std.testing.allocator;
     var env: std.process.Environ.Map = .init(gpa);
     defer env.deinit();
-    const all_on = try patchLines(gpa, &env, .default);
+    const all_on = try patchLines(gpa, &env, .default, .generic);
     defer gpa.free(all_on);
     for (patches) |patch| try std.testing.expect(std.mem.indexOf(u8, all_on, patch.text) != null);
     for (patches) |disabled| {
         try env.put("NIB_PATCHES_OFF", disabled.id);
-        const one_off = try patchLines(gpa, &env, .default);
+        const one_off = try patchLines(gpa, &env, .default, .generic);
         defer gpa.free(one_off);
         for (patches) |patch| {
             try std.testing.expectEqual(
@@ -271,7 +272,7 @@ test "prompt patches can be disabled individually or all at once" {
         }
     }
     try env.put("NIB_PATCHES_OFF", "no-shell-search, all");
-    const none = try patchLines(gpa, &env, .default);
+    const none = try patchLines(gpa, &env, .default, .generic);
     defer gpa.free(none);
     try std.testing.expectEqualStrings("", none);
 }
@@ -299,6 +300,32 @@ test "system prompt omits only the disabled patch" {
     }
 }
 
+test "known-next changes only the enabled continuation line" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var host: tools.Tools = .{
+        .io = t.io,
+        .home = ".",
+        .cfg = .{ .base_url = "invalid://local", .api_key = "k", .model = "deepseek-flash" },
+        .tuning = Tuning.forProfile(.deepseek),
+    };
+    const baseline = try renderSystem(a, "/work", &host, .deepseek, null);
+    const generic = patches[2].text;
+    const start = std.mem.indexOf(u8, baseline, generic).?;
+    const expected = try std.mem.concat(a, u8, &.{ baseline[0..start], known_next, baseline[start + generic.len ..] });
+    var detail: []const u8 = "";
+    host.tuning = try host.tuning.override(a, "continuation=known-next", &detail);
+    try t.expectEqualStrings(expected, try renderSystem(a, "/work", &host, .deepseek, null));
+
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("NIB_PATCHES_OFF", "expected-continuation");
+    const disabled = try renderSystem(a, "/work", &host, .deepseek, &env);
+    host.tuning.continuation = .generic;
+    try t.expectEqualStrings(disabled, try renderSystem(a, "/work", &host, .deepseek, &env));
+}
+
 test "patches apply only to their profiles" {
     const t = std.testing;
     const list = [_]Patch{
@@ -313,14 +340,14 @@ test "patches apply only to their profiles" {
         .{ .default, "- A\n- C\n" },
     };
     for (expected) |case| {
-        const lines = try renderPatches(t.allocator, &list, null, case[0]);
+        const lines = try renderPatches(t.allocator, &list, null, case[0], .generic);
         defer t.allocator.free(lines);
         try t.expectEqualStrings(case[1], lines);
     }
     var env: std.process.Environ.Map = .init(t.allocator);
     defer env.deinit();
     try env.put("NIB_PATCHES_OFF", "codex-only");
-    const off = try renderPatches(t.allocator, &list, &env, .codex);
+    const off = try renderPatches(t.allocator, &list, &env, .codex, .generic);
     defer t.allocator.free(off);
     try t.expectEqualStrings("- A\n- C\n", off);
 }
@@ -376,7 +403,7 @@ test "json-escape patch example survives JS parsing verbatim" {
     try std.testing.expectEqualStrings("` ${x} \\path \"quoted\"\n", content);
 }
 
-test "run schema takes only code" {
+test "run schema requires code and allows cwd" {
     const t = std.testing;
     const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, tools_json, .{});
     defer parsed.deinit();
@@ -384,7 +411,9 @@ test "run schema takes only code" {
     const required = parameters.object.get("required").?.array.items;
     try t.expectEqual(@as(usize, 1), required.len);
     try t.expectEqualStrings("code", required[0].string);
-    try t.expectEqual(@as(usize, 1), parameters.object.get("properties").?.object.count());
+    const properties = parameters.object.get("properties").?.object;
+    try t.expectEqual(@as(usize, 2), properties.count());
+    try t.expectEqualStrings("string", properties.get("cwd").?.object.get("type").?.string);
 }
 
 test "Step budget facts leave unlimited prompts unchanged" {
@@ -420,16 +449,23 @@ test "resumed Turns expose budget changes without rewriting the original system"
 test "background prompt matches the host tool table and delivery" {
     const t = std.testing;
     var host: tools.Tools = .{ .io = t.io, .home = ".", .cfg = .{ .base_url = "invalid://local", .api_key = "k", .model = "deepseek-flash" } };
-    for (std.meta.tags(BackgroundMode)) |mode| {
-        host.tuning.delivery = if (mode == .user) .user else .tool;
-        host.depth = if (mode == .tool_without_wait) 1 else 0;
-        const text = try renderSystem(t.allocator, "/work", &host, .deepseek, null);
-        defer t.allocator.free(text);
-        try t.expectEqual(mode, host.backgroundMode());
-        try t.expect(std.mem.containsAtLeast(u8, text, 1, backgroundDelivery(mode)));
-        try t.expect(std.mem.containsAtLeast(u8, text, 1, backgroundWait(mode)));
-        try t.expectEqual(mode == .tool, std.mem.indexOf(u8, text, "async wait(ids)") != null);
-        try t.expectEqual(mode == .tool, std.mem.indexOf(u8, text, "await tools.wait()") != null);
+    for (std.meta.tags(Tuning.Delivery)) |delivery| {
+        host.tuning.delivery = delivery;
+        for ([_]struct { depth: u32, forked: bool, can_wait: bool }{
+            .{ .depth = 0, .forked = false, .can_wait = true },
+            .{ .depth = 1, .forked = true, .can_wait = true },
+            .{ .depth = 1, .forked = false, .can_wait = false },
+        }) |session| {
+            host.depth = session.depth;
+            host.forked = session.forked;
+            const text = try renderSystem(t.allocator, "/work", &host, .deepseek, null);
+            defer t.allocator.free(text);
+            try t.expectEqual(session.can_wait, host.waitEnabled());
+            try t.expect(std.mem.containsAtLeast(u8, text, 1, backgroundDelivery(delivery, session.can_wait)));
+            try t.expect(std.mem.containsAtLeast(u8, text, 1, backgroundWait(session.can_wait)));
+            try t.expectEqual(session.can_wait, std.mem.indexOf(u8, text, "async wait(ids)") != null);
+            try t.expectEqual(session.can_wait, std.mem.indexOf(u8, text, "await tools.wait()") != null);
+        }
     }
 }
 
@@ -443,11 +479,13 @@ test "common footprint uses shared text without selected policy or endpoint tool
     for ([_][]const u8{ "async search", "async mcp", "async wait", "; current:", "{{llm_" }) |part| {
         try t.expect(std.mem.indexOf(u8, text, part) == null);
     }
-    for (std.meta.tags(BackgroundMode)) |mode| {
-        try t.expect(std.mem.indexOf(u8, text, backgroundDelivery(mode)) == null);
-        try t.expect(std.mem.indexOf(u8, text, backgroundWait(mode)) == null);
+    for ([_]bool{ false, true }) |can_wait| {
+        for (std.meta.tags(Tuning.Delivery)) |delivery| {
+            try t.expect(std.mem.indexOf(u8, text, backgroundDelivery(delivery, can_wait)) == null);
+        }
+        try t.expect(std.mem.indexOf(u8, text, backgroundWait(can_wait)) == null);
     }
-    for (std.meta.tags(Validation)) |variant| {
+    for (std.meta.tags(Tuning.Validation)) |variant| {
         const guidance = validationRuleText(variant);
         if (guidance.len != 0) try t.expect(std.mem.indexOf(u8, text, guidance) == null);
     }
@@ -459,15 +497,15 @@ test "validation variants preserve delivery and remove only validation guidance"
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_]bool{ false, true }) |delivery| {
-        var host: tools.Tools = .{ .io = t.io, .home = ".", .cfg = .{ .base_url = "invalid://local", .api_key = "k", .model = "deepseek-flash" }, .tuning = .{ .delivery = if (delivery) .tool else .user } };
-        inline for (std.meta.tags(Validation)) |variant| {
+    for (std.meta.tags(Tuning.Delivery)) |delivery| {
+        var host: tools.Tools = .{ .io = t.io, .home = ".", .cfg = .{ .base_url = "invalid://local", .api_key = "k", .model = "deepseek-flash" }, .tuning = .{ .delivery = delivery } };
+        inline for (std.meta.tags(Tuning.Validation)) |variant| {
             host.tuning.validation = variant;
             const system = try renderSystem(a, "/work", &host, .default, null);
             try t.expect(std.mem.indexOf(u8, system, "Full checks") == null);
             try t.expectEqual(variant == .single, std.mem.indexOf(u8, system, "known regression tests, expected results/fixtures") != null);
             try t.expectEqual(variant == .@"existing-only", std.mem.indexOf(u8, system, "do not write new test scripts or install toolchains") != null);
-            try t.expectEqual(delivery, std.mem.indexOf(u8, system, "async wait(ids)") != null);
+            try t.expect(std.mem.indexOf(u8, system, backgroundDelivery(delivery, true)) != null);
             try t.expect(std.mem.indexOf(u8, system, "Fix it and continue the task") != null);
             try t.expect(std.mem.indexOf(u8, system, "{{validation}}") == null);
         }

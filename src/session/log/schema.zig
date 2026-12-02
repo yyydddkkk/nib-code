@@ -13,6 +13,7 @@ pub const RunResult = struct {
     /// Own output when the provider tool message also carries Inbox text.
     output: ?[]const u8 = null,
     remaining_steps: ?usize = null,
+    completion_summary: ?[]const u8 = null,
     calls_omitted: ?u64 = null,
 };
 
@@ -103,7 +104,7 @@ pub const Record = struct {
     repair: bool = false,
 };
 
-pub const Source = struct { step: usize, run: usize, code: []const u8, base: ?[]const u8 = null, arguments: []const u8, failed: bool };
+pub const Source = struct { step: usize, run: usize, code: []const u8, cwd: ?[]const u8 = null, base: ?[]const u8 = null, arguments: []const u8, failed: bool };
 
 pub const ResumeAdaptation = struct {
     header_model: ?[]const u8 = null,

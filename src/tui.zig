@@ -4,6 +4,7 @@ const Session = @import("session.zig").Session;
 const SessionEvent = @import("session.zig").Event;
 const ModelActivity = @import("session.zig").ModelActivity;
 const provider = @import("provider.zig");
+const codex_usage = @import("provider/codex_usage.zig");
 const Editor = @import("tui/editor.zig").Editor;
 const commands = @import("tui/commands.zig");
 const Transcript = @import("tui/transcript.zig").Transcript;
@@ -21,11 +22,14 @@ const providers = @import("tui/providers.zig");
 const provider_flow = @import("tui/provider_flow.zig");
 const config = @import("config.zig");
 const prediction = @import("tui/prediction.zig");
+const side_request = @import("tui/side_request.zig");
 const Turn = @import("tui/turn.zig").Turn;
 const Ticker = @import("tui/turn.zig").Ticker;
+const orbit = @import("tui/orbit.zig");
 const Frames = @import("tui/frames.zig").Frames;
 const bill = @import("tui/bill.zig");
 const open = @import("tui/open.zig");
+const mode = @import("tui/mode.zig");
 const title = @import("tui/title.zig");
 const TurnSummary = @import("session/events.zig").TurnSummary;
 const ToolSummary = @import("session/tool_summary.zig").Summary;
@@ -44,7 +48,7 @@ pub const Event = union(enum) {
     /// Slices are owned by the receiver.
     step: struct { n: u32, effort: []u8 },
     delta: struct { kind: provider.Kind, text: []u8, step: u32 },
-    run_start: struct { code: []u8, step: u32 },
+    run_start: struct { code: []u8, cwd: ?[]const u8 = null, step: u32 },
     run_end: struct { background_id: ?[]const u8 = null, ok: bool, output: []u8, changes: ChangeText, tool_summary: ?ToolSummary = null },
     retry: []u8,
     notice: []u8,
@@ -72,6 +76,8 @@ pub const Event = union(enum) {
     flow: *provider_flow.Result,
     /// A predicted next message; `text` is owned by the receiver.
     prediction: struct { generation: u64, text: []u8 },
+    side_done,
+    codex_usage: struct { generation: u64, snapshot: ?codex_usage.Snapshot },
 
     pub fn flushesVisible(event: Event) bool {
         return switch (event) {
@@ -83,7 +89,7 @@ pub const Event = union(enum) {
     pub fn refresh(event: Event) Frames.Refresh {
         return switch (event) {
             .tick => .animation,
-            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction => .immediate,
+            .key_press, .paste_end, .mouse, .winsize, .color_report, .color_scheme, .done, .failed, .issues_done, .flow, .prediction, .side_done, .codex_usage => .immediate,
             else => .content,
         };
     }
@@ -92,7 +98,10 @@ pub const Event = union(enum) {
         switch (event) {
             .step => |s| gpa.free(s.effort),
             .delta => |d| gpa.free(d.text),
-            .run_start => |r| gpa.free(r.code),
+            .run_start => |r| {
+                gpa.free(r.code);
+                if (r.cwd) |cwd| gpa.free(cwd);
+            },
             .run_end => |r| {
                 if (r.background_id) |id| gpa.free(id);
                 gpa.free(r.output);
@@ -119,7 +128,7 @@ pub const Event = union(enum) {
                 r.deinit(gpa);
                 gpa.destroy(r);
             },
-            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready => {},
+            .key_press, .winsize, .paste_start, .paste_end, .mouse, .color_report, .color_scheme, .tick, .tool_activity, .model_activity, .user_inserted, .done, .turn_end, .usage, .issues_done, .paths_ready, .side_done, .codex_usage => {},
         }
     }
 };
@@ -131,11 +140,14 @@ pub fn run(init: std.process.Init, session: *Session) !void {
     const gpa = init.gpa;
 
     var tty_buf: [4096]u8 = undefined;
-    var tty = try vaxis.Tty.init(io, &tty_buf);
+    var tty = vaxis.Tty.init(io, &tty_buf) catch |err| {
+        if (@import("builtin").os.tag == .windows and err == error.InvalidHandle) return error.WindowsTerminalRequired;
+        return err;
+    };
     defer tty.deinit();
     const w = tty.writer();
 
-    var vx = try vaxis.init(io, gpa, init.environ_map, .{});
+    var vx = try vaxis.init(io, gpa, init.environ_map, .{ .keep_image_placements = true });
     defer vx.deinit(gpa, w);
 
     var loop: vaxis.Loop(Event) = .init(io, &tty, &vx);
@@ -148,12 +160,23 @@ pub fn run(init: std.process.Init, session: *Session) !void {
     try vx.enterAltScreen(w);
     try w.flush();
     try vx.queryTerminal(w, .fromSeconds(1));
+    const apple_terminal = std.mem.eql(u8, init.environ_map.get("TERM_PROGRAM") orelse "", "Apple_Terminal");
+    if (apple_terminal) {
+        // Terminal.app can match the width probe's cursor reply while discarding OSC 66 text.
+        vx.caps.explicit_width = false;
+        vx.caps.scaled_text = false;
+        vx.caps.unicode = .wcwidth;
+        vx.screen.width_method = .wcwidth;
+    }
     try vx.setBracketedPaste(w, true);
     // Selection needs cell coordinates; some terminals claim SGR pixel mode yet report cells.
     vx.caps.sgr_pixels = false;
     try vx.setMouseMode(w, true);
-    try vx.queryColor(w, .bg);
-    if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    // Terminal.app releases differ in how they handle RGB SGR backgrounds.
+    if (!apple_terminal) {
+        try vx.queryColor(w, .bg);
+        if (vx.caps.color_scheme_updates) try vx.subscribeToColorSchemeUpdates(w);
+    }
 
     var ticker: Ticker = .{ .io = io, .loop = &loop };
     const ticker_thread = try std.Thread.spawn(.{}, Ticker.work, .{&ticker});
@@ -167,6 +190,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         .io = io,
         .session = session,
         .environ = init.environ_map,
+        .rgb_backgrounds = !apple_terminal,
         .cfg = session.cfg,
         .config_allocator = init.arena.allocator(),
         .vx = &vx,
@@ -204,6 +228,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         if (frames.due(frame_start, if (refresh != .immediate and app.transcript.hasBacklog()) .content else refresh)) {
             app.transcript.advanceVisible(frame_start);
             try app.render();
+            frames.activity_interval_ms = if (app.orbital_display.last != null) orbit.interval_ms else Frames.animation_ms;
             frames.painted(frame_start);
         }
         ticker.busy.store(frames.pending or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
@@ -229,9 +254,11 @@ pub const App = struct {
     environ: *const std.process.Environ.Map,
     selection: selection.Selection = .{},
     body: ?view.Frame = null,
+    rgb_backgrounds: bool = true,
     user_bg: vaxis.Color = .default,
     code_bg: vaxis.Color = .default,
     hover_bg: vaxis.Color = .default,
+    run_hover_bg: vaxis.Color = .default,
     terminal_bg: ?[3]u8 = null,
     hovered: ?usize = null,
     hovered_row: ?u16 = null,
@@ -263,6 +290,7 @@ pub const App = struct {
     scroll: Viewport = .{},
     menu: Menu,
     status_text: status.Text = .{},
+    orbital_display: orbit.Display = .{},
     reflect_help: [512]u8 = undefined,
     activity_detail: [256]u8 = undefined,
     retry_detail: [256]u8 = undefined,
@@ -279,6 +307,9 @@ pub const App = struct {
     turn_runs: usize = 0,
     flow: provider_flow.Flow = .{ .gpa = undefined },
     prediction: prediction.State = .{},
+    side: side_request.State = .{},
+    codex_usage_job: std.Io.Group = .init,
+    codex_usage_generation: u64 = 0,
     /// No usable credentials for the current service; see refreshCredentials.
     signed_out: bool = false,
     prompt_view: Editor = .{ .placeholder = "" },
@@ -290,6 +321,7 @@ pub const App = struct {
     const stopReflecting = reflect.stopReflecting;
 
     fn deinit(app: *App) void {
+        app.orbital_display.clear(app.w) catch {};
         // Close before joining producers: a full queue must not block shutdown.
         app.loop.queue.close(error.Closed);
         if (app.turn) |t| {
@@ -297,6 +329,8 @@ pub const App = struct {
             t.finish();
         }
         app.prediction.deinit(app.gpa);
+        app.side.deinit();
+        app.codex_usage_job.cancel(app.io);
         app.files.deinit(app.gpa);
         for ([_]?[]u8{ app.project, app.work_dir, app.title_project, app.title_branch }) |owned| if (owned) |text| app.gpa.free(text);
         app.flow.deinit();
@@ -365,7 +399,7 @@ pub const App = struct {
                     app.link = null;
                     if (app.selection.dragged) return true;
                     if (app.body) |body| {
-                        if (m.col >= body.window.x_off and m.col < body.window.x_off + body.window.width and m.row >= 0 and m.row < body.window.height) {
+                        if (m.col >= body.window.x_off and m.col < body.window.x_off + body.window.width and m.row >= body.window.y_off and m.row < @as(i32, body.window.y_off) + body.window.height) {
                             if (@import("tui/selection/history.zig").position(body, app.transcript.entries.items, @intCast(m.col), @intCast(m.row))) |p| {
                                 if (app.transcript.entries.items[p.entry].control(body.window, p.row)) |control_hit| {
                                     app.hovered = p.entry;
@@ -387,7 +421,12 @@ pub const App = struct {
                 if (m.button == .wheel_up or m.button == .wheel_down) {
                     if (m.type == .press) {
                         if (!app.selection.active or app.selection.history == null) app.selection.clear();
-                        app.scroll.pending += if (m.button == .wheel_up) @as(i64, -3) else 3;
+                        const amount: i32 = if (m.button == .wheel_up) -3 else 3;
+                        if (m.row < app.side.rows(app.vx.window().height)) {
+                            app.side.scroll +|= amount;
+                        } else {
+                            app.scroll.pending += amount;
+                        }
                     }
                 } else if (app.selection.mouseInHistory(m, &app.vx.screen, app.body, app.transcript.entries.items)) {
                     const text = try app.selection.textInHistory(gpa, &app.vx.screen, app.body, app.transcript.entries.items);
@@ -410,7 +449,9 @@ pub const App = struct {
                 app.prediction.arrive(gpa, p.generation, p.text);
                 event.prediction.text = &.{};
             },
+            .side_done => app.side.complete(),
             .flow => |r| try providers.result(app, r),
+            .codex_usage => |usage| if (usage.generation == app.codex_usage_generation) try app.showCodexUsage(usage.snapshot),
             .tick => if (app.turn == null) {
                 app.session.tools.progress.sink = .{ .ctx = app, .emit = idleProgress };
                 defer app.session.tools.progress.sink = null;
@@ -430,16 +471,18 @@ pub const App = struct {
                 app.activity.modelActivity(activity.state, activity.at);
             },
             .color_report => |color| {
-                if (color.kind == .bg) {
+                if (app.rgb_backgrounds and color.kind == .bg) {
                     app.terminal_bg = color.value;
                     app.user_bg = userBackground(color.value);
                     app.code_bg = codeBackground(color.value);
-                    app.hover_bg = hoverBackground(color.value);
+                    app.setHoverBackgrounds(null);
                 }
             },
             .color_scheme => |scheme| {
-                app.hover_bg = if (app.terminal_bg) |bg| hoverBackground(bg) else hoverFallback(scheme);
-                try app.vx.queryColor(app.w, .bg);
+                if (app.rgb_backgrounds) {
+                    app.setHoverBackgrounds(scheme);
+                    try app.vx.queryColor(app.w, .bg);
+                }
             },
             .winsize => |ws| {
                 app.selection.clear();
@@ -464,7 +507,7 @@ pub const App = struct {
                 app.turn_runs += 1;
                 app.activity.tool = "";
                 app.activity.set(app.io, .running);
-                try app.transcript.startRunWithEffort(gpa, r.code, app.step_effort);
+                try app.transcript.startRunIn(gpa, r.code, r.cwd, app.step_effort);
             },
             .run_end => |r| {
                 const elapsed = app.activity.label(app.io).ms;
@@ -495,12 +538,12 @@ pub const App = struct {
             },
             .background => |b| {
                 if (b.hook_notice) |notice| try app.transcript.backgroundHookNotice(gpa, b.id, notice);
-                if (b.kind == .run and b.tool_summary != null) try app.transcript.updateBackgroundRun(gpa, b.id, b.result orelse "", b.changes, b.tool_summary.?);
                 switch (b.state) {
                     .started => app.background_count += 1,
                     .finished => {
                         app.background_count -|= 1;
-                        try app.transcript.backgroundResult(gpa, b.kind, b.id, b.ok orelse false, b.result orelse "{}");
+                        const details: ?Transcript.RunDetails = if (b.tool_summary) |summary| .{ .changes = b.changes, .summary = summary } else null;
+                        try app.transcript.finishBackground(gpa, b.kind, b.id, b.ok orelse false, b.result orelse "{}", details);
                     },
                     .lost => {
                         app.background_count -|= 1;
@@ -546,7 +589,7 @@ pub const App = struct {
         return true;
     }
 
-    fn page(app: *App) i64 {
+    fn scrollDistance(app: *App) i64 {
         return @max(app.vx.window().height / 2, 1);
     }
 
@@ -567,7 +610,7 @@ pub const App = struct {
         const input = &app.input;
         const armed = app.quit_armed;
         app.quit_armed = false;
-        if ((k.matches(@import("tui/mode.zig").key, .{ .ctrl = true }) or k.matches(@import("tui/mode.zig").key, .{ .ctrl = true, .shift = true }))) {
+        if (k.matches(mode.key, .{ .ctrl = true }) or k.matches(mode.key, .{ .ctrl = true, .shift = true })) {
             try app.toggleSimple();
             return true;
         }
@@ -582,6 +625,18 @@ pub const App = struct {
             try providers.key(app, k);
             return true;
         }
+        if (app.side.visible) {
+            if (k.matches(vaxis.Key.escape, .{})) {
+                app.side.dismiss();
+                return true;
+            }
+            if (k.matches(vaxis.Key.page_up, .{}) or k.matches(vaxis.Key.page_down, .{})) {
+                const distance: i32 = @max(1, app.side.rows(app.vx.window().height) -| 4);
+                app.side.scroll +|= if (k.matches(vaxis.Key.page_up, .{})) -distance else distance;
+                return true;
+            }
+        }
+        const paste_image = isClipboardImageKey(k);
         app.menu.sync(app.io, input, app.session);
         const selected = app.menu.selected(input.text());
         const before = std.hash.Wyhash.hash(0, input.text());
@@ -609,12 +664,12 @@ pub const App = struct {
         } else if (k.matches(vaxis.Key.escape, .{})) {
             if (app.turn) |t| t.cancel.store(true, .release);
         } else if (k.matches(vaxis.Key.page_up, .{})) {
-            app.scroll.pending -= app.page();
+            app.scroll.pending -= app.scrollDistance();
         } else if (k.matches(vaxis.Key.page_down, .{})) {
-            app.scroll.pending = if (app.scroll.top != null) std.math.maxInt(i32) else app.page();
+            app.scroll.pending = if (app.scroll.top != null) std.math.maxInt(i32) else app.scrollDistance();
         } else if (k.matches('o', .{ .ctrl = true })) {
             if (app.transcript.latestDetails()) |i| app.toggleEntry(i);
-        } else if (k.matches('v', .{ .ctrl = true })) {
+        } else if (paste_image) {
             try app.attachClipboardImage();
         } else if (k.matches(vaxis.Key.up, .{ .shift = true })) {
             app.scroll.pending -= 3;
@@ -629,7 +684,9 @@ pub const App = struct {
                 app.notice = std.fmt.bufPrint(&app.notice_buf, "{s} has no image input · remove the [Image] blocks", .{app.cfg.model}) catch null;
             } else if (input.imageCount() > 0 and app.turn != null) {
                 app.notice = "Turn running · images send with the next message";
-            } else if (app.turn == null or (commands.parse(input.text()) == null or app.session.isPluginCommand(input.text())) or commands.allowedWhileBusy(input.text())) submitted = try input.take(gpa) else app.notice = "Turn running · retry command when it ends";
+            } else if (app.turn == null or (commands.parse(input.text()) == null or app.session.isPluginCommand(input.text())) or commands.allowedWhileBusy(input.text())) {
+                submitted = try input.take(gpa);
+            } else app.notice = "Turn running · retry command when it ends";
         } else {
             _ = try input.key(gpa, k);
         }
@@ -688,16 +745,23 @@ pub const App = struct {
     /// Takes ownership of `line`.
     fn submit(app: *App, line: []u8) !void {
         const gpa = app.gpa;
+        const parsed = if (!app.session.isPluginCommand(line)) commands.parse(line) else null;
+        if (parsed) |cmd| {
+            if (cmd == .known and cmd.known.command == .btw) {
+                defer gpa.free(line);
+                return app.command(.btw, cmd.known.arg, line);
+            }
+        }
         app.scroll = .{};
         app.menu.forgetSessions();
         if (line.len == 0) return gpa.free(line);
-        if (!app.session.isPluginCommand(line)) if (commands.parse(line)) |parsed| {
+        if (parsed) |cmd| {
             defer gpa.free(line);
-            return switch (parsed) {
+            return switch (cmd) {
                 .unknown => |name| app.report(.err, "unknown command /{s} · /help lists commands", .{name}),
                 .known => |c| app.command(c.command, c.arg, line),
             };
-        };
+        }
         if (!app.credentialed()) {
             gpa.free(line);
             return app.transcript.add(gpa, .err, "No provider · /provider to sign in");
@@ -710,6 +774,24 @@ pub const App = struct {
             return;
         }
         try app.startTurnWithImages(line, app.input.sent_images.items);
+    }
+
+    pub fn startSideRequest(app: *App, question: []const u8) void {
+        if (question.len == 0) {
+            app.notice = "Usage: /btw <question>";
+        } else if (app.input.sent_images.items.len != 0) {
+            app.notice = "Side requests accept text only";
+        } else if (!app.credentialed()) {
+            app.notice = "No provider · /provider to sign in";
+        } else {
+            app.side.start(app.gpa, app.io, app.loop, app.cfg, app.session.id, question) catch |err| {
+                app.notice = if (err == error.SideRequestBusy)
+                    (if (app.side.visible) "Side request open · Esc to close" else "Side request canceling")
+                else
+                    std.fmt.bufPrint(&app.notice_buf, "Could not start side request: {s}", .{@errorName(err)}) catch null;
+                return;
+            };
+        }
     }
 
     /// Takes ownership of text without interpreting slash commands.
@@ -753,6 +835,40 @@ pub const App = struct {
         const message = try std.fmt.allocPrint(app.gpa, fmt, args);
         defer app.gpa.free(message);
         try app.transcript.add(app.gpa, kind, message);
+    }
+
+    pub fn requestCodexUsage(app: *App) !void {
+        if (app.pendingCodexUsage() != null) return;
+        app.codex_usage_job.cancel(app.io);
+        app.codex_usage_generation +%= 1;
+        app.codex_usage_job.concurrent(app.io, fetchCodexUsage, .{ app.gpa, app.io, app.environ, app.loop, app.cfg, app.codex_usage_generation }) catch
+            return app.report(.info, "Codex usage unavailable", .{});
+        try app.report(.info, "Codex usage · checking…", .{});
+        app.transcript.entries.items[app.transcript.entries.items.len - 1].codex_usage_pending = true;
+    }
+
+    fn fetchCodexUsage(gpa: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, loop: *vaxis.Loop(Event), cfg: provider.Config, generation: u64) std.Io.Cancelable!void {
+        const snapshot = codex_usage.fetch(gpa, io, env, cfg) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => null,
+        };
+        loop.postEvent(.{ .codex_usage = .{ .generation = generation, .snapshot = snapshot } }) catch {};
+    }
+
+    fn pendingCodexUsage(app: *App) ?*@import("tui/transcript.zig").Entry {
+        for (app.transcript.entries.items) |*entry| if (entry.codex_usage_pending) return entry;
+        return null;
+    }
+
+    fn showCodexUsage(app: *App, snapshot: ?codex_usage.Snapshot) !void {
+        const entry = app.pendingCodexUsage() orelse return;
+        var buf: [256]u8 = undefined;
+        const text = if (snapshot) |usage| try status.codexUsageText(&buf, usage) else "Codex usage unavailable";
+        entry.text.clearRetainingCapacity();
+        try entry.text.appendSlice(app.gpa, text);
+        entry.codex_usage_pending = false;
+        entry.cached = null;
+        app.transcript.revision +%= 1;
     }
 
     fn recoveryHint(app: *App, reason: @import("tools/changes.zig").Recovery.Reason) !void {
@@ -867,7 +983,7 @@ pub const App = struct {
         const body = (app.body orelse return null).window;
         const x: u16 = @intCast(col);
         const y: u16 = @intCast(row);
-        if (x < body.x_off or x >= body.x_off + body.width or y >= body.height or entry >= app.transcript.entries.items.len) return null;
+        if (x < body.x_off or x >= body.x_off + body.width or y < body.y_off or y >= @as(i32, body.y_off) + body.height or entry >= app.transcript.entries.items.len) return null;
         if (app.files_revision != app.transcript.revision) {
             app.files.clear(app.gpa);
             app.files_revision = app.transcript.revision;
@@ -925,6 +1041,11 @@ pub const App = struct {
         return title.compose(&app.title_buf, project, app.title_branch, app.cfg.model, app.cfg.effectiveEffort(), app.cfg.codexServiceTier() != null);
     }
 
+    pub fn resetViewport(app: *App) void {
+        app.scroll = .{};
+        app.body = null;
+    }
+
     fn clickEntry(app: *App, entry: usize, row: u16) void {
         const frame = app.body orelse return;
         if (entry >= app.transcript.entries.items.len) return;
@@ -936,8 +1057,8 @@ pub const App = struct {
 
     pub fn toggleSimple(app: *App) !void {
         const simple = !app.cfg.simple;
-        @import("config.zig").saveSimple(app.gpa, app.io, app.session.options.home, simple) catch |err| {
-            try app.report(.err, "could not save simple mode: {s}", .{@errorName(err)});
+        config.saveSimple(app.gpa, app.io, app.session.options.home, simple) catch |err| {
+            try app.report(.err, "could not save UI mode: {s}", .{@errorName(err)});
             return;
         };
         app.cfg.simple = simple;
@@ -973,26 +1094,33 @@ pub const App = struct {
         }
         const empty = app.transcript.entries.items.len == 0;
         if (!empty) app.title_loaded = false;
-        const heading = if (empty and !app.signed_out) app.titleLine() else "";
-        app.body = view.drawFrame(app.vx.window(), app.transcript.entries.items, visible_input, &app.scroll, menu, @min(app.menu.sel, menu.len -| 1), .{
+        const s: status.Status = .{
             .cfg = app.cfg,
             .user_bg = app.user_bg,
             .code_bg = app.code_bg,
             .hovered = app.hovered,
             .hovered_row = app.hovered_row,
             .hover_bg = app.hover_bg,
+            .run_hover_bg = app.run_hover_bg,
             .usage = app.usage,
             .steps = app.steps,
             .background_count = app.background_count,
             .context = app.context,
             .busy = if (app.turn != null) app.activity.label(app.io) else null,
+            .orbital = app.vx.caps.kitty_graphics and !app.vx.caps.no_color,
             .notice = app.notice,
             .detail = app.activityDetail(),
             .hint = if (app.flow.active()) app.flow.hint(&app.flow_hint) else if (app.menu.isPinned()) "Choose a service" else "",
             .signed_out = app.signed_out,
-            .title = heading,
+            .title = if (empty and !app.signed_out) app.titleLine() else "",
             .revision = app.transcript.revision,
-        }, &app.status_text);
+        };
+        const screen = app.vx.window();
+        const panel_rows = app.side.rows(screen.height);
+        const win = screen.child(.{ .y_off = panel_rows });
+        const selected = @min(app.menu.sel, menu.len -| 1);
+        app.status_text.orbit_cell = null;
+        app.body = view.drawFrame(win, app.transcript.entries.items, visible_input, &app.scroll, menu, selected, s, &app.status_text);
         if (app.link) |l| if (l.row < app.vx.screen.height) for (l.x0..@min(@as(usize, l.x1) + 1, app.vx.screen.width)) |col| {
             const cell = &app.vx.screen.buf[@as(usize, l.row) * app.vx.screen.width + col];
             cell.style.ul_style = .single;
@@ -1003,23 +1131,27 @@ pub const App = struct {
         }
         app.selection.updateHistory(app.body, app.transcript.entries.items);
         app.selection.highlightHistory(&app.vx.screen, app.body, app.transcript.entries.items);
+        if (panel_rows > 0) app.side.draw(screen.child(.{ .height = panel_rows }), app.code_bg);
+        const refresh = app.vx.refresh;
         try app.vx.render(app.w);
+        try app.orbital_display.draw(app.vx, app.w, app.status_text.orbit_cell, if (s.busy) |b| b.turn_ms else 0, app.terminal_bg, refresh);
         try app.w.flush();
+    }
+    fn setHoverBackgrounds(app: *App, scheme: ?vaxis.Color.Scheme) void {
+        const bg = app.terminal_bg orelse switch (scheme orelse return) {
+            .light => [3]u8{ 255, 255, 255 },
+            .dark => [3]u8{ 0, 0, 0 },
+        };
+        app.hover_bg = hoverBackground(bg, 18);
+        app.run_hover_bg = hoverBackground(bg, 8);
     }
 };
 
-fn hoverBackground(bg: [3]u8) vaxis.Color {
+fn hoverBackground(bg: [3]u8, offset: u8) vaxis.Color {
     const light = @as(u32, bg[0]) * 299 + @as(u32, bg[1]) * 587 + @as(u32, bg[2]) * 114 > 128_000;
     var rgb: [3]u8 = undefined;
-    for (bg, 0..) |base, i| rgb[i] = if (light) base -| 18 else base +| 18;
+    for (bg, 0..) |base, i| rgb[i] = if (light) base -| offset else base +| offset;
     return .{ .rgb = rgb };
-}
-
-fn hoverFallback(scheme: ?vaxis.Color.Scheme) vaxis.Color {
-    return switch (scheme orelse return .default) {
-        .light => .{ .rgb = .{ 237, 237, 237 } },
-        .dark => .{ .rgb = .{ 18, 18, 18 } },
-    };
 }
 
 fn codeBackground(bg: [3]u8) vaxis.Color {
@@ -1033,7 +1165,7 @@ fn userBackground(bg: [3]u8) vaxis.Color {
     const light = @as(u32, bg[0]) * 299 + @as(u32, bg[1]) * 587 + @as(u32, bg[2]) * 114 > 128_000;
     const accent = if (light) [3]u8{ 40, 80, 150 } else [3]u8{ 120, 160, 230 };
     var rgb: [3]u8 = undefined;
-    for (bg, accent, 0..) |base, tint, i| rgb[i] = @intCast((@as(u16, base) * 7 + tint) / 8);
+    for (bg, accent, 0..) |base, tint, i| rgb[i] = @intCast((@as(u16, base) * 15 + tint) / 16);
     return .{ .rgb = rgb };
 }
 
@@ -1046,20 +1178,32 @@ test "stream events are paced while interaction and completion refresh immediate
     try t.expectEqual(Frames.Refresh.immediate, Event.refresh(.paste_end));
 }
 
-test "code tint is a neutral shade subtler than the user tint" {
+test "code tint is a neutral ten-level shade" {
     const dark = codeBackground(.{ 0, 0, 0 }).rgb;
     const light = codeBackground(.{ 255, 255, 255 }).rgb;
     try std.testing.expectEqual([3]u8{ 10, 10, 10 }, dark);
     try std.testing.expectEqual([3]u8{ 245, 245, 245 }, light);
 }
 
-test "user message tint preserves dark and light terminal contrast" {
+test "user message background blends one-sixteenth blue on dark and light terminals" {
     const dark = userBackground(.{ 0, 0, 0 }).rgb;
     const light = userBackground(.{ 255, 255, 255 }).rgb;
-    try std.testing.expect(dark[0] < 32 and dark[1] < 32 and dark[2] < 32);
-    try std.testing.expect(light[0] > 220 and light[1] > 220 and light[2] > 220);
-    try std.testing.expect(dark[2] > dark[0]);
-    try std.testing.expect(light[2] > light[0]);
+    try std.testing.expectEqual([3]u8{ 7, 10, 14 }, dark);
+    try std.testing.expectEqual([3]u8{ 241, 244, 248 }, light);
+}
+
+fn isClipboardImageKey(key: vaxis.Key) bool {
+    return key.matches('y', .{ .ctrl = true }) or key.matches('v', .{ .ctrl = true }) or
+        (@import("builtin").os.tag == .macos and key.matches('v', .{ .super = true }));
+}
+
+test "clipboard image keys leave unmodified text alone" {
+    const t = std.testing;
+    try t.expect(isClipboardImageKey(.{ .codepoint = 'y', .mods = .{ .ctrl = true } }));
+    try t.expect(isClipboardImageKey(.{ .codepoint = 'v', .mods = .{ .ctrl = true } }));
+    try t.expectEqual(@import("builtin").os.tag == .macos, isClipboardImageKey(.{ .codepoint = 'v', .mods = .{ .super = true } }));
+    try t.expect(!isClipboardImageKey(.{ .codepoint = 'v', .text = "v" }));
+    try t.expect(!isClipboardImageKey(.{ .codepoint = 'y', .text = "y" }));
 }
 
 fn isNewline(key: vaxis.Key, pasting: bool) bool {
@@ -1415,7 +1559,7 @@ test "quit drains owned events and closed queues reject Turn payloads without le
         const events = [_]SessionEvent{
             .{ .step = .{ .n = 1, .effort = "high" } },
             .{ .delta = .{ .kind = .text, .text = "answer" } },
-            .{ .run_start = "tools.write({})" },
+            .{ .run_start = .{ .code = "tools.write({})" } },
             .{ .run_end = .{ .background_id = "r1", .ok = true, .output = "registered", .changes = changes, .tool_summary = .{ .counts = &.{.{ .name = "write", .count = 1 }} } } },
             .{ .retry = .{ .attempt = 1, .delay_ms = 0, .reason = "retry" } },
             .{ .notice = "notice" },
@@ -1827,7 +1971,7 @@ test "hover changes only between toggleable entries and summary clicks exclude d
     app.hovered = null;
     defer app.transcript.deinit(a);
     try app.transcript.startRun(a, "console.log('details')");
-    try app.transcript.entries.items[0].files.appendSlice(a, "read x");
+    try app.transcript.entries.items[0].file_parts.append(a, .{ .text = "read x" });
     const motion: Event = .{ .mouse = .{ .col = 3, .row = 0, .type = .motion, .button = .none, .mods = .{} } };
     _ = try app.handle(motion);
     try std.testing.expectEqual(@as(?usize, 0), app.hovered);
@@ -1846,16 +1990,32 @@ test "hover changes only between toggleable entries and summary clicks exclude d
     try std.testing.expectEqual(@as(?usize, null), app.hovered);
 }
 
-test "hover uses neutral eighteen-level contrast and scheme fallback" {
+test "Run hover has lower contrast than other controls with or without an RGB report" {
     const t = std.testing;
-    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 18, 18, 18 } }, hoverBackground(.{ 0, 0, 0 }));
-    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 237, 237, 237 } }, hoverBackground(.{ 255, 255, 255 }));
-    try t.expectEqualDeep(hoverBackground(.{ 0, 0, 0 }), hoverFallback(.dark));
-    try t.expectEqualDeep(hoverBackground(.{ 255, 255, 255 }), hoverFallback(.light));
-    try t.expectEqualDeep(vaxis.Color.default, hoverFallback(null));
+    var app: App = undefined;
+    app.terminal_bg = null;
+    app.hover_bg = .default;
+    app.run_hover_bg = .default;
+    app.setHoverBackgrounds(null);
+    try t.expectEqualDeep(vaxis.Color.default, app.hover_bg);
+    try t.expectEqualDeep(vaxis.Color.default, app.run_hover_bg);
+    app.setHoverBackgrounds(.dark);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 18, 18, 18 } }, app.hover_bg);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 8, 8, 8 } }, app.run_hover_bg);
+    app.setHoverBackgrounds(.light);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 237, 237, 237 } }, app.hover_bg);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 247, 247, 247 } }, app.run_hover_bg);
+    app.terminal_bg = .{ 20, 25, 30 };
+    app.setHoverBackgrounds(.light);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 38, 43, 48 } }, app.hover_bg);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 28, 33, 38 } }, app.run_hover_bg);
+    app.terminal_bg = .{ 235, 240, 245 };
+    app.setHoverBackgrounds(null);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 217, 222, 227 } }, app.hover_bg);
+    try t.expectEqualDeep(vaxis.Color{ .rgb = .{ 227, 232, 237 } }, app.run_hover_bg);
 }
 
-test "Simple key variants and command toggle silently and persist" {
+test "Ctrl+S variants toggle Simple mode silently, persist, and keep the draft" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
@@ -1871,11 +2031,20 @@ test "Simple key variants and command toggle silently and persist" {
     app.cfg = session.cfg;
     app.selection = .{};
     app.input = .{};
+    defer app.input.deinit(t.allocator);
+    app.transcript = .{};
     app.pasting = false;
-    for ([_]bool{ false, true }) |shift| {
-        _ = try app.onKey(.{ .codepoint = @import("tui/mode.zig").key, .mods = .{ .ctrl = true, .shift = shift } });
-        try t.expectEqual(!shift, app.cfg.simple);
+    app.quit_armed = false;
+    try app.input.replace(t.allocator, "keep this draft");
+    for ([_]bool{ true, false }, [_]bool{ false, true }) |simple, shift| {
+        _ = try app.onKey(.{ .codepoint = mode.key, .mods = .{ .ctrl = true, .shift = shift } });
+        try t.expectEqual(simple, app.cfg.simple);
+        try t.expectEqual(simple, session.cfg.simple);
+        try t.expectEqualStrings("keep this draft", app.input.text());
         try t.expect(app.notice == null);
+        const config_text = try tmp.dir.readFileAlloc(t.io, "config.toml", t.allocator, .limited(1024));
+        defer t.allocator.free(config_text);
+        try t.expectEqualStrings(if (simple) "ui = \"simple\"\n" else "ui = \"normal\"\n", config_text);
     }
     try commands.execute(&app, .simple, "", "/simple");
     try t.expect(app.cfg.simple);
@@ -1928,7 +2097,7 @@ test "file paths are links only when open is configured; a click runs the comman
 test "scrolled Run layout drives wrapped heading hover and click but leaves bodies selectable" {
     const t = std.testing;
     const Frame = struct {
-        const color: vaxis.Color = .{ .rgb = .{ 18, 18, 18 } };
+        const color: vaxis.Color = .{ .rgb = .{ 8, 8, 8 } };
 
         fn draw(app: *App) void {
             var input: Editor = .{};
@@ -1936,7 +2105,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
                 .cfg = app.cfg,
                 .hovered = app.hovered,
                 .hovered_row = app.hovered_row,
-                .hover_bg = color,
+                .run_hover_bg = color,
             }, &app.status_text);
         }
 

@@ -1,6 +1,8 @@
 const std = @import("std");
+const orbit = @import("orbit.zig");
 const ui_format = @import("format.zig");
 const provider = @import("../provider.zig");
+const CodexUsage = @import("../provider/codex_usage.zig").Snapshot;
 const ModelActivity = @import("../session/events.zig").ModelActivity;
 
 pub const Phase = enum { thinking, reasoning, writing, scripting, running, waiting, retrying, compacting };
@@ -61,6 +63,7 @@ pub const Status = struct {
     hovered: ?usize = null,
     hovered_row: ?u16 = null,
     hover_bg: @import("vaxis").Color = .default,
+    run_hover_bg: @import("vaxis").Color = .default,
     user_bg: @import("vaxis").Color = .default,
     code_bg: @import("vaxis").Color = .default,
     usage: provider.Usage = .{},
@@ -69,6 +72,7 @@ pub const Status = struct {
     context: u64 = 0,
     /// Set while a Turn runs.
     busy: ?Activity.Label = null,
+    orbital: bool = false,
     /// A transient message, such as a copy confirmation.
     notice: ?[]const u8 = null,
     detail: []const u8 = "",
@@ -85,6 +89,15 @@ pub const Status = struct {
         return !s.signed_out and s.cfg.codexServiceTier() != null;
     }
 
+    fn hasOrbit(s: Status) bool {
+        return s.orbital and s.busy != null;
+    }
+
+    pub fn activityGlyph(s: Status) ?[]const u8 {
+        const b = s.busy orelse return null;
+        return if (s.hasOrbit()) null else spinner[(b.ms / 100) % spinner.len];
+    }
+
     pub fn activityStyle(s: Status) @import("vaxis").Style {
         if (s.busy) |b| {
             if (b.phase == .retrying or b.quiet_ms >= 30_000) return .{ .fg = .{ .index = 3 } };
@@ -98,6 +111,13 @@ pub const Text = struct {
     status: [512]u8 = undefined,
     activity: [512]u8 = undefined,
     narrow_activity: [512]u8 = undefined,
+    orbit_cell: ?orbit.Cell = null,
+
+    pub fn placeOrbit(text: *Text, win: @import("vaxis").Window, label: []const u8, s: Status) void {
+        if (s.hasOrbit() and label.len > orbit.prefix.len and std.mem.startsWith(u8, label, orbit.prefix) and win.width > orbit.columns and win.height > 0) {
+            text.orbit_cell = .{ .x = @intCast(win.x_off), .y = @intCast(win.y_off) };
+        }
+    }
 
     pub fn format(text: *Text, s: Status, scrolled: bool) []const u8 {
         var w: std.Io.Writer = .fixed(&text.activity);
@@ -112,7 +132,8 @@ pub const Text = struct {
                 .retrying => "Retrying",
                 .compacting => "Compacting context",
             };
-            w.print("{s} {s}", .{ spinner[(b.ms / 100) % spinner.len], phase }) catch {};
+            if (s.activityGlyph()) |glyph| w.print("{s} ", .{glyph}) catch {} else w.writeAll(orbit.prefix) catch {};
+            w.writeAll(phase) catch {};
             if (s.detail.len > 0) w.print("{s}{s}", .{ if (b.phase == .retrying) " · " else " ", s.detail }) catch {};
             var elapsed: [64]u8 = undefined;
             w.print(" · turn {s}", .{ui_format.duration(&elapsed, b.turn_ms)}) catch {};
@@ -199,6 +220,31 @@ pub const Text = struct {
     }
 };
 
+pub fn codexUsageText(buf: []u8, usage: CodexUsage) ![]const u8 {
+    var out: std.Io.Writer = .fixed(buf);
+    for (usage, 0..) |window, index| {
+        const limit = window orelse continue;
+        if (out.end != 0) try out.writeByte('\n');
+        switch (limit.limit_window_seconds orelse 0) {
+            0 => try out.print("Codex {s} limit", .{if (index == 0) "primary" else "secondary"}),
+            std.time.s_per_week => try out.writeAll("Codex weekly limit"),
+            else => |seconds| try out.print("Codex {f} limit", .{std.Io.Duration.fromSeconds(seconds)}),
+        }
+        try out.print(" · {d}% left", .{limit.remaining()});
+        if (limit.reset_at) |reset_at| {
+            if (reset_at == 0) continue;
+            const reset: std.time.epoch.EpochSeconds = .{ .secs = reset_at };
+            const year_day = reset.getEpochDay().calculateYearDay();
+            const date = year_day.calculateMonthDay();
+            const time = reset.getDaySeconds();
+            try out.print(" · resets {d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2} UTC", .{
+                year_day.year, date.month.numeric(), date.day_index + 1, time.getHoursIntoDay(), time.getMinutesIntoHour(),
+            });
+        }
+    }
+    return out.buffered();
+}
+
 pub fn retryReason(reason: []const u8) []const u8 {
     if (std.mem.indexOf(u8, reason, "rate_limit") != null or std.mem.indexOf(u8, reason, "429") != null) return "rate limit";
     if (std.mem.indexOf(u8, reason, "server_error") != null or std.mem.indexOf(u8, reason, "500") != null) return "provider error";
@@ -206,6 +252,18 @@ pub fn retryReason(reason: []const u8) []const u8 {
     if (std.mem.indexOf(u8, reason, "IncompleteResponse") != null) return "response interrupted";
     const line = reason[0 .. std.mem.indexOfAny(u8, reason, "\r\n") orelse reason.len];
     return @import("transcript/label.zig").promptPrefix(line);
+}
+
+test "Codex usage shows reported windows, remaining percent, and reset time in UTC" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "Codex 5h limit · 58% left · resets 2023-11-14 22:13 UTC\nCodex weekly limit · 0% left",
+        try codexUsageText(&buf, .{
+            .{ .used_percent = 42, .limit_window_seconds = 18000, .reset_at = 1700000000 },
+            .{ .used_percent = 100, .limit_window_seconds = 604800 },
+        }),
+    );
+    try std.testing.expectEqualStrings("Codex secondary limit · 100% left", try codexUsageText(&buf, .{ null, .{ .used_percent = 0 } }));
 }
 
 test "activity is optional and footer shows latest reported usage" {

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import subprocess
+import threading
 
 from mock_providers import Mock
 from test_interjections import Terminal, wait_for, screen
@@ -13,70 +14,116 @@ def test_model(tmp):
     tmp.mkdir()
     home = tmp / "home"
     home.mkdir()
-    first = Mock("responses", custom_run=True)
-    second = Mock("anthropic_messages")
+    release = threading.Event()
+
+    class GatedResponses(Mock):
+        def serve(self, handler, body):
+            assert release.wait(10), "first response never released"
+            super().serve(handler, body)
+
+    openai = GatedResponses("responses", custom_run=True)
+    deepseek = Mock("chat_completions")
     config = home / "config.toml"
-    config.write_text(f'# keep\nprovider = "anthropic"\neffort = "high"\n[openai]\nbase_url = "{first.url}"\n[anthropic]\nbase_url = "{second.url}"\n')
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "CODEX_")) and k not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
-    env.update(HOME=str(home), NIB_HOME=str(home), NIB_PROVIDER="anthropic", OPENAI_API_KEY=first.key, ANTHROPIC_API_KEY=second.key, TERM="xterm-256color")
+    config.write_text(f'# keep\nprovider = "deepseek"\neffort = "high" # keep effort comment\n[openai]\nbase_url = "{openai.url}"\n[deepseek]\nbase_url = "{deepseek.url}"\n')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "CODEX_")) and k not in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY")}
+    env.update(HOME=str(home), NIB_HOME=str(home), NIB_PROVIDER="deepseek", OPENAI_API_KEY=openai.key, DEEPSEEK_API_KEY=deepseek.key, TERM="xterm-256color")
     terminal = None
+
     def logs():
-        return [p for p in (home / "sessions").glob("*.jsonl") if not p.name.endswith(".calls.jsonl")]
-    def completed(count):
-        return sum('"role":"assistant"' in p.read_text() for p in logs()) >= count
+        return {p.stem for p in (home / "sessions").glob("*.jsonl") if not p.name.endswith(".calls.jsonl")}
+
+    def model_saved(model):
+        return f'model = "{model}"' in config.read_text()
+
     try:
         terminal = Terminal(tmp, env)
-        original = logs()[0].stem
+        original, = logs()
         terminal.send("/model\r")
         terminal.until(b"current")
         terminal.until(b"gpt-6.1-terra")
-        terminal.until(b"claude-sonnet-5-5")
+        terminal.until(b"deepseek-flash")
         terminal.send("\x15/model gpt-6.1-t")
         wait_for(lambda: "/model gpt-6.1-t" in "\n".join(screen(terminal.read(), 120, 32)), "model filter")
         terminal.send("\t\r")
         terminal.until(b"NIB_PROVIDER overrides at startup")
-        wait_for(lambda: 'model = "gpt-6.1-terra"' in config.read_text(), "saved model")
-        assert [p.stem for p in logs()] == [original]
+        wait_for(lambda: model_saved("gpt-6.1-terra"), "saved model")
+        assert logs() == {original}
+        assert config.read_text().startswith('# keep\nprovider = "openai"\n# keep effort comment\n')
+
         terminal.send("again first\r")
-        wait_for(lambda: completed(1), "first committed step")
+        wait_for(lambda: len(openai.requests) == 1, "gated first request")
+        terminal.send("/model deepseek/deepseek-flash\t\r")
+        terminal.wait_frame("Turn running · retry command when it ends")
+        assert logs() == {original}
+        assert 'provider = "openai"' in config.read_text()
+        terminal.send("\x15")
+        release.set()
         terminal.wait_turn("mock answer")
-        assert first.requests[-1][2]["model"] == "gpt-6.1-terra"
-        terminal.send("/model anthropic/claude-sonnet-5-5\t\r")
-        terminal.until(b"new session")
-        wait_for(lambda: len(logs()) == 2, "new session")
-        terminal.send("again second\r")
-        wait_for(lambda: completed(2), "second committed step")
+        first = openai.requests[-1][2]
+        assert first["model"] == "gpt-6.1-terra"
+        assert "effort" not in first.get("reasoning", {})
+
+        terminal.send("/model deepseek/deepseek-flash\t\r")
+        terminal.wait_frame("deepseek-flash · new session")
+        wait_for(lambda: len(logs()) == 2, "DeepSeek session")
+        terminal.send("/effort max\r")
+        terminal.wait_frame("effort: max")
+        terminal.send("again deepseek\r")
+        wait_for(lambda: len(deepseek.requests) == 1, "DeepSeek request")
         terminal.wait_turn("mock answer")
-        assert second.requests[-1][2]["model"] == "claude-sonnet-5-5"
-        assert len(first.requests) == 1
-        messages = second.requests[-1][2]["messages"]
-        assert "again first" not in json.dumps(messages)
-        text = config.read_text()
-        assert text.startswith('# keep\nprovider = "anthropic"\neffort = "high"\n')
-        assert 'model = "claude-sonnet-5-5"' in text
-        old = [json.loads(line) for line in (home / "sessions" / (original + ".jsonl")).read_text().splitlines()]
-        assert old[-1].get("model") == "gpt-6.1-terra"
-        resumed = subprocess.run([str(Path(__file__).resolve().parents[1] / "zig-out/bin/nib"), "ask", "--resume", original, "again resumed"], cwd=tmp, env={**env, "NIB_PROVIDER": "openai", "NIB_MODEL": "gpt-6.1-terra"}, capture_output=True, text=True, timeout=15)
+        deep = deepseek.requests[-1][2]
+        assert deep["model"] == "deepseek-flash"
+        assert deep["reasoning_effort"] == "max"
+        assert "again first" not in json.dumps(deep["messages"])
+
+        terminal.send("/model openai/gpt-6.1-sol\r")
+        terminal.wait_frame("openai · gpt-6.1-sol · new session")
+        wait_for(lambda: len(logs()) == 3, "OpenAI session")
+        retained = logs()
+        assert 'effort = ' not in config.read_text()
+        terminal.send("again before switch\r")
+        wait_for(lambda: len(openai.requests) == 2, "OpenAI request after DeepSeek")
+        terminal.wait_turn("mock answer")
+        before = openai.requests[-1][2]
+        assert before["model"] == "gpt-6.1-sol"
+        assert "effort" not in before.get("reasoning", {})
+        assert "again deepseek" not in json.dumps(before["input"])
+
+        terminal.send("/effort high\r")
+        terminal.wait_frame("effort: high")
+        terminal.send("/model openai/gpt-6.1-sol\r")
+        terminal.wait_frame("openai · gpt-6.1-sol · NIB_PROVIDER")
+        assert 'effort = "high"' in config.read_text()
+        terminal.send("/model gpt-6.1-terra\r")
+        terminal.wait_frame("openai · gpt-6.1-terra · NIB_PROVIDER")
+        assert logs() == retained
+        assert model_saved("gpt-6.1-terra")
+        assert 'effort = ' not in config.read_text()
+        terminal.send("again after switch\r")
+        wait_for(lambda: len(openai.requests) == 3, "same-service model switch request")
+        terminal.wait_turn("mock answer")
+        switched = openai.requests[-1][2]
+        assert switched["model"] == "gpt-6.1-terra"
+        assert "effort" not in switched.get("reasoning", {})
+        assert "again before switch" in json.dumps(switched["input"])
+        assert "again after switch" in json.dumps(switched["input"])
+        assert "mock answer" in json.dumps(switched["input"])
+        assert not any(item.get("type") == "reasoning" for item in switched["input"])
+
+        resumed = subprocess.run([str(Path(__file__).resolve().parents[1] / "zig-out/bin/nib"), "ask", "--resume", original, "again resumed"], cwd=tmp, env={**env, "NIB_PROVIDER": "openai", "NIB_MODEL": "gpt-6.1-sol"}, capture_output=True, text=True, timeout=15)
         assert resumed.returncode == 0, resumed.stderr
         assert "mock answer" in resumed.stdout
-        terminal.send("/model openai/gpt-6.1-sol\r")
-        terminal.until("openai · gpt-6.1-sol · new session".encode())
-        terminal.send("/resume " + original + "\r")
-        terminal.until(("resumed session " + original[:8]).encode())
-        terminal.send("again switched\r")
-        wait_for(lambda: len(first.requests) == 3, "cross-model resume request")
-        terminal.wait_turn("mock answer")
-        switched = first.requests[-1][2]
-        assert switched["model"] == "gpt-6.1-sol"
-        assert "again first" in json.dumps(switched["input"])
-        assert "again switched" in json.dumps(switched["input"])
-        assert not any(item.get("type") == "reasoning" for item in switched["input"])
-        assert not first.errors and not second.errors, (first.errors, second.errors)
+        request = openai.requests[-1][2]
+        assert request["model"] == "gpt-6.1-sol"
+        assert "again first" in json.dumps(request["input"])
+        assert not any(item.get("type") == "reasoning" for item in request["input"])
+        assert not openai.errors and not deepseek.errors, (openai.errors, deepseek.errors)
     finally:
+        release.set()
         if terminal:
             terminal.close()
-        first.close()
-        second.close()
+        openai.close()
+        deepseek.close()
 
 
 def test_resume_profile_status(tmp):
@@ -127,7 +174,7 @@ def test_resume_profile_status(tmp):
         system = mock.requests[-1][2]["instructions"].encode()
         assert system == header["messages"][0]["content"].encode()
         assert (header["family"], header["profile"]) == ("deepseek", "deepseek")
-        assert header["tuning"] == {"delivery": "tool", "validation": "none"}
+        assert header["tuning"] == {"delivery": "tool", "validation": "none", "continuation": "generic"}
         check_status(original, "deepseek-pro", None)
 
         target = "gpt-6.1-sol"

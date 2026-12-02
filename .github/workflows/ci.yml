@@ -18,7 +18,7 @@ jobs:
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - name: Test development and CI tooling
@@ -49,7 +49,7 @@ jobs:
       linux: ${{ steps.tests.outputs.linux }}
       macos: ${{ steps.tests.outputs.macos }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: tests
         run: python3 scripts/ci_matrix.py >> "$GITHUB_OUTPUT"
 
@@ -59,45 +59,63 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
           use-cache: true
       - run: zig build -Dcpu=baseline
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nib-ubuntu-latest
           path: zig-out/bin/nib
 
-  build-macos:
+  macos:
+    name: macOS build and tests
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.mode != 'metadata' }}
     timeout-minutes: 15
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
           use-cache: true
       - run: zig build -Dcpu=baseline
-      - uses: actions/upload-artifact@v4
+      - run: zig build test --summary all
+      - run: zig build test-bench-scheduler -Doptimize=ReleaseFast --summary all
+      - run: python3 tests/test_bench_scheduler.py
+
+  windows-cli:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.mode != 'metadata' }}
+    timeout-minutes: 15
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
         with:
-          name: nib-macos-latest
-          path: zig-out/bin/nib
+          version: 0.17.0
+          use-cache: true
+      - run: zig build -Dtarget=x86_64-windows-gnu -Doptimize=Debug
+      - run: python tests/test_windows_cli.py zig-out/bin/nib.exe
+      - run: python tests/test_windows_install_update.py zig-out/bin/nib.exe
+      - run: python -m pip install pywinpty==3.1.2 pyte==0.8.2
+      - run: python tests/test_windows_tui.py zig-out/bin/nib.exe --clipboard
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nib-windows-x64-preview
+          path: zig-out/bin/nib.exe
+          if-no-files-found: error
 
   unit:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.mode != 'metadata' }}
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
@@ -114,15 +132,16 @@ jobs:
       matrix: ${{ needs.list.outputs.linux }}
 
   e2e-macos:
-    needs: [list, build-macos]
+    needs: [list]
     uses: ./.github/workflows/e2e.yml
     with:
       os: macos-latest
       matrix: ${{ needs.list.outputs.macos }}
+      build: true
 
   gate:
     name: CI gate
-    needs: [plan, list, build-linux, build-macos, unit, e2e-linux, e2e-macos]
+    needs: [plan, list, build-linux, macos, windows-cli, unit, e2e-linux, e2e-macos]
     if: ${{ always() }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -134,18 +153,19 @@ jobs:
           MODE: ${{ needs.plan.outputs.mode }}
           LIST: ${{ needs.list.result }}
           BUILD_LINUX: ${{ needs.build-linux.result }}
-          BUILD_MACOS: ${{ needs.build-macos.result }}
+          MACOS: ${{ needs.macos.result }}
+          WINDOWS_CLI: ${{ needs.windows-cli.result }}
           UNIT: ${{ needs.unit.result }}
           E2E_LINUX: ${{ needs.e2e-linux.result }}
           E2E_MACOS: ${{ needs.e2e-macos.result }}
         run: |
-          echo "Plan=$PLAN mode=$MODE list=$LIST build-linux=$BUILD_LINUX build-macos=$BUILD_MACOS unit=$UNIT e2e-linux=$E2E_LINUX e2e-macos=$E2E_MACOS"
+          echo "Plan=$PLAN mode=$MODE list=$LIST build-linux=$BUILD_LINUX macos=$MACOS windows-cli=$WINDOWS_CLI unit=$UNIT e2e-linux=$E2E_LINUX e2e-macos=$E2E_MACOS"
           [[ $PLAN == success ]]
           case $MODE in
             metadata) expected=skipped ;;
             full) expected=success ;;
             *) exit 1 ;;
           esac
-          for result in "$LIST" "$BUILD_LINUX" "$BUILD_MACOS" "$UNIT" "$E2E_LINUX" "$E2E_MACOS"; do
+          for result in "$LIST" "$BUILD_LINUX" "$MACOS" "$WINDOWS_CLI" "$UNIT" "$E2E_LINUX" "$E2E_MACOS"; do
             [[ $result == "$expected" ]] || exit 1
           done

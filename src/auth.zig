@@ -150,7 +150,8 @@ pub fn services(a: std.mem.Allocator, io: std.Io, env: *const Env, home: []const
         const status = switch (state.source) {
             .codex => |l| blk: {
                 var buf: [64]u8 = undefined;
-                break :blk try std.fmt.allocPrint(a, "signed in · {s}", .{oauth.planLabel(&buf, l.plan)});
+                const status = if (l.source == .cli) "signed in via Codex CLI" else "signed in";
+                break :blk try std.fmt.allocPrint(a, "{s} · {s}", .{ status, oauth.planLabel(&buf, l.plan) });
             },
             .env => |name| name orelse "environment",
             .store => "key stored",
@@ -178,14 +179,14 @@ pub fn find(list: []const Service, id: []const u8) ?Service {
 }
 
 /// One line for /status; never contains a key.
-pub fn describe(a: std.mem.Allocator, io: std.Io, cfg: provider.Config) []const u8 {
-    return switch (current(a, io, cfg)) {
+pub fn describe(a: std.mem.Allocator, source: Source, id: provider.Id) []const u8 {
+    return switch (source) {
         .codex => |l| if (l.source == .nib) "ChatGPT login stored by nib" else "ChatGPT login from the Codex CLI",
         .env => |name| std.fmt.allocPrint(a, "key from {s}", .{name orelse "environment"}) catch "key from environment",
         .store => "key stored by nib",
         .key => "API key",
         .no_key => "no key needed",
-        .missing => if (cfg.provider == .codex) "not signed in" else "no key",
+        .missing => if (id == .codex) "not signed in" else "no key",
     };
 }
 
@@ -278,7 +279,7 @@ test "service status names sources and never keys" {
     try tmp.dir.createDirPath(testing.io, "codex");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "codex/auth.json", .data = "{\"tokens\":{\"access_token\":\"a\",\"account_id\":\"b\"}}" });
     const with_codex = try services(a, testing.io, &env, root);
-    try testing.expectEqualStrings("signed in · ChatGPT", with_codex[0].status);
+    try testing.expectEqualStrings("signed in via Codex CLI · ChatGPT", with_codex[0].status);
     try testing.expect(with_codex[0].signed_in and !with_codex[0].stored);
 }
 
@@ -315,10 +316,10 @@ test "describe names the credential source" {
     defer arena.deinit();
     const a = arena.allocator();
     var cfg: provider.Config = .{ .provider = .anthropic, .base_url = "", .api_key = "k", .model = "m", .key_source = .env, .api_key_env = "ANTHROPIC_API_KEY" };
-    try testing.expectEqualStrings("key from ANTHROPIC_API_KEY", describe(a, testing.io, cfg));
+    try testing.expectEqualStrings("key from ANTHROPIC_API_KEY", describe(a, current(a, testing.io, cfg), cfg.provider));
     cfg.key_source = .store;
-    try testing.expectEqualStrings("key stored by nib", describe(a, testing.io, cfg));
+    try testing.expectEqualStrings("key stored by nib", describe(a, current(a, testing.io, cfg), cfg.provider));
     cfg.key_source = .none;
     cfg.api_key = "";
-    try testing.expectEqualStrings("no key", describe(a, testing.io, cfg));
+    try testing.expectEqualStrings("no key", describe(a, current(a, testing.io, cfg), cfg.provider));
 }

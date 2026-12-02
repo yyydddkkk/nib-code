@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from mock_oauth import Issuer, jwt
@@ -296,8 +297,18 @@ def test_codex_browser_login(tmp):
     issuer = Issuer()
     port = free_port()
     log = tmp / "opened.log"
+    release_usage = threading.Event()
+
+    def account_usage():
+        release_usage.wait(10)
+        return {"rate_limit": {
+            "primary_window": {"used_percent": 42, "limit_window_seconds": 18000, "reset_at": 1700000000},
+            "secondary_window": {"used_percent": 100, "limit_window_seconds": 604800, "reset_at": 1700604800},
+        }}
+
+    mock = Mock("responses", codex=True, codex_usage=account_usage)
     env = base_env(home, NIB_AUTH_ISSUER=issuer.url, NIB_AUTH_PORT=str(port), DISPLAY=":0",
-                   PATH=f"{opener(tmp / 'bin', log)}:{os.environ['PATH']}")
+                   NIB_BASE_URL=mock.url + "/", PATH=f"{opener(tmp / 'bin', log)}:{os.environ['PATH']}")
     terminal = Terminal(tmp, env)
     try:
         terminal.send("/provider codex\r")
@@ -313,23 +324,47 @@ def test_codex_browser_login(tmp):
         assert 'provider = "codex"' in (home / "nib" / "config.toml").read_text()
         cli_file = home / "codex" / "auth.json"
         cli_file.parent.mkdir()
-        cli_auth = json.dumps({"tokens": {"access_token": "cli-test-token", "account_id": "acc-mock"}})
+        cli_auth = json.dumps({"tokens": {"access_token": "cli-test-token", "account_id": "cli-account"}})
         cli_file.write_text(cli_auth)
+        assert not mock.gets and not mock.requests
         terminal.send("/status\r")
         until_visible(terminal, "ChatGPT login stored by nib")
+        until_visible(terminal, "Codex usage · checking…")
+        terminal.send("/effort\r")
+        until_visible(terminal, "configured: default (model support varies)")
+        assert "Codex usage · checking…" in visible(terminal)
+        release_usage.set()
+        until_visible(terminal, "Codex 5h limit · 58% left · resets 2023-11-14 22:13 UTC")
+        until_visible(terminal, "Codex weekly limit · 0% left · resets 2023-11-21 22:13 UTC")
+        assert "Codex usage · checking…" not in visible(terminal)
+        assert store(home)["tokens"] == tokens
         terminal.send("/provider ")
         until_visible(terminal, "signed in · ChatGPT Plus · current")
         terminal.send("\x15/provider logout codex\r")
         until_visible(terminal, "Codex · signed out · Codex CLI login kept")
         assert "tokens" not in store(home) and cli_file.read_text() == cli_auth
+        mock.codex_usage = {"rate_limit": {"primary_window": None,
+                                           "secondary_window": {"used_percent": 80, "limit_window_seconds": 604800}}}
         terminal.send("/status\r")
         until_visible(terminal, "ChatGPT login from the Codex CLI")
+        until_visible(terminal, "Codex weekly limit · 20% left")
+        mock.codex_usage = None
+        terminal.send("/status\r")
+        until_visible(terminal, "Codex usage unavailable")
         terminal.send("/provider ")
-        until_visible(terminal, "signed in · ChatGPT · current")
-        assert b"cli-test-token" not in terminal.read()
+        until_visible(terminal, "signed in via Codex CLI · ChatGPT · current")
+        assert [path for path, _ in mock.gets] == ["/wham/usage"] * 3 and not mock.requests
+        for (_, headers), token, account in zip(mock.gets, [tokens["access_token"], "cli-test-token", "cli-test-token"],
+                                               ["acc-mock", "cli-account", "cli-account"]):
+            headers = {k.lower(): v for k, v in headers.items()}
+            assert headers["authorization"] == f"Bearer {token}" and headers["chatgpt-account-id"] == account
+            assert token.encode() not in terminal.read()
+        assert cli_file.read_text() == cli_auth
         cli_file.unlink()
     finally:
+        release_usage.set()
         terminal.close()
+        mock.close()
     # Esc while waiting cancels and frees the callback port.
     quiet = base_env(home, NIB_AUTH_ISSUER=issuer.url, NIB_AUTH_PORT=str(port), DISPLAY=":0",
                      PATH=f"{opener(tmp / 'quiet', tmp / 'quiet.log', silent=True)}:{os.environ['PATH']}")

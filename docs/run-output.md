@@ -24,6 +24,8 @@ Configure `[limits].run_output_bytes` or `NIB_RUN_OUTPUT_BYTES` (16384–1677721
 
 When a Run or background task message exceeds the display budget (or console capture exceeds 64 KiB), nib saves the full UTF-8 output (up to 16 MiB) under `$NIB_HOME/sessions/<session_id>.outputs/<content-hash>.txt` (directory `0700`, file `0600`) and appends `[full output: <path>]` (or `[full output (first 16 MiB): <path>]`) inside the display budget. Untruncated outputs write nothing. Models can inspect omitted sections directly with `tools.read` or `tools.grep` without re-running commands.
 
+`tools.read` returns a page. For an overwrite based on existing text, use `tools.edit` for a targeted change or read all pages from line 1. If `tools.write` changes a file whose current version was only partly read in the same Run, its result includes a `warning`. The write still succeeds, and the warning is not part of the file content.
+
 ## Capture limits
 
 `src/sandbox/console.zig` shares a 64 KiB display capture cap across the Run: fixed first 32 KiB plus rolling last 32 KiB, while spilling the full stream up to 16 MiB only once a Run exceeds 64 KiB so truncated Runs can save omitted middle bytes. Single huge calls and cumulative overflow share the display cap. UTF-8 trimming removes incomplete characters without extra body budget; JS tool returns remain unchanged.
@@ -41,7 +43,7 @@ Standalone nib js/TUI `/js` show sandbox head/tail with `[console output truncat
 
 ## Tool data and explicit limits
 
-read returns { text, next_offset }, preserving requested offset/limit lines (default 2000), separate next-page start or null at EOF, file cap 16 MiB + 1 byte (inclusive). bash `{ exit_code, output }` preserves output, errors above 16 MiB with redirection advice. Explicit bounds: grep text/context ≤500 bytes; grep/glob truncated marks count limits; fetch text ≤1 MiB with { url, status, content_type, text, truncated }, no notices mixed into text, downloads >5 MiB error.
+read returns { text, next_offset }, preserving requested offset/limit lines (default 2000) or the last `tail` lines (1..2000, not combined with offset/limit), separate next-page start or null at EOF, file cap 16 MiB + 1 byte (inclusive). bash `{ exit_code, output }` preserves output, errors above 16 MiB with redirection advice. Explicit bounds: grep text/context ≤500 bytes; grep/glob truncated marks count limits; fetch text ≤1 MiB with { url, status, content_type, text, truncated }, no notices mixed into text, downloads >5 MiB error. JSON responses cut by the 1 MiB text cap fail with a pagination error instead of returning partial JSON; other text keeps the prefix with `truncated: true`.
 
 Search fields/UTF-8 columns: [ADR 0012](adr/0012-search-and-fetch-tools.md).
 
@@ -67,6 +69,23 @@ Locks coordinate only cooperating file tools sharing NIB_HOME; bash/editors/exte
 
 Local regression needs no provider/key: build then python3 tests/test_files.py. Temporary NIB_HOME tests cover high-frequency multiprocess edits, aliases/symlinks, stale write/reread, paginated versions, permissions/hard links, cancelable lock waits, concurrent atomic-replacement reads.
 
+## Credential masking
+
+Before any display or capture truncation, nib replaces recognized credentials with `[REDACTED]` in console entries, Run results and rendered errors (including source excerpts), after-edit hook failure output, and background Bash/agent completion text. The same masked output reaches the model, TUI, `ask --json`, Session log, `tools.wait()` completion, and saved output files. Raw tool byte counts are unchanged; output limits and omission counts use the masked text.
+
+The matcher recognizes `ghp_`, `gho_`, `ghu_`, and `ghs_` with exactly 36 ASCII letters or digits, and `sk-proj-` and `sk-svcacct-` with at least 24 ASCII letters, digits, underscores or hyphens. Token boundaries are based on ASCII letters, digits, underscores, and hyphens. Generic `sk-` strings, `Bearer` headers, and `password=` assignments are not recognized by those forms alone.
+
+This is accidental-disclosure protection, not a security boundary. It does not rewrite source files, Run scripts, raw tool values and arguments, chat, diffs, images, Bash command summaries, user-written files, or earlier logs and artifacts. It cannot recover tokens clipped by a tool, split across console calls, or intentionally encoded. Opt-in [raw replay recordings](replay.md) may contain credentials; do not share them unreviewed.
+
+## Run completion summaries
+
+Foreground and automatic background Runs reserve display space for observed exceptions to an otherwise quiet completion:
+
+- For settled `tools.bash` calls, show up to four nonzero exits or timeouts in call order (`bash #1 exit 7`, `bash #2 timed out`) and count any remaining exceptions. The zero-based index counts all tools in the Run, as in interruption summaries. A successful JavaScript Run still reports `ok: true`; shell results are unchanged. Pending or superseded calls and separately delivered background Bash jobs do not count.
+- For a failed Run, a short, masked list shows confirmed file changes tracked from `tools.write` and `tools.edit`. A syntax error does not execute any tools. This list does not account for side effects from Bash, MCP, or other tools; rerunning executes from the beginning and may repeat prior effects.
+
+The summary is outside the clipped console/result body but shares its display budget. Full-output references and raw tool results are unchanged.
+
 ## Run execution budgets and cancellation
 
 After top-level fulfillment/rejection, drain in-flight/queued tools, remaining JS jobs, and continuation-created calls until no work remains. Any call failure leaves others running, not just agent failures. Preserve original top-level rejection despite later success/failure. `Promise.all` early rejection does not stop side effects; failed Runs may keep writing. Foreground agents still finish/count usage, with Esc available. Cross-Run background lifecycle: [tool-delegation.md](tool-delegation.md).
@@ -81,11 +100,21 @@ Indices are 0-based creation order across all Run tools, not per-tool/background
 
 Default 5-minute Run timeout accumulates QuickJS segments (initial script, jobs, result parse/resolve, serialization, error conversion), excluding tool/sleep waits, never resetting per await. It interrupts JS loops; bash/fetch/agent own deadlines. Check cancellation at ≤20 ms while waiting; Esc/SIGINT/SIGTERM remain effective with paused budgets.
 
+## Run working directory
+
+A JSON `run` call can provide `cwd` alongside `code`. A raw JavaScript `run` call can start with `// @cwd: "../feature worktree"` (a JSON string after the colon). The directory must exist; a relative `cwd` is resolved from the Session directory. An invalid directory fails before JavaScript runs.
+
+`read`, `edit`, `write`, `view`, `grep`, `glob`, and `bash` resolve relative paths from this directory for that Run only. Relative paths returned by search tools can be passed directly to the other tools in the same Run. Without `cwd`, tools use the Session directory as before. Changing the Run directory does not change project instructions, hook directories, or sandbox writable roots.
+
+`tools.bash({ command, cwd })` can override the directory for one command. A relative override is resolved from the Run directory, or from the Session directory if the Run did not specify one. Background Bash retains the resolved directory. Bash start records log it, and it is also used to match [superseded commands](tool-delegation.md#identical-commands-supersede-stale-execution).
+
 ## Bash execution deadlines
 
 Ordinary foreground/explicit-background bash without timeout_ms defaults to 1800000 ms (30 minutes). Automatic Run backgrounding changes delivery only, never deadlines. Cold-cache concurrent smoke tests hit the old 120-second limit on first zig build test; reruns still took 130 seconds. Increase 15-fold to agent’s 30-minute budget for cold builds/contention while bounding ordinary commands. This is budget policy, not guaranteed completion; known longer work needs explicit timeout_ms.
 
 Explicit positive timeout_ms applies from command start. Reject negatives; zero only with background:true, detached:true. Detached defaults zero for Session services. Timeout/stop/cancellation/Turn failure/Session exit clean groups; ordinary Turn cleanup waits for non-detached results, normal shell exits clean groups including nohup/& descendants; the call returns when the shell exits, draining output for at most 500 ms more, so daemons that left the group (setsid, services) keep running and cannot hold the call open. Output cap remains 16 MiB.
+
+A command timeout resolves to `{ timed_out: true, elapsed_ms, exit_code: null, output }`, including stdout and stderr captured before the process group was stopped. It does not fail the JS Run; the script can inspect the result and decide what to do. An explicit background command delivers the same result with a failed completion (`ok: false`) and `timed_out` task status. Cancellation and whole-Run timeouts are unchanged. The usual output display limits apply to what is shown, and output redirected by the command is not read back.
 
 ## Delays and polling within Runs
 
@@ -117,20 +146,26 @@ Normal Run completion drains scheduled sleep even without await; it is not cross
 
 Model Runs exceeding `[limits].run_background_after_ms` (default 10000) while waiting for tools/sleep automatically move wholesale to background with Session r1… ids. Current Steps receive explicit registration notices: captured output retained, final messages automatic; models can continue useful work without ps/log cat/tail/sleep/empty Runs/timeout reruns or premature redirected-log reads. Capture tests directly unless exceeding 16 MiB. Registration does not mean execution success. Continuous JS is not moved midway and retains JS budgets; waits/main-thread polling are about 20 ms.
 
-Keep original Sandbox/Promises/arguments/results: const r = await tools.bash(...); if (r.exit_code) ... still receives full `{ exit_code, output }`, never ids. Drain, budgets, deadlines, capture stay unchanged. Capture pre/post-threshold console together, displayed once in final results; early notices contain no partial console.
+Keep original Sandbox/Promises/arguments/results: `await tools.bash(...)` receives its normal command result (including a structured timeout), never an automatic Run ID. Drain, budgets, deadlines, capture stay unchanged. Capture pre/post-threshold console together, displayed once in final results; early notices contain no partial console.
 
 Background Runs own cancellation, llm limits, changes, timing, recording buffers; Session agent/background-bash concurrency, ids, observations, usage stay shared. At most 8 automatic Runs independently of 8 background bash; at capacity new Runs wait foreground without failure/background queuing. Each Sandbox still executes ≤8 tools. Backgrounding consumes no extra Step; subsequent model requests consume Steps normally.
 
-On completion use `session/output.zig`’s formatter within budget, inserting user text [background run rN finished] plus full formatted output through Inbox; prefix is an unbudgeted envelope. Notice/final output each display once. Without independent work, models immediately end the Step with a very short tool-free reply, never console.log simulation. Successful empty Runs without output/actual host calls also wait; pure-JS output continues. Retain replies with `waiting:true`, display notices rather than final answers, and wait locally without requests; results trigger next Steps. Applies to ordinary background tasks too, not detached bash. Waiting accepts cancellation/interjections. Under `delivery = tool` (DeepSeek) the model waits with `await tools.wait()` instead and these results ride on tool messages; see below. Step-limit cleanup waits for delivery without more requests. Esc/SIGINT/SIGTERM, Turn failure, Session exit/switch cancel/join Runs/tools, cleaning bash groups; SIGKILL cannot clean up. tools.stop({id:"r1",reason:"Tests failed; inputs need changes"}) can stop another background Run, still delivering cancellation, never itself. No file/shell rollback.
+On completion, `session/output.zig` formats the Run result within budget and queues it in the Inbox with an unbudgeted `[background run rN finished]` header. Under `delivery = user`, unclaimed results are inserted as user messages. The registration notice and result each display once. Step-limit cleanup waits for delivery without more requests. Esc/SIGINT/SIGTERM, Turn failure, Session exit/switch cancel/join Runs/tools, cleaning bash groups; SIGKILL cannot clean up. tools.stop({id:"r1",reason:"Tests failed; inputs need changes"}) can stop another background Run, still delivering cancellation, never itself. No file/shell rollback.
+
+### Waiting for background results
+
+In root and forked Sessions, use `await tools.wait(['b1'])` to wait for a specific task in the same Turn, or `await tools.wait()` to wait for every pending non-detached task except the calling Run. This works with either delivery mode. It returns `{ ok:true, results:[{ id, kind, ok, output }], not_pending?:[id] }`. A result already queued can be claimed immediately; unknown or already delivered IDs go to `not_pending`. The `output` is the result text without its header line.
+
+Claimed results are not delivered again. Each still gets a `background` event, and the delivery is logged with the consuming Run (or its eventual delivery if it had already moved to the background). A Run blocked in `wait` is never automatically moved to the background, and `wait` ends with the Run on cancellation.
+
+A tool-free reply is a fallback and is how ordinary child Sessions wait. A successful empty Run with no output or host calls also triggers this fallback. If a non-detached result is pending, the Session stores the reply with `waiting:true`, displays a notice rather than a final answer, and waits locally for results or a user interjection before the next request.
 
 ### Delivery `tool`
 
-DeepSeek drops all earlier `reasoning_content` whenever a new user message appears, so the DeepSeek Profile uses the `delivery = tool` [tuning](adr/0026-tuning.md) (`NIB_TUNE=delivery=user|tool`; resolved per Session, logged in the header, never changes mid-Session; `user` is every other family and keeps the behavior above byte for byte).
+DeepSeek drops all earlier `reasoning_content` whenever a new user message appears, so the DeepSeek Profile uses the `delivery = tool` [tuning](adr/0026-tuning.md). Other families default to `delivery = user`. `NIB_TUNE=delivery=user|tool` overrides the mode when starting a Session; the choice is logged in the header and never changes mid-Session.
 
-- Completed background results (same `[background … finished]` text and size limits as the user message) and user messages enqueued mid-Turn (header `[user message]`) are not inserted as user messages. After the Step's Runs finish, queued items are appended, in arrival order after the Run's own output, to the content of that Step's last tool message, so the next request carries them without a new user message. The same Step commit records the original Run output and the background deliveries. Background events and the provider message roles are unchanged.
+- Unclaimed background results (same `[background … finished]` text and size limits as the user message) and user messages enqueued mid-Turn (header `[user message]`) are not inserted as user messages. After the Step's Runs finish, queued items are appended, in arrival order after the Run's own output, to the content of that Step's last tool message, so the next request carries them without a new user message. The same Step commit records the original Run output and the background deliveries. Background events and the provider message roles are unchanged.
 - The Turn's first Step is unchanged: interjections queued before the Turn starts are still user messages.
-- `tools.wait(ids?)` is the way to wait with no independent work: it resolves when the named background tasks (default: every pending non-detached task except the calling Run) finished, returning `{ ok:true, results:[{ id, kind, ok, output }], not_pending?:[id] }`. `output` is the result text without its header line; ids that are unknown or already delivered land in `not_pending`. Results returned here are marked delivered and never delivered again; each gets its `background` event, and the delivery is logged with the Run that consumed it (with the Run’s eventual delivery if it had already moved to the background). A Run blocked in `wait` is never auto-backgrounded, and `wait` ends with the Run on cancellation. The tool exists only under `delivery = tool` in root and forked Sessions. Ordinary children can still fold results into later Run output while working and fall back to a tool-free reply to wait.
-- Registration notices and the `Writing scripts` bullet use the same delivery and idle guidance as the Session's selected mode. Tool descriptions give contracts rather than repeating the idle guidance.
 - Fallback: a reply without a tool call (or a Step whose Runs were all empty) while results are pending keeps the `user` behavior: the Session waits locally and inserts a normal user message. An interjection that arrives when the reply has no tool call becomes a normal user message in the same way (or the next Turn).
 - After a resume, a folded result appears inside the tool message it rode on rather than as a separate transcript entry.
 
@@ -154,9 +189,11 @@ A failed configured `after_edit` hook adds `{"hook":{"command":"...","exit_code"
 
 The model can call `rerun({base: "12:0", edits: [{old_text: "...", new_text: "..."}]})`.
 A completed script failure includes its Session-scoped source reference: the 1-based
-assistant Step ordinal and 0-based Run index, as in replay. Each edit must have
-nonempty `old_text` matching exactly once; edits apply in order to a copy. Empty,
-missing or ambiguous edits execute nothing. Successful, pending, unknown and foreign
+assistant Step ordinal and 0-based Run index, as in replay. A `rerun` keeps the original Run's resolved `cwd`, even after Session resume. Each edit must have
+nonempty `old_text` matching exactly once. Each edit searches the copy left by the
+previous edits. Rejected edits report their 1-based index in the submitted order
+without echoing `old_text`, and execute nothing. Syntax errors can include a
+bounded source-line excerpt with a caret when the column can be mapped accurately. Successful, pending, unknown and foreign
 sources are rejected. Older logs without explicit source/terminal metadata cannot
 provide bases.
 

@@ -17,6 +17,7 @@ import time
 import unittest
 
 from background_assertions import stop_result
+from redaction_fixtures import SYNTHETIC_TOKEN, assert_no_token
 
 import mock_agent
 from background_assertions import assert_background_bytes, root_records
@@ -245,6 +246,8 @@ class Mock(ThreadingHTTPServer):
                 for command in commands) + "; results"
         if self.case == "child_bash":
             return "await tools.agent({prompt:'child:bash'})"
+        if self.case == "agent-redaction":
+            return "await tools.agent({prompt:'child:redaction',background:true})"
         if self.case == "run_failure":
             return "await " + bash(self.waiting_command()) + "; throw new Error('launching Run failed')"
         if self.case == "limit":
@@ -255,8 +258,8 @@ class Mock(ThreadingHTTPServer):
             return "try { await " + bash("sudo true") + " } catch(e) { e.message }"
         if self.case == "timeout":
             program = ("import os,time,pathlib; pathlib.Path('worker.started').write_text(str(os.getpid())); "
-                       "time.sleep(30)")
-            return "await " + bash(shlex.join([sys.executable, "-c", program]), timeout_ms=500)
+                       "print(pathlib.Path('fixture.txt').read_text(), flush=True); time.sleep(30); print('after-timeout')")
+            return "await " + bash(shlex.join([sys.executable, "-c", program]), cwd="nested", timeout_ms=500)
         if self.case == "nonzero":
             return "await " + bash("echo failed; exit 7")
         if self.case == "inherited_pipe":
@@ -265,9 +268,15 @@ class Mock(ThreadingHTTPServer):
             command = (shlex.join([sys.executable, "-c", program]) +
                        " & while [ ! -f worker.started ]; do sleep .01; done; echo started; exit 7")
             return "await " + bash(command, timeout_ms=2000)
+        if self.case == "status_batch":
+            return "; ".join("await " + bash(command, timeout_ms=timeout) for command, timeout in [
+                ("echo 'failed command'; cat long.txt; echo success-tail", 5000),
+                ("echo nonzero-output; exit 7", 5000),
+                ("echo timeout-partial; sleep 30", 500),
+            ])
         if self.case == "long":
             return "await " + bash(shlex.join([sys.executable, "-c",
-                                              'print("head:" + "中文🙂" * 10000 + ":tail")']))
+                                              'import pathlib; print("head: " + pathlib.Path("fixture.txt").read_text() + " " + "中文🙂" * 10000 + ":tail")']))
         if self.case == "cancel":
             program = ("import os,time,pathlib; pathlib.Path('worker.started').write_text(str(os.getpid())); "
                        "time.sleep(30)")
@@ -309,6 +318,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif prompt == "child:one":
             self.server.child_gate.wait(15)
             text = "child complete"
+        elif prompt == "child:redaction":
+            text = "agent head: " + SYNTHETIC_TOKEN + " " + "a" * 20000 + " agent tail"
         elif prompt == "child:bash":
             if step == 0:
                 code, text = "await " + bash("echo child-bash-done"), "child started"
@@ -419,7 +430,7 @@ class BackgroundBashTests:
         (self.cwd / (name + ".release")).touch()
 
     def completion(self, messages, id="b1"):
-        return next(m for m in messages if content(m).startswith(f"[background bash {id} finished]\n"))
+        return next(m for m in messages if content(m).startswith(f"[background bash {id} finished · "))
 
     def log(self, events):
         return records(self.home / "sessions" / (events[0]["start"]["session_id"] + ".jsonl"))
@@ -457,7 +468,7 @@ class BackgroundBashTests:
         return json.loads(content(message).removeprefix("result: "))
 
     def completions(self, messages, id="b1"):
-        return [m for m in messages if content(m).startswith(f"[background bash {id} finished]\n")]
+        return [m for m in messages if content(m).startswith(f"[background bash {id} finished · ")]
 
     def test_detached_survives_turn_and_stop_joins_only_target_process_group(self):
         mock = self.mock("detached_stop")
@@ -596,7 +607,7 @@ class BackgroundBashTests:
         terminal.send("initial\r")
         wait_for(lambda: len(mock.observed()) == 2)
         pids = self.marked_pids()
-        terminal.until(b"b1 bash")
+        wait_for(lambda: any(f"b1 {shlex.quote(sys.executable)[:32]}" in row for row in screen(terminal.read(), 120, 32)))
         mock.model_gate.set()
         self.wait_final(terminal, "initial complete")
         self.assertTrue(all(alive(pid) for pid in pids))
@@ -721,13 +732,8 @@ class BackgroundBashTests:
         terminal = self.detached_terminal()
         wait_for(lambda: len(mock.observed()) == 2)
         pids = self.marked_pids()
-        terminal.until(b"b2 bash")
-
-        def detached_tree_visible():
-            screen = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", terminal.read())
-            return re.search(rb"b2 bash[^\n]*detached", screen)
-
-        wait_for(detached_tree_visible)
+        wait_for(lambda: any(f"b2 {shlex.quote(sys.executable)[:32]}" in row and " · detached" in row
+                             for row in screen(terminal.read(), 120, 32)))
         mock.model_gate.set()
         self.wait_final(terminal, "initial complete")
         self.assertEqual(self.last_run_value(), {"id": "b2"})
@@ -736,7 +742,7 @@ class BackgroundBashTests:
         pids += self.marked_pids("other")
         self.assertEqual(self.last_run_value(), {"id": "b3"})
         self.assertTrue(all(alive(pid) for pid in pids))
-        terminal.until(b"b3 bash")
+        wait_for(lambda: any(f"b3 {shlex.quote(sys.executable)[:32]}" in row for row in screen(terminal.read(), 120, 32)))
         terminal.send("stop counters\r")
         self.wait_final(terminal, "stop counters complete")
         self.assertEqual(self.last_run_value(), [stop_result("b2", True),
@@ -959,7 +965,20 @@ class BackgroundBashTests:
         self.completion(mock.requests[-1]["messages"])
         self.assertEqual(events[-1]["end"]["text"], "complete")
 
+    def test_background_agent_redacts_completion_and_artifact(self):
+        mock = self.mock("agent-redaction")
+        events = self.finish(self.start())
+        requests = mock.observed()
+        message = next(content(m) for m in requests[-1]["messages"]
+                       if content(m).startswith("[background agent a1 finished]\n"))
+        self.assertIn("agent head: [REDACTED]", message)
+        saved = Path(re.search(r"\[full output: ([^\]]+)\]", message)[1]).read_text()
+        self.assertTrue(saved.startswith("agent head: [REDACTED]"))
+        self.assertIn("agent tail", saved)
+        assert_no_token(self, saved, json.dumps(events), json.dumps(self.log(events)), json.dumps(requests))
+
     def test_large_output_is_bounded(self):
+        (self.cwd / "fixture.txt").write_text(SYNTHETIC_TOKEN)
         mock = self.mock("long")
         events = self.finish(self.start())
         message = self.completion(mock.observed()[-1]["messages"])
@@ -974,9 +993,29 @@ class BackgroundBashTests:
         saved_match = re.search(r"\[full output: ([^\]]+)\]", content(message))
         self.assertIsNotNone(saved_match, content(message)[-240:])
         saved_text = Path(saved_match.group(1)).read_text()
-        self.assertTrue(saved_text.startswith("exit_code: 0\n\nhead:"))
+        self.assertTrue(saved_text.startswith("exit_code: 0\n\nhead: [REDACTED]"))
+        self.assertIn("head: [REDACTED]", content(message))
+        assert_no_token(self, saved_text, json.dumps(events), json.dumps(self.log(events)), json.dumps(mock.requests))
         self.assertIn(":tail", saved_text)
         self.assertGreater(len(saved_text.encode("utf-8")), 16 * 1024)
+
+    def test_each_completion_leads_with_its_process_status(self):
+        (self.cwd / "long.txt").write_text("log line\n" * 4000)
+        mock = self.mock("status_batch")
+        self.finish(self.start())
+        messages = mock.observed()[-1]["messages"]
+        for id, status, marker in [("b1", "exit 0", "failed command"),
+                                   ("b2", "exit 7", "nonzero-output"),
+                                   ("b3", "timed out", "timeout-partial")]:
+            text = content(self.completion(messages, id))
+            heading, body = text.split("\n", 1)
+            self.assertRegex(heading, rf"^\[background bash {id} finished · {status} · \d+ ms\]$")
+            self.assertIn(marker, body)
+            self.assertLessEqual(len(text.encode()), 16 * 1024)
+            if id == "b1":
+                self.assertIn("bytes omitted", body)
+                self.assertIn("success-tail", body)
+                self.assertIn("[full output:", body)
 
     def test_nonzero_exit_is_result(self):
         mock = self.mock("nonzero")
@@ -996,12 +1035,21 @@ class BackgroundBashTests:
 
     def test_timeout_is_delivered_and_process_group_stops(self):
         mock = self.mock("timeout")
+        nested = self.cwd / "nested"
+        nested.mkdir()
+        (nested / "fixture.txt").write_text("before-timeout: " + SYNTHETIC_TOKEN)
         events = self.finish(self.start())
         result = json.loads(content(self.completion(mock.observed()[-1]["messages"])).split("\n", 1)[1])
-        self.assertRegex(result["error"].lower(), "timed.out|timeout")
+        self.assertIs(result["timed_out"], True)
+        self.assertIsNone(result["exit_code"])
+        self.assertGreaterEqual(result["elapsed_ms"], 500)
+        self.assertEqual(result["output"], "before-timeout: [REDACTED]\n")
+        assert_no_token(self, json.dumps(events), json.dumps(self.log(events)), json.dumps(mock.requests))
         self.assertFalse(next(e["background"]["ok"] for e in events
                               if e.get("background", {}).get("state") == "finished"))
-        pid = int((self.cwd / "worker.started").read_text())
+        self.assertIn("timed_out", [e["progress"]["state"] for e in events
+                                    if e.get("progress", {}).get("id") == "b1"])
+        pid = int((nested / "worker.started").read_text())
         wait_for(lambda: not alive(pid))
 
     def test_policy_rejection_does_not_start_background_job(self):
@@ -1194,7 +1242,7 @@ class BackgroundBashTests:
         messages = mock.observed()[-1]["messages"]
         self.completion(messages, "b3")
         self.assertTrue(any(content(m).startswith("[background agent a5 finished]\n") for m in messages))
-        self.assertFalse(any(content(m).startswith(f"[background {kind} {id} finished]\n")
+        self.assertFalse(any(content(m).startswith(f"[background {kind} {id} finished")
                              for m in messages for id in lost for kind in ("agent", "bash")))
 
     def test_killed_parent_resumes_max_ids_including_foreground_calls(self):
@@ -1296,7 +1344,7 @@ class BackgroundBashTests:
         self.assertIn(("b1", "lost"), [(e["id"], e["state"]) for e in lifecycle])
         self.assertIn(("b2", "started"), [(e["id"], e["state"]) for e in lifecycle])
         self.assertIn(("b2", "finished"), [(e["id"], e["state"]) for e in lifecycle])
-        self.assertFalse(any(content(m).startswith("[background bash b1 finished]")
+        self.assertFalse(any(content(m).startswith("[background bash b1 finished · ")
                              for r in mock.observed() for m in r["messages"]))
         log = self.log(events)
         summary = events[-1]["end"]
@@ -1350,11 +1398,11 @@ class ChatTests(BackgroundBashTests, unittest.TestCase):
         wait_for(lambda: not alive(int((self.cwd / "worker.started").read_text())))
         mock.model_gate.set()
         request = wait_for(lambda: next((r for r in mock.observed()
-                                         if any(content(m).startswith("[background bash b1 finished]")
+                                         if any(content(m).startswith("[background bash b1 finished · ")
                                                 for m in r["messages"])), None))
         users = [content(m) for m in request["messages"] if m.get("role") == "user"]
         self.assertEqual(users[0:2], ["initial", "while waiting"])
-        self.assertTrue(users[2].startswith("[background bash b1 finished]\n"), users)
+        self.assertTrue(users[2].startswith("[background bash b1 finished · "), users)
         wait_for(lambda: history(self.home)[-1].get("content") == "complete")
         self.assert_accounting(mock)
 

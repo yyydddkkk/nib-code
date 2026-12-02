@@ -67,6 +67,7 @@ fn parseOptions(args: []const []const u8) !Options {
 
 const Run = struct {
     source_reference: bool = false,
+    completion_summary: ?[]const u8 = null,
     key: Key,
     code: []const u8,
     expected: ?[]const u8,
@@ -114,6 +115,7 @@ fn applyCompletion(runs: []Run, id: ?[]const u8, completion: RunCompletion) void
             if (!std.mem.eql(u8, expected_id, actual_id)) return;
         };
         item.expected = completion.output;
+        item.completion_summary = completion.completion_summary;
         item.remaining_steps = null;
         item.source_reference = completion.source_reference orelse item.source_reference;
         return;
@@ -230,11 +232,13 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
                     }
                 }
                 var remaining_steps: ?usize = null;
+                var completion_summary: ?[]const u8 = null;
                 var background_id: ?[]const u8 = null;
                 if (record.object.get("run_results")) |results| {
                     if (results != .null) for (try array(results)) |result| {
                         if (std.mem.eql(u8, id, try string(try field(result, "tool_call_id")))) {
                             background_id = try optionalString(result, "background_id");
+                            completion_summary = try optionalString(result, "completion_summary");
                             if (background_id != null) {
                                 expected = null;
                             } else if (try optionalString(result, "output")) |own| {
@@ -256,7 +260,7 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
                 for (sources.items) |source| if (source.step == step and source.run == index) {
                     source_reference = source.failed;
                 };
-                try runs.append(a, .{ .source_reference = source_reference, .key = .{ .step = step, .run = index }, .code = code.?, .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id });
+                try runs.append(a, .{ .source_reference = source_reference, .completion_summary = completion_summary, .key = .{ .step = step, .run = index }, .code = code.?, .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id });
             }
         }
         if (deliveries) |value| if (value != .null) {
@@ -275,6 +279,7 @@ const Recording = struct {
     key: Key,
     start_ms_epoch: i64,
     run_output_bytes: usize = output.max_bytes,
+    output_policy: @import("sandbox/redaction.zig").Policy = .legacy,
     entries: std.ArrayList(core.Entry) = .empty,
     end: ?End = null,
     incomplete: bool = false,
@@ -305,6 +310,10 @@ fn loadCalls(a: Allocator, data: []const u8) ![]Recording {
             if (meta.object.get("run_output_bytes")) |limit| {
                 r.run_output_bytes = try natural(limit);
                 if (r.run_output_bytes < 16384 or r.run_output_bytes > 16777216) return error.InvalidReplayLog;
+            }
+            if (meta.object.get("output_policy")) |version| {
+                const number = std.math.cast(u8, try natural(version)) orelse return error.InvalidReplayLog;
+                r.output_policy = std.enums.fromInt(@TypeOf(r.output_policy), number) orelse return error.InvalidReplayLog;
             }
             if (meta.object.get("incomplete")) |incomplete| {
                 if (incomplete != .bool) return error.InvalidReplayLog;
@@ -371,21 +380,46 @@ const Report = struct {
     end: ?End = null,
 };
 
-fn replayOne(a: Allocator, io: std.Io, original: Run, recording: Recording, script: ?[]const u8, outputs_dir: ?[]const u8) !Report {
-    const evaluated = try core.executeSession(a, io, script orelse original.code, recording.entries.items, recording.start_ms_epoch, recording.end orelse .ok, script != null, original.child);
-    defer evaluated.deinit(a);
+fn replayOutput(a: Allocator, io: std.Io, original: Run, outcome: @import("sandbox.zig").Outcome, limit: usize, outputs_dir: ?[]const u8) ![]const u8 {
     const expect_saved = if (original.expected) |exp| std.mem.indexOf(u8, exp, "[full output") != null else false;
     const save: ?output.Save = if (expect_saved) if (outputs_dir) |dir| .{ .io = io, .dir = dir, .write = false } else null else null;
-    const formatted = try output.formatSaved(a, evaluated.outcome, recording.run_output_bytes, save);
+    const formatted = try output.formatCompletion(a, outcome, limit, save, original.completion_summary);
     const referenced = if (original.source_reference) try std.fmt.allocPrint(a, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, original.key.step, original.key.run }) else formatted;
-    const text = try output.stepLimitOutput(a, referenced, original.remaining_steps);
+    return output.stepLimitOutput(a, referenced, original.remaining_steps);
+}
+
+fn replayOne(a: Allocator, io: std.Io, original: Run, recording: Recording, script: ?[]const u8, outputs_dir: ?[]const u8) !Report {
+    const end = recording.end orelse .ok;
+    const redaction = @import("sandbox/redaction.zig");
+    const evaluated = try core.executeSession(a, io, script orelse original.code, recording.entries.items, recording.start_ms_epoch, end, script != null, original.child, if (recording.output_policy == .legacy or script != null) .current else recording.output_policy);
+    defer evaluated.deinit(a);
+    var rendered = original;
+    if (script != null) rendered.completion_summary = null;
+    const text = try replayOutput(a, io, rendered, evaluated.outcome, recording.run_output_bytes, outputs_dir);
     const incomplete = recording.incomplete or evaluated.incomplete or original.expected == null;
-    const determined = script == null and !incomplete and recording.end != .timeout and recording.end != .cancelled;
-    const equal = if (original.expected) |expected| std.mem.eql(u8, expected, text) else false;
+    const determined = script == null and !incomplete and end != .timeout and end != .cancelled;
+    const equal = if (!determined or evaluated.divergence != null) false else switch (recording.output_policy) {
+        .credentials_v1, .diagnostics_v2 => std.mem.eql(u8, original.expected.?, text),
+        .legacy => blk: {
+            // Keep the historic byte comparison private, including its pre-redaction truncation.
+            var arena: std.heap.ArenaAllocator = .init(a);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const legacy = try core.executeSession(scratch, io, original.code, recording.entries.items, recording.start_ms_epoch, end, false, original.child, .legacy);
+            const raw = try replayOutput(scratch, io, original, legacy.outcome, recording.run_output_bytes, outputs_dir);
+            break :blk std.mem.eql(u8, original.expected.?, raw);
+        },
+    };
+    const divergence: ?[]const u8 = if (evaluated.divergence) |d|
+        (try redaction.mask(a, d, .rendered)) orelse try a.dupe(u8, d)
+    else if (determined and !equal)
+        "output differs"
+    else
+        null;
     return .{
         .run = try std.fmt.allocPrint(a, "{d}:{d}", .{ original.key.step, original.key.run }),
-        .match = if (determined) evaluated.divergence == null and equal else null,
-        .divergence = if (evaluated.divergence) |d| try a.dupe(u8, d) else if (determined and !equal) try std.fmt.allocPrint(a, "output differs: expected={f}; actual={f}", .{ std.json.fmt(original.expected.?, .{}), std.json.fmt(text, .{}) }) else null,
+        .match = if (determined) equal else null,
+        .divergence = divergence,
         .incomplete = incomplete,
         .uses_time = evaluated.uses_time,
         .uses_random = evaluated.uses_random,

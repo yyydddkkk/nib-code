@@ -4,6 +4,7 @@ from mock_http import ThreadingHTTPServer
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import signal
@@ -15,6 +16,7 @@ import time
 import unittest
 
 from mock_agent import reply
+from redaction_fixtures import SYNTHETIC_TOKEN, assert_no_token
 from test_agent import alive
 from test_agent_reuse import system
 from test_interjections import Terminal
@@ -91,6 +93,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if index == 0:
                 code = {"base": "1:0", "edits": [
                     {"old_text": "await tools.sleep(200); throw new Error('late-failure🙂')", "new_text": "'repaired'"}]}
+        elif case in ("summary-changes", "summary-bash"):
+            if index == 0:
+                noisy = "console.log('noise'.repeat(8000)); "
+                if case == "summary-changes":
+                    code = ('await tools.write({path:"confirmed.txt", content:"applied"}); '
+                            'await tools.sleep(200); ' + noisy
+                            + 'await tools.edit({path:"fixture.txt", old_text:"absent", new_text:"unexpected"})')
+                else:
+                    code = ('await tools.sleep(0); '
+                            'const [passed, failed, late] = await Promise.all([tools.bash({command:"exit 0"}), '
+                            'tools.bash({command:"exit 7"}), tools.bash({command:"sleep 5", timeout_ms:500})]); '
+                            'if (passed.exit_code !== 0 || failed.exit_code !== 7 || !late.timed_out) throw Error("bad result"); '
+                            + noisy)
+            elif index == 1:
+                code = "await tools.wait(['r1'])"
         elif case in ("fold-failure", "wait-failure"):
             if index == 0:
                 code = "await tools.sleep(200); throw new Error('late-failure🙂')"
@@ -102,11 +119,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     code = "await tools.wait(['r1'])"
         elif case == "done":
             pass
-        elif case == "wait-unavailable":
+        elif case.startswith("bash-metadata-"):
             if index == 0:
-                code = "({exposed: 'wait' in tools, type: typeof tools.wait})"
+                mode = case.removeprefix("bash-metadata-")
+                command = "cat fixture.txt; " + ("sleep 20" if mode == "timeout" else f"exit {mode}")
+                opts = dict(command=command, background=True, timeout_ms=1000 if mode == "timeout" else 15000)
+                code = ("const {id} = await tools.bash(" + json.dumps(opts) + "); "
+                        "const {results} = await tools.wait([id]); const {kind, ok, bash, output} = results[0]; "
+                        "await tools.write({path:'wait-result.json',content:JSON.stringify({kind,ok,bash,output})}); "
+                        "await tools.wait([id])")
+        elif case.startswith("user-wait-"):
+            if index == 0:
+                status = int(case.removeprefix("user-wait-"))
+                command = ("while [ ! -e release-worker ]; do sleep .02; done; sleep .2; "
+                           f"printf complete > artifact; cat fixture.txt; exit {status}")
+                code = "await tools.bash(" + json.dumps(dict(command=command, background=True)) + ")"
+            elif index == 1:
+                code = "await tools.write({path:'expected',content:'complete'})"
+            elif index == 2:
+                code = ("await tools.write({path:'release-worker',content:''}); "
+                        "await tools.wait(['b1'])")
+            elif index == 3:
+                code = "await tools.bash({command:'cmp expected artifact && printf verified'})"
+        elif case == "scoped-overlap":
+            if index == 0:
+                code = {"cwd": "scoped", "code": (
+                    "await tools.sleep(250); "
+                    "await tools.write({path:'late.txt',content:'scoped'}); "
+                    "const r = await tools.bash({command:'cat late.txt'}); "
+                    "if (r.exit_code || r.output !== 'scoped') throw Error(JSON.stringify(r)); "
+                    "await tools.bash({background:true,command:'while [ ! -e ../ready ]; do sleep .02; done; cat late.txt > bash.txt'});")}
+            elif index == 1:
+                code = "await tools.write({path:'ready',content:'unscoped'})"
         elif case == "resume":
             code = "await tools.sleep(150); 'resumed-result'" if index == 0 else None
+        elif case in ("single-pending", "single-pending-slow", "two-pending"):
+            if index == 0:
+                code = {
+                    "single-pending": "const r = await tools.bash({command: 'sleep 0.08'}); r.exit_code",
+                    "single-pending-slow": "const r = await tools.bash({command: 'sleep 0.3'}); r.exit_code",
+                    "two-pending": "const rs = await Promise.all([tools.bash({command:'sleep 0.4'}), tools.bash({command:'sleep 0.4'})]); rs.map(r => r.exit_code)",
+                }[case]
         elif index == 0:
             if case in ("wait", "empty-wait", "stop-reason"):
                 script = ("import sys, urllib.request; print('stdout-before', flush=True); "
@@ -114,7 +167,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           "print('stderr-after', file=sys.stderr)")
                 code = "await tools.bash(" + json.dumps({"command": shlex.join([sys.executable, "-c", script])}) + ")"
             elif case == "timeout":
-                code = "await tools.bash(" + json.dumps({"command": "echo $$ > worker.pid; sleep 30", "timeout_ms": 500}) + ")"
+                code = ("const r = await tools.bash({command: 'echo $$ > worker.pid; echo before; sleep 30; echo after', "
+                        "timeout_ms: 500}); if (!r.timed_out || r.exit_code !== null) throw new Error('expected timeout'); r")
             elif case == "recovery":
                 code = "await tools.write({path:'changed.txt',content:'partial work'}); await tools.bash({command:'echo $$ > worker.pid; sleep 30'})"
             elif case in ("cancel", "crash", "stop", "wait-cancel"):
@@ -125,7 +179,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif case == "reject":
                 code = "await tools.sleep(200); throw new Error('late failure')"
             elif case == "budget":
-                code = "console.log('prefix-before-yield'); await tools.sleep(200); console.log('x'.repeat(40000)); 'tail-result'"
+                code = ("console.log('prefix-before-yield'); await tools.sleep(200); "
+                        "const r = await tools.read({path:'fixture.txt'}); console.log(r.text); 'tail-result'")
             elif case == "multiple":
                 code = "await tools.sleep(400); await tools.write({path:'first.txt',content:'first'}); 'first-result'"
             elif case == "slots":
@@ -188,8 +243,8 @@ class BackgroundRunTests(unittest.TestCase):
         self.thread.join()
         self.tmp.cleanup()
 
-    def config(self, extra=""):
-        (self.home / "config.toml").write_text("[limits]\nrun_background_after_ms = 50\n" + extra)
+    def config(self, extra="", background_after_ms=50):
+        (self.home / "config.toml").write_text(f"[limits]\nrun_background_after_ms = {background_after_ms}\n" + extra)
 
     def launch(self, *args):
         return subprocess.Popen([str(BIN), "ask", "--json", "initial", *args], cwd=self.cwd,
@@ -237,6 +292,7 @@ class BackgroundRunTests(unittest.TestCase):
                 self.assertNotIn('"error"', old["content"])
                 if mode == "run":
                     self.assertIn("await-resolved", old["content"])
+                    self.assertNotIn("Bash:", old["content"])
                     self.assertTrue(old["background_run"]["calls"][1]["ok"])
                 for pid in (self.cwd / "workers.pid").read_text().splitlines():
                     wait_for(lambda: not alive(int(pid)))
@@ -322,9 +378,8 @@ class BackgroundRunTests(unittest.TestCase):
         runs = [e["run_end"] for e in events if "run_end" in e]
         self.assertIn("continuing in background as r1", runs[0]["output"])
         self.assertIn("Captured output is preserved", runs[0]["output"])
-        self.assertIn("Results arrive automatically as messages", runs[0]["output"])
-        self.assertIn("reply briefly without tools", runs[0]["output"])
-        self.assertNotIn("tools.wait()", runs[0]["output"])
+        self.assertIn("Unclaimed results arrive automatically as messages", runs[0]["output"])
+        self.assertIn("await tools.wait()", runs[0]["output"])
         self.assertNotIn("before-yield", runs[0]["output"])
         self.assertEqual(runs[0]["changes"], [])
         self.assertEqual([c["path"] for c in runs[1]["changes"]], ["independent.txt"])
@@ -344,16 +399,53 @@ class BackgroundRunTests(unittest.TestCase):
         self.assertEqual(report["background_runs"]["background_calls"], 1)
         self.assertGreaterEqual(report["background_runs"]["background_steps"]["median"], 1)
 
+    def test_background_run_and_bash_keep_their_run_directory(self):
+        self.server.case = "scoped-overlap"
+        scoped = self.cwd / "scoped"
+        scoped.mkdir()
+        events, rows, _ = self.finish(self.launch())
+        ends = [e["run_end"] for e in events if "run_end" in e]
+        self.assertEqual(len(ends), 2, ends)
+        self.assertIn("background_id", ends[0])
+        self.assertEqual(ends[0]["cwd"], str(scoped.resolve()))
+        self.assertNotIn("cwd", ends[1])
+        self.assertEqual((self.cwd / "ready").read_text(), "unscoped")
+        self.assertEqual((scoped / "late.txt").read_text(), "scoped")
+        self.assertEqual((scoped / "bash.txt").read_text(), "scoped")
+        self.assertFalse((self.cwd / "late.txt").exists())
+        self.assertFalse((self.cwd / "bash.txt").exists())
+        self.assertTrue(self.results(rows)[0]["background_ok"])
+
     def test_overlap_keeps_await_console_changes_and_replay(self):
         self.assert_overlap()
 
-    def test_codex_overlap_keeps_await_console_changes_and_replay(self):
+    def test_single_pending_tool_waits_past_the_threshold(self):
+        self.server.case = "single-pending"
+        events, _, _ = self.finish(self.launch())
+        notices = [e["run_end"]["output"] for e in events if "run_end" in e]
+        self.assertTrue(notices)
+        self.assertFalse(any("continuing in background" in output for output in notices))
+
+    def test_single_pending_tool_still_backgrounds_after_the_grace(self):
+        self.server.case = "single-pending-slow"
+        events, _, _ = self.finish(self.launch())
+        self.assertTrue(any("continuing in background" in e["run_end"]["output"] for e in events if "run_end" in e))
+
+    def test_two_pending_tools_keep_the_configured_threshold(self):
+        self.server.case = "two-pending"
+        events, _, _ = self.finish(self.launch())
+        self.assertTrue(any("continuing in background" in e["run_end"]["output"] for e in events if "run_end" in e))
+
+    def use_codex(self):
         self.server.provider = "codex"
         auth = self.cwd / "auth"
         auth.mkdir()
         (auth / "auth.json").write_text(json.dumps({"tokens": {
             "access_token": "fake", "account_id": "fake", "refresh_token": "fake", "id_token": "fake"}}))
         self.env.update(NIB_PROVIDER="codex", NIB_MODEL="gpt-6.1-sol", CODEX_HOME=str(auth))
+
+    def test_codex_overlap_keeps_await_console_changes_and_replay(self):
+        self.use_codex()
         self.assert_overlap()
 
     def test_no_independent_work_waits_without_model_requests_or_final_text(self):
@@ -437,10 +529,12 @@ class BackgroundRunTests(unittest.TestCase):
         self.assertEqual(len(runs), 2)
         self.assertNotIn("continuing in background", runs[1]["output"])
         self.assertIsNone(runs[1].get("background_id"))
+        self.assertEqual(runs[1]["tool_summary"]["counts"], [{"name": "wait", "count": 1}])
         self.assertEqual([e["background"]["state"] for e in events if e.get("background", {}).get("kind") == "run"], ["started", "finished"])
         self.assertEqual([r["id"] for r in self.finished_records(rows)], ["r1"])
         self.assertEqual(self.results(rows), [])
         waited = next(r for r in rows if r.get("deliveries"))
+        self.assertEqual([c["name"] for c in waited["calls"]], ["wait"])
         self.assertEqual(waited["deliveries"][0]["via"], "wait")
         self.assertEqual(waited["output_bytes"], len(final[-1]["content"].encode()))
         self.assertEqual(rows[-1]["output_bytes"], 0)
@@ -548,18 +642,81 @@ class BackgroundRunTests(unittest.TestCase):
         process.communicate(timeout=10)
         wait_for(lambda: not alive(pid))
 
-    def test_user_delivery_has_no_wait_tool(self):
-        self.server.case = "wait-unavailable"
-        self.env["NIB_TUNE"] = "delivery=user"
-        events, _, _ = self.finish(self.launch())
-        prompt = system(self.server.requests[0])
-        self.assertNotIn("async wait(", prompt)
-        self.assertNotIn("tools.wait(", prompt)
-        self.assertIn("reply briefly without tools", prompt)
-        run, = [e["run_end"] for e in events if "run_end" in e]
-        self.assertTrue(run["ok"], run)
-        self.assertEqual(json.loads(run["output"].removeprefix("result: ")),
-                         {"exposed": False, "type": "undefined"})
+    def test_codex_user_delivery_waits_by_id_then_verifies(self):
+        self.use_codex()
+        (self.cwd / "fixture.txt").write_text("worker-result: " + SYNTHETIC_TOKEN)
+        for status in (0, 7):
+            with self.subTest(status=status):
+                self.server.case = f"user-wait-{status}"
+                self.server.requests.clear()
+                (self.cwd / "release-worker").unlink(missing_ok=True)
+                events, rows, _ = self.finish(self.launch())
+                prompt = system(self.server.requests[0])
+                self.assertEqual(rows[0]["tuning"]["delivery"], "user")
+                self.assertIn("async wait(ids)", prompt)
+                self.assertIn("call `await tools.wait()`", prompt)
+                self.assertEqual(len(self.server.requests), 5)
+                runs = [e["run_end"] for e in events if "run_end" in e]
+                self.assertEqual(len(runs), 4)
+                self.assertIsNone(runs[2].get("background_id"))
+                result = json.loads(runs[2]["output"].removeprefix("result: "))
+                waited, = result["results"]
+                self.assertEqual((waited["id"], waited["kind"], waited["ok"]), ("b1", "bash", status == 0))
+                self.assertEqual(waited["bash"], {"exit_code": status, "timed_out": False})
+                self.assertEqual(json.loads(waited["output"]), {"exit_code": status, "output": "worker-result: [REDACTED]"})
+                self.assertEqual(json.loads(runs[3]["output"].removeprefix("result: ")),
+                                 {"exit_code": 0, "output": "verified"})
+                final = self.server.requests[-1]["input"]
+                self.assertEqual(sum(item.get("role") == "user" for item in final), 1)
+                self.assertEqual(sum(item.get("output", "").count("worker-result") for item in final), 1)
+                delivery, = [d for row in rows for d in row.get("deliveries", [])]
+                self.assertEqual((delivery["via"], delivery["event"]["id"]), ("wait", "b1"))
+                finished, = [e["background"] for e in events if e.get("background", {}).get("state") == "finished"]
+                self.assertEqual(finished["id"], "b1")
+                self.assertFalse(any(m.get("waiting") for row in rows for m in row.get("messages", [])))
+                self.assertEqual(events[-1]["end"]["text"], "done")
+                assert_no_token(self, json.dumps(events), json.dumps(rows), json.dumps(final))
+
+    def test_bash_wait_metadata_survives_truncation(self):
+        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
+        (self.cwd / "fixture.txt").write_text(raw)
+        self.env["NIB_TUNE"] = "delivery=tool"
+        # Keep this Run in the foreground: the result file must be written before ask exits.
+        self.config(background_after_ms=30000)
+        for mode in ("0", "7", "timeout"):
+            with self.subTest(mode=mode):
+                self.server.case = f"bash-metadata-{mode}"
+                self.server.requests.clear()
+                (self.cwd / "wait-result.json").unlink(missing_ok=True)
+                events, rows, _ = self.finish(self.launch())
+                path = self.cwd / "wait-result.json"
+                self.assertTrue(path.exists(), f"mode {mode} did not write {path}")
+                result = json.loads(path.read_text())
+                self.assertEqual((result["kind"], result["ok"]), ("bash", mode == "0"))
+                bash = result["bash"]
+                self.assertIs(bash["timed_out"], mode == "timeout")
+                self.assertEqual(bash["exit_code"], None if mode == "timeout" else int(mode))
+                if mode == "timeout":
+                    self.assertGreaterEqual(bash["elapsed_ms"], 1000)
+                    heading = f"timed out after {bash['elapsed_ms']} ms"
+                else:
+                    self.assertNotIn("elapsed_ms", bash)
+                    heading = f"exit_code: {mode}"
+                output = result["output"]
+                self.assertTrue(output.startswith(heading + "\n\n"), output[:200])
+                self.assertIn("head: [REDACTED]", output)
+                self.assertIn("bytes omitted", output)
+                self.assertIn("tail", output)
+                self.assertIn(f"[full output: {bash['output_path']}]", output)
+                self.assertLess(len(output.encode()), 16 * 1024)
+                saved = Path(bash["output_path"]).read_text()
+                self.assertEqual(saved, heading + "\n\n" + raw.replace(SYNTHETIC_TOKEN, "[REDACTED]"))
+                assert_no_token(self, output, saved)
+                delivery, = [d for row in rows for d in row.get("deliveries", [])]
+                self.assertEqual((delivery["via"], delivery["event"]["id"]), ("wait", "b1"))
+                run, = [e["run_end"] for e in events if "run_end" in e]
+                self.assertEqual(json.loads(run["output"].removeprefix("result: ")),
+                                 {"ok": True, "results": [], "not_pending": ["b1"]})
 
     def test_tool_delivery_falls_back_to_a_user_message_when_the_model_waits_by_replying(self):
         self.server.case = "wait"
@@ -597,6 +754,7 @@ class BackgroundRunTests(unittest.TestCase):
         self.assertIn("waited for background tasks: run r1", events[-1]["error"]["message"])
 
     def test_late_failure_and_console_budget(self):
+        (self.cwd / "fixture.txt").write_text("start: " + SYNTHETIC_TOKEN + " " + "x" * 40000)
         for case in ("reject", "budget"):
             with self.subTest(case=case):
                 self.server.case = case
@@ -612,6 +770,39 @@ class BackgroundRunTests(unittest.TestCase):
                     self.assertIn("prefix-before-yield", output)
                     self.assertIn("tail-result", output)
                     self.assertIn("omitted", output)
+                    self.assertIn("start: [REDACTED]", output)
+                    artifact = Path(re.search(r"\[full output: ([^\]]+)\]", output)[1]).read_text()
+                    self.assertIn("start: [REDACTED]", artifact)
+                    assert_no_token(self, json.dumps(events), json.dumps(rows), json.dumps(self.server.requests), artifact)
+
+    def test_automatic_run_summaries_survive_truncation_and_wait(self):
+        self.env["NIB_TUNE"] = "delivery=tool"
+        (self.cwd / "fixture.txt").write_text("original")
+        for case, ok, summary in (
+            ("summary-changes", False, 'Confirmed file changes (write/edit):\n- created "confirmed.txt"'),
+            ("summary-bash", True, "Bash: 3 commands completed; bash #2 exit 7, bash #3 timed out."),
+        ):
+            with self.subTest(case=case):
+                self.server.case = case
+                self.server.requests.clear()
+                _, rows, session = self.finish(self.launch())
+                event, = self.finished_records(rows)
+                self.assertEqual(event["id"], "r1")
+                completion = event["completion"]
+                self.assertIs(completion["ok"], ok)
+                self.assertEqual(completion["completion_summary"], summary)
+                self.assertTrue(completion["output"].startswith(summary + "\n"))
+                self.assertIn("bytes omitted", completion["output"])
+                self.assertIn("[full output:", completion["output"])
+                received = self.server.requests[-1]["messages"][-1]["content"]
+                self.assertIn(f'"kind":"run","ok":{json.dumps(ok)}', received)
+                self.assertIn(json.dumps(summary)[1:-1], received)
+                replay = subprocess.run([str(BIN), "replay", session, "--all", "--json"], cwd=self.cwd,
+                                        env=self.env, capture_output=True, text=True, timeout=5)
+                report = json.loads(replay.stdout)
+                self.assertEqual((report["matched"], report["divergences"]), (2, 0), report)
+        self.assertEqual((self.cwd / "confirmed.txt").read_text(), "applied")
+        self.assertEqual((self.cwd / "fixture.txt").read_text(), "original")
 
     def test_multiple_runs_keep_changes_separate(self):
         self.server.case = "multiple"
@@ -645,8 +836,13 @@ class BackgroundRunTests(unittest.TestCase):
         events, rows, _ = self.finish(self.launch())
         self.assertIn("continuing in background as r1", next(e["run_end"]["output"] for e in events if "run_end" in e))
         result = self.results(rows)[0]
-        self.assertFalse(result["background_ok"])
-        self.assertIn("timed out after 500 ms", result["content"])
+        self.assertTrue(result["background_ok"])  # The Run inspected the timed-out command and completed.
+        summary, payload = result["background_run"]["output"].split("\n", 1)
+        self.assertEqual(summary, "Bash: 1 command completed; bash #0 timed out.")
+        payload = json.loads(payload.removeprefix("result: "))
+        self.assertIs(payload["timed_out"], True)
+        self.assertGreaterEqual(payload["elapsed_ms"], 500)
+        self.assertEqual(payload["output"], "before\n")
         self.assertFalse(alive(int((self.cwd / "worker.pid").read_text())))
 
     def test_cancel_cleans_process_and_resume_marks_lost(self):

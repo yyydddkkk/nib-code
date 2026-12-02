@@ -82,16 +82,17 @@ def assert_timing(records, *, final_only=False):
 
 with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
     tmp = Path(directory)
-    auth_path = tmp / "codex/auth.json"
+    auth_path = tmp / ".codex/auth.json"
     auth(auth_path)
+    cli_auth = auth_path.read_bytes()
     requests_path = tmp / "requests.jsonl"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("NIB_", "DEEPSEEK_", "OPENAI_", "CODEX_"))}
+           if not key.startswith(("NIB_", "DEEPSEEK_", "OPENAI_", "CODEX_", "ANTHROPIC_", "XAI_"))}
     env.update(NIB_PROVIDER="codex", NIB_CODEX_TRANSPORT="sse", NIB_BASE_URL=f"http://127.0.0.1:{port}",
-               CODEX_HOME=str(auth_path.parent), HOME=str(tmp), NIB_HOME=str(tmp / "nib"), XDG_DATA_HOME=str(tmp / "data"),
+               HOME=str(tmp), NIB_HOME=str(tmp / "nib"), XDG_DATA_HOME=str(tmp / "data"),
                XDG_CONFIG_HOME=str(tmp / "config"))
     cwd = tmp / "project"
     cwd.mkdir()
@@ -135,6 +136,13 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
             assert (result.returncode == 0) == ok, events
             assert ("end" if ok else "error") in events[-1], events
             return events
+
+        fresh = ask("plain text", overrides={"NIB_PROVIDER": None})
+        assert fresh[-1]["end"]["text"] == "Mock text complete.", fresh
+        assert requests()[0]["path"] == "/codex/responses"
+        assert not (tmp / "nib/auth.json").exists()
+        assert not (tmp / "nib/config.toml").exists()
+        assert auth_path.read_bytes() == cli_auth
 
         summaries = ask("plain text", "--effort", "high", overrides={"NIB_THINKING": "off", "NIB_REASONING_SUMMARY": "auto"})
         assert requests()[-1]["body"]["reasoning"] == {"effort": "high", "summary": "auto"}
@@ -398,23 +406,35 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         before = len(requests())
         compact_dir = tmp / "compact"
         compact_dir.mkdir()
+        compact_window = {"NIB_CONTEXT_WINDOW": "6144"}
+        compact_events = []
         for index in range(3):
-            compact = ask(f"compact {index}", overrides={"NIB_CONTEXT_WINDOW": "4096"}, workdir=compact_dir,
+            compact = ask(f"compact {index}", overrides=compact_window, workdir=compact_dir,
                 *(["--continue"] if index else []))
             if index == 0:
                 compact_id = compact[0]["start"]["session_id"]
             assert compact[0]["start"]["session_id"] == compact_id
+            compact_events.extend(compact)
         assert compact_id not in (session, tool_id, parent_id, child_id)
         assert_cache_key(requests()[before:], compact_id)
         summaries = [r["body"] for r in requests()[before:] if not r["body"].get("tools")]
         assert summaries and all(body["reasoning"]["effort"] == "low" and body["model"] == "gpt-6.2-sol" for body in summaries), summaries
         assert all("max_tokens" not in body and "max_output_tokens" not in body for body in summaries)
         assert all("Keep the summary within" in body["input"][-1]["content"] for body in summaries)
+        assert any("compacted context:" in event.get("notice", "") for event in compact_events), compact_events
+        small_dir = tmp / "compact-no-room"
+        small_dir.mkdir()
+        ask("compact first", overrides=compact_window, workdir=small_dir)
+        before = len(requests())
+        no_room = ask("compact second", "--continue", overrides={"NIB_CONTEXT_WINDOW": "4096"}, workdir=small_dir)
+        assert any("no room for a summary" in event.get("notice", "") for event in no_room), no_room
+        assert all(r["body"].get("tools") for r in requests()[before:])
+
         for scenario in ("summary empty", "summary truncated"):
             failure_dir = tmp / scenario.replace(" ", "-")
             failure_dir.mkdir()
-            ask(scenario, overrides={"NIB_CONTEXT_WINDOW": "4096"}, workdir=failure_dir)
-            continued = ask("continue after summary failure", "--continue", overrides={"NIB_CONTEXT_WINDOW": "4096"}, workdir=failure_dir)
+            ask(scenario, overrides=compact_window, workdir=failure_dir)
+            continued = ask("continue after summary failure", "--continue", overrides=compact_window, workdir=failure_dir)
             assert any("automatic compaction failed, continuing" in event.get("notice", "") for event in continued), continued
             assert "end" in continued[-1]
         print("Codex child configuration and automatic compaction with the same model and minimal reasoning passed")

@@ -19,6 +19,8 @@ pub fn fetch(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
         error.ResponseTooLarge => fail(gpa, "response exceeds 5 MB", .{}),
         else => fail(gpa, "{s}: {s}", .{ a.value.url, @errorName(err) }),
     };
+    if (page.truncated and isJson(page.content_type))
+        return fail(gpa, "JSON response text truncated at 1 MiB; request a smaller page or paginate", .{});
     return .{ .ok = try std.json.Stringify.valueAlloc(gpa, page, .{}) };
 }
 
@@ -126,6 +128,15 @@ fn cap(text: []const u8) []const u8 {
     return text[0..end];
 }
 
+fn isJson(content_type: []const u8) bool {
+    const media = std.mem.trim(u8, content_type[0 .. std.mem.indexOfScalar(u8, content_type, ';') orelse content_type.len], " \t");
+    return std.ascii.eqlIgnoreCase(media, "application/json") or
+        std.ascii.eqlIgnoreCase(media, "application/x-json") or
+        std.ascii.eqlIgnoreCase(media, "text/json") or
+        std.ascii.eqlIgnoreCase(media, "text/x-json") or
+        std.ascii.endsWithIgnoreCase(media, "+json");
+}
+
 const testing = std.testing;
 
 test "render converts HTML, passes text through and rejects binary" {
@@ -152,6 +163,13 @@ test "fetch text cap preserves UTF-8 and adds no marker" {
     try testing.expectEqual(max_text - 1, capped.len);
     try testing.expect(std.unicode.utf8ValidateSlice(capped));
     try testing.expectEqualStrings("short", cap("short"));
+}
+
+test "JSON media types select the truncation error" {
+    for ([_][]const u8{ "application/json", "application/json; charset=utf-8", "application/x-json", "application/vnd.github+json", "APPLICATION/PROBLEM+JSON", "text/json", "text/x-json" }) |value|
+        try testing.expect(isJson(value));
+    for ([_][]const u8{ "", "text/plain", "application/jsonl", "application/json-seq", "application/xml+json5" }) |value|
+        try testing.expect(!isJson(value));
 }
 
 test "unsupported schemes are refused before any request" {

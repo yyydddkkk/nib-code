@@ -1,4 +1,3 @@
-const mode = @import("../tui/mode.zig");
 const std = @import("std");
 const provider = @import("../provider.zig");
 const Allocator = std.mem.Allocator;
@@ -405,8 +404,8 @@ pub fn parse(a: Allocator, diagnostics: Allocator, text: []const u8, path: []con
                     file.provider_name = decoded;
                     file.provider_line = p.line;
                 } else if (index == 2) {
-                    if (!std.mem.eql(u8, decoded, mode.value) and !std.mem.eql(u8, decoded, "normal")) return p.bad("ui must be simple or normal", .{});
-                    file.simple = std.mem.eql(u8, decoded, mode.value);
+                    file.simple = std.mem.eql(u8, decoded, "simple");
+                    if (!file.simple and !std.mem.eql(u8, decoded, "normal") and !std.mem.eql(u8, decoded, "pages")) return p.bad("ui must be normal or simple", .{});
                     const value_start = start + @intFromPtr(value.ptr) - @intFromPtr(raw.ptr);
                     file.ui_value = .{ .start = value_start, .end = value_start + consumed };
                 } else if (index == 3) {

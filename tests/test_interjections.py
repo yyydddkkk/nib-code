@@ -12,6 +12,7 @@ import re
 import select
 import shlex
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -65,6 +66,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(400)
         reply = self.server.replies.get(timeout=5)
         reply.messages = body["messages"]
+        reply.tools = body.get("tools", [])
+        reply.connection = self.connection
         reply.received.set()
         if not reply.release.wait(10):
             return
@@ -87,7 +90,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Terminal:
-    def __init__(self, cwd, env):
+    def __init__(self, cwd, env, startup_reply=None):
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
 
@@ -101,6 +104,9 @@ class Terminal:
         self.reader_stop = threading.Event()
         self.reader = threading.Thread(target=self.drain, daemon=True)
         self.reader.start()
+        if startup_reply is not None:
+            self.until(b"\x1b[c")
+            self.send(startup_reply)
         self.until(b"Ask about this project")
 
     def drain(self):
@@ -139,8 +145,30 @@ class Terminal:
                 rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(self.master, termios.TIOCGWINSZ, b"\0" * 8))
                 raise AssertionError((text, self.child.poll(), screen(self.output, cols, rows)))
 
+    def wait_frame(self, text):
+        frame_end = b"\x1b[?2026l"
+        output = b""
+
+        def completed():
+            nonlocal output
+            end = self.output.rfind(frame_end)
+            if end == -1:
+                return False
+            output = self.output[:end + len(frame_end)]
+            return any(text in row for row in screen(output, 120, 32))
+
+        with self.output_changed:
+            if not self.output_changed.wait_for(completed, timeout=10):
+                raise AssertionError((text, self.child.poll(), screen(output, 120, 32)))
+            return output
+
     def send(self, text):
-        os.write(self.master, text.encode())
+        data = memoryview(text.encode())
+        while data:
+            written = os.write(self.master, data)
+            if written == 0:
+                raise OSError("PTY write made no progress")
+            data = data[written:]
 
     def close(self):
         if self.master is None:
@@ -179,7 +207,7 @@ def finished(home, text):
 
 
 @contextlib.contextmanager
-def fixture(tmp, replies, config=None, provider="chat_completions", environment=None):
+def fixture(tmp, replies, config=None, provider="chat_completions", environment=None, startup_reply=None):
     tmp.mkdir()
     home = tmp / "home"
     if config:
@@ -196,15 +224,25 @@ def fixture(tmp, replies, config=None, provider="chat_completions", environment=
                    NIB_BASE_URL=url, NIB_HOME=str(home),
                    HOME=str(tmp), TERM="xterm-256color", NIB_TUNE="delivery=user")
         env.update(environment or {})
-        terminal = Terminal(tmp, env)
+        terminal = Terminal(tmp, env, startup_reply=startup_reply)
+        failure = None
         try:
             yield terminal, home, env
+        except BaseException as exc:
+            failure = exc
+            raise
         finally:
-            terminal.close()
             for reply in replies:
                 reply.release.set()
-            mock.shutdown()
-            thread.join()
+            try:
+                terminal.close()
+            except Exception as cleanup:
+                if failure is None:
+                    raise
+                failure.add_note(f"PTY cleanup also failed: {type(cleanup).__name__} (exit {terminal.child.returncode})")
+            finally:
+                mock.shutdown()
+                thread.join()
 
 
 def wait_queued(terminal, *texts):
@@ -244,6 +282,7 @@ def test_during_run_and_resume(tmp):
         terminal.wait_turn("run-finished")
         before = history(home)
         assert [m["role"] for m in before] == ["system", "user", "assistant", "tool", "user", "user", "assistant"]
+        assert [i for i, m in enumerate(before) if m.get("interjection")] == [4, 5]
         terminal.close()
         report = json.loads(subprocess.check_output(["python3", str(ROOT / "scripts/stats.py"),
                                                      str(home / "sessions"), "--json"]))
@@ -262,6 +301,7 @@ def test_during_run_and_resume(tmp):
             message.pop("tool_summary", None)
             message.pop("step_calls_omitted", None)
             message.pop("run_ok", None)
+            message.pop("interjection", None)
             message.pop("bash_replacements", None)
             if message["role"] == "tool":
                 message.pop("background_id", None)
@@ -340,6 +380,66 @@ def test_escape_restores_draft(tmp):
         wait_for(lambda: finished(home, "resent-final"), "resubmitted restored input")
 
 
+def test_side_request_during_model_wait(tmp):
+    main = Reply("first-main-answer", gated=True)
+    side = Reply("side-answer-start\n\n" + "\n".join(f"side detail {i}" for i in range(24)) + "\n\nside-answer-end")
+    followup = Reply("final-main-answer")
+    with fixture(tmp, [main, side, followup]) as (terminal, home, _):
+        terminal.send("main-question\r")
+        assert main.received.wait(5)
+        terminal.send("/btw side-question\r")
+        assert side.received.wait(5), "side request waited for the main response"
+        assert side.messages == [{"role": "user", "content": "side-question"}], side.messages
+        assert side.tools == []
+        terminal.wait_frame("side-answer-start")
+        terminal.send("\x1b[6~" * 5)
+        terminal.wait_frame("side-answer-end")
+        assert not main.release.is_set()
+        terminal.send("ordinary-interjection\r")
+        wait_queued(terminal, "ordinary-interjection")
+        terminal.send("\x1b")
+        main.release.set()
+        assert followup.received.wait(5), "closing side answer canceled the main Turn"
+        assert users(followup.messages) == ["main-question", "ordinary-interjection"]
+        assert "side-answer" not in json.dumps(followup.messages)
+        terminal.wait_turn(followup.text)
+        assert "side-question" not in json.dumps(history(home))
+        assert "side-answer" not in json.dumps(history(home))
+        assert "Side request" not in "\n".join(screen(terminal.read(), 120, 32))
+
+
+def test_cancel_side_request_during_run(tmp):
+    code, started, release_run = run_code(tmp)
+    main = Reply("starting-main-run", code=code)
+    side = Reply("canceled-side-answer", gated=True)
+    followup = Reply("main-run-finished", gated=True)
+    with fixture(tmp, [main, side, followup]) as (terminal, home, _):
+        terminal.send("run-question\r")
+        wait_for(started.exists, "main Run started")
+        terminal.send("/btw cancel-this-question\r")
+        assert side.received.wait(5), "side request waited for the Run"
+        terminal.wait_frame("Side request · Waiting for model")
+        terminal.send("\x1b")
+
+        def side_disconnected():
+            if not select.select([side.connection], [], [], 0)[0]:
+                return False
+            try:
+                return side.connection.recv(1, socket.MSG_PEEK) == b""
+            except ConnectionResetError:
+                return True
+
+        wait_for(side_disconnected, "Esc closed the side provider connection")
+        release_run.touch()
+        assert followup.received.wait(5), "canceling side request canceled the main Run"
+        assert any("run-result" in (m.get("content") or "") for m in followup.messages if m["role"] == "tool")
+        side.release.set()
+        followup.release.set()
+        terminal.wait_turn(followup.text)
+        assert b"canceled-side-answer" not in terminal.read()
+        assert users(history(home)) == ["run-question"]
+
+
 def test_busy_slash_notice(tmp):
     tmp.mkdir()
     for name, command in (("model", "/model openai/gpt-6.1-terra"),
@@ -385,8 +485,21 @@ def test_tool_bytes_bill(tmp):
         assert sum(record.get("output_bytes", 0) for record in records) == 12
 
 
+def test_bash_has_no_controlling_terminal(tmp):
+    if sys.platform not in ("darwin", "linux"):
+        return
+    command = "if (: </dev/tty) 2>/dev/null; then echo tty-inherited; else echo tty-detached; fi"
+    code = "console.log(await tools.bash(" + json.dumps({"command": command}) + "))"
+    reply = Reply("terminal check complete")
+    with fixture(tmp, [Reply("", code=code), reply], environment={"NIB_SANDBOX": "off"}) as (terminal, _, _):
+        terminal.send("check tool terminal\r")
+        terminal.wait_turn(reply.text)
+        output = next(message["content"] for message in reply.messages if message["role"] == "tool")
+        assert "tty-detached" in output and "tty-inherited" not in output, output
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-interjections-") as directory:
-        for test in (test_reflect_disabled, test_busy_slash_notice, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill):
+        for test in (test_reflect_disabled, test_busy_slash_notice, test_side_request_during_model_wait, test_cancel_side_request_during_run, test_during_run_and_resume, test_during_run_tool_delivery, test_after_final_step, test_after_final_step_tool_delivery, test_escape_restores_draft, test_tool_bytes_bill, test_bash_has_no_controlling_terminal):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")

@@ -15,7 +15,7 @@ Users do not edit config files, and a fresh install showed a Codex model it coul
 
 - `/provider` lists the five built-in services and custom `[providers.<id>]` services with a status column (`signed in · ChatGPT`, the environment variable name a key comes from, `key stored`, `—`, or a host). Selecting a service without credentials asks for a key (masked) or starts the ChatGPT sign-in; selecting a credentialed one switches to it. `Add endpoint…` is a four-step form (name, base URL, key, protocol) followed by a model pick from `GET <base>/models`, or typed text when listing fails. Sign-out is `/provider logout <service>`; typing `/provider lo` lists the services nib can sign out of.
 - `/model <model>` selects a model of the current service. `service/model` and `service model` keep working.
-- Switching keeps the existing rule: a new Session when Steps already exist; the choice is saved to `config.toml` and `NIB_PROVIDER`/`NIB_MODEL` still override at startup.
+- The choice is saved to `config.toml` and `NIB_PROVIDER`/`NIB_MODEL` still override at startup. The current [switching rules](../providers.md#signing-in-and-choosing) distinguish switching models within a service from switching services.
 
 ## Credential store and precedence
 

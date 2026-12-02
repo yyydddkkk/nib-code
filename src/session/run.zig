@@ -24,7 +24,7 @@ pub fn run(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool)
     errdefer s.tools.background.stop(s.gpa);
     const ran = try runTimed(s, code, cancel, null);
     errdefer ran.outcome.deinit(s.gpa);
-    try s.commitLocalRun(s.tools.run_id);
+    try @import("delivery.zig").commitLocalRun(s, s.tools.run_id);
     if (cancel != null and cancel.?.load(.acquire)) s.tools.background.stop(s.gpa);
     return ran;
 }
@@ -34,9 +34,11 @@ fn runTimed(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool
     defer s.tools.progress.drain(s.io) catch {};
     if (!s.tools.background.anyPending(s.io)) s.tools.progress.clear(s.gpa);
     s.tools.run_id += 1;
-    s.tools.discardChanges(s.gpa);
-    @import("../tools.zig").clearImages(&s.tools.images, s.gpa);
-    var host = s.tools.host();
+    var scope: @import("../tools.zig").RunScope = .{ .tools = &s.tools, .id = s.tools.run_id };
+    defer scope.changes.discard(s.gpa);
+    defer scope.reads.deinit(s.gpa);
+    defer @import("../tools.zig").clearImages(&scope.images, s.gpa);
+    var host = scope.hostWithPoll();
     host.timing = timing;
     if (timing) |t| t.started = .now(s.io, .awake);
     const recorder = if (timing != null) (if (s.recorder) |*r| r else null) else null;
@@ -48,9 +50,11 @@ fn runTimed(s: *Session, code: []const u8, cancel: ?*const std.atomic.Value(bool
     defer if (recorder) |r| r.finish(end);
     var outcome = try sandbox.eval(s.gpa, s.io, code, .{}, host, cancel);
     errdefer outcome.deinit(s.gpa);
-    try @import("hooks.zig").afterEdit(&s.tools, s.gpa, &s.tools.changes, &outcome);
+    try @import("hooks.zig").afterEdit(&s.tools, s.gpa, &scope.changes, &outcome);
     end = if (cancel != null and cancel.?.load(.acquire)) .cancelled else if (outcome.ok) .ok else if (std.mem.eql(u8, outcome.text, "Error: run timed out")) .timeout else .@"error";
-    return .{ .outcome = outcome, .changes = try s.tools.takeChanges(s.gpa, s.arena.allocator()) };
+    const cwd = try std.process.currentPathAlloc(s.io, s.gpa);
+    defer s.gpa.free(cwd);
+    return .{ .outcome = outcome, .changes = try scope.changes.take(s.gpa, s.arena.allocator(), cwd) };
 }
 
 pub const PollTarget = struct {
@@ -79,7 +83,7 @@ pub const PollTarget = struct {
     }
 };
 
-pub const Executed = struct { scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
 
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
@@ -88,39 +92,57 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     if (!rerun and !std.mem.eql(u8, call.function.name, "run"))
         return .{ .ok = false, .output = try a.dupe(u8, "error: expected run or rerun") };
     var base: ?[]const u8 = null;
+    var requested_cwd: ?[]const u8 = null;
     const code: []const u8 = if (rerun) resolve: {
         const args = std.json.parseFromSlice(Rerun, a, call.function.arguments, .{}) catch
             return .{ .ok = false, .output = "error: expected {base: string, edits: [{old_text: string, new_text: string}]}" };
         base = args.value.base;
         const source = try s.log.findSource(s.io, a, args.value.base) orelse
             return .{ .ok = false, .output = "error: base source unavailable in this Session" };
+        requested_cwd = source.cwd;
         if (!source.failed) return .{ .ok = false, .output = "error: base must be a completed failed script" };
-        break :resolve patch(a, source.code, args.value.edits) catch |err|
-            return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: {s}; edits require nonempty old_text matching exactly once", .{@errorName(err)}) };
+        if (args.value.edits.len == 0) return .{ .ok = false, .output = "error: at least one edit is required" };
+        switch (try patch(a, source.code, args.value.edits)) {
+            .source => |patched| break :resolve patched,
+            .invalid => |invalid| return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: edit {d} of {d}: {s}; each edit searches the source after earlier edits", .{
+                invalid.index + 1, args.value.edits.len, invalid.reason,
+            }) },
+        }
     } else resolve: {
-        const Args = struct { code: []const u8 };
+        const Args = struct { code: []const u8, cwd: ?[]const u8 = null };
         const args = std.json.parseFromSlice(Args, a, call.function.arguments, .{ .ignore_unknown_fields = true }) catch
-            return .{ .ok = false, .output = "error: arguments must be a JSON object { \"code\": string }" };
+            return .{ .ok = false, .output = "error: expected Run arguments {code: string, cwd?: string}" };
+        requested_cwd = if (std.mem.eql(u8, call.type, "custom")) customCwd(a, args.value.code) catch
+            return .{ .ok = false, .output = "error: expected a JSON string after // @cwd:" } else args.value.cwd;
         break :resolve args.value.code;
     };
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .base = base, .arguments = call.function.arguments, .failed = false });
-    try sink.emit(sink.ctx, .{ .run_start = code });
+    const cwd = if (requested_cwd) |requested| resolved: {
+        const dir = @import("../tools/working_dir.zig").WorkingDir.open(&s.tools, s.gpa, requested, null) catch |err|
+            return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: cannot use Run cwd {f}: {s}", .{ std.json.fmt(requested, .{}), @errorName(err) }) };
+        defer dir.close(&s.tools, s.gpa);
+        if (rerun and !std.mem.eql(u8, requested, dir.path))
+            return .{ .ok = false, .output = "error: original Run cwd no longer resolves to the same directory" };
+        break :resolved try a.dupe(u8, dir.path);
+    } else null;
+    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = false });
+    try sink.emit(sink.ctx, .{ .run_start = .{ .code = code, .cwd = cwd } });
     const before_omitted = timing.omitted;
     const started: std.Io.Clock.Timestamp = .now(s.io, .awake);
-    const ran = try executeTimed(s, code, cancel, timing, sink);
+    var background_ms: usize = s.cfg.limits.run_background_after_ms;
+    const ran = try executeTimed(s, code, cwd, cancel, timing, sink, &background_ms);
     if (ran == null) {
         const remaining = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
         const prompt = @import("prompt.zig");
-        const mode = s.tools.backgroundMode();
+        const can_wait = s.tools.waitEnabled();
         const message = try std.fmt.allocPrint(a, "Run still executing after {d} ms; continuing in background as {s}. Captured output is preserved. {s} {s}", .{
-            s.cfg.limits.run_background_after_ms,
+            background_ms,
             s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id,
-            prompt.backgroundDelivery(mode),
-            prompt.backgroundWait(mode),
+            prompt.backgroundDelivery(s.tools.tuning.delivery, can_wait),
+            prompt.backgroundWait(can_wait),
         });
         const text = try output_format.stepLimitOutput(a, message, remaining);
-        try sink.emit(sink.ctx, .{ .run_end = .{ .background_id = s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id, .ok = true, .output = text, .tool_summary = .{} } });
-        return .{ .executed_source = if (rerun) code else null, .output = text, .ok = true, .run_ms = @intCast(@max(started.untilNow(s.io).raw.toMilliseconds(), 0)), .remaining_steps = remaining, .tool_summary = .{}, .background_id = s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id };
+        try sink.emit(sink.ctx, .{ .run_end = .{ .cwd = cwd, .background_id = s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id, .ok = true, .output = text, .tool_summary = .{} } });
+        return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = text, .ok = true, .run_ms = @intCast(@max(started.untilNow(s.io).raw.toMilliseconds(), 0)), .remaining_steps = remaining, .tool_summary = .{}, .background_id = s.tools.background.runs.items[s.tools.background.runs.items.len - 1].id };
     }
     const o = ran.?.outcome;
     defer o.deinit(s.gpa);
@@ -128,23 +150,39 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     if (o.hook_notice.len > 0) try sink.emit(sink.ctx, .{ .notice = o.hook_notice });
     const remaining_steps = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
     const failed = !o.ok and !cancel.load(.acquire) and !std.mem.eql(u8, o.text, "Error: run timed out");
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .base = base, .arguments = call.function.arguments, .failed = failed });
+    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
     const save: ?output_format.Save = if (try s.tools.outputsDir(a)) |dir| .{ .io = s.io, .dir = dir } else null;
-    const formatted = try output_format.formatSaved(a, o, s.cfg.limits.run_output_bytes, save);
+    const summary = try output_format.completionSummary(a, o, ran.?.changes);
+    const formatted = try output_format.formatCompletion(a, o, s.cfg.limits.run_output_bytes, save, summary);
     const referenced = if (failed) try std.fmt.allocPrint(a, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, s.log.steps + 1, timing.run_index }) else formatted;
     const output = try output_format.stepLimitOutput(a, referenced, remaining_steps);
     const run_ms = timing.elapsed();
     const tool_summary = try ToolSummary.init(a, timing.entries[0..timing.count], timing.run_index, timing.omitted - before_omitted);
     try tool_summary.annotateViews(a, ran.?.images);
-    try sink.emit(sink.ctx, .{ .run_end = .{ .ok = o.ok, .output = output, .changes = ran.?.changes, .tool_summary = tool_summary } });
-    return .{ .executed_source = if (rerun) code else null, .output = output, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+    try sink.emit(sink.ctx, .{ .run_end = .{ .cwd = cwd, .ok = o.ok, .output = output, .changes = ran.?.changes, .tool_summary = tool_summary } });
+    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
 }
 
-fn executeTimed(s: *Session, code: []const u8, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming, sink: Sink) !?Ran {
+fn customCwd(a: std.mem.Allocator, code: []const u8) !?[]const u8 {
+    const prefix = "// @cwd:";
+    const first = code[0..(std.mem.indexOfScalar(u8, code, '\n') orelse code.len)];
+    if (!std.mem.startsWith(u8, first, prefix)) return null;
+    return try std.json.parseFromSliceLeaky([]const u8, a, first[prefix.len..], .{ .allocate = .alloc_always });
+}
+
+/// A Run blocked on one tool is usually a short build or test. Give it a
+/// longer foreground window so it can finish instead of paying an extra
+/// delivery Step. The window is at most +20 s and at most 3x the threshold.
+fn autoBackgroundAfterMs(limit_ms: usize, pending_tools: usize) usize {
+    if (pending_tools != 1) return limit_ms;
+    return limit_ms + @min(limit_ms * 2, 20_000);
+}
+
+fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming, sink: Sink, background_ms: *usize) !?Ran {
     defer s.tools.progress.drain(s.io) catch {};
     if (!s.tools.background.anyPending(s.io)) s.tools.progress.clear(s.gpa);
     s.tools.run_id += 1;
-    const job = try @import("run_job.zig").Job.create(&s.tools, s.gpa, code, s.log.steps + 1, timing.run_index, if (s.recorder) |*r| r else null);
+    const job = try @import("run_job.zig").Job.create(&s.tools, s.gpa, code, cwd, s.log.steps + 1, timing.run_index, if (s.recorder) |*r| r else null);
     var adopted = false;
     defer if (!adopted) job.destroy();
     var attempted = false;
@@ -157,8 +195,9 @@ fn executeTimed(s: *Session, code: []const u8, cancel: *const std.atomic.Value(b
             last_tool = tool;
         }
         try @import("../tools.zig").Tools.poll(&s.tools);
-        if (!attempted and job.timing.elapsed() >= s.cfg.limits.run_background_after_ms and job.waiting.load(.acquire) and !job.scope.blockedInWait()) {
+        if (!attempted and job.timing.elapsed() >= autoBackgroundAfterMs(s.cfg.limits.run_background_after_ms, job.scope.pendingToolCount()) and job.waiting.load(.acquire) and !job.scope.blockedInWait()) {
             attempted = true;
+            background_ms.* = @intCast(job.timing.elapsed());
             if (try s.tools.background.adoptRun(job)) {
                 adopted = true;
                 return null;
@@ -183,9 +222,9 @@ fn executeTimed(s: *Session, code: []const u8, cancel: *const std.atomic.Value(b
     timing.agent_calls += job.timing.agent_calls;
     timing.started = job.timing.started;
     s.usage.add(s.tools.takeUsage());
-    const cwd = try std.process.currentPathAlloc(s.io, s.gpa);
-    defer s.gpa.free(cwd);
-    const changes = try job.scope.changes.take(s.gpa, s.arena.allocator(), cwd);
+    const session_cwd = try std.process.currentPathAlloc(s.io, s.gpa);
+    defer s.gpa.free(session_cwd);
+    const changes = try job.scope.changes.take(s.gpa, s.arena.allocator(), session_cwd);
     return try takeJobResult(job, s.arena.allocator(), changes);
 }
 
@@ -263,36 +302,75 @@ test "execute emits per-Run actual tool summaries including empty and overflow" 
     try t.expectEqual(@as(usize, 3), observed.ends);
 }
 
+test "custom Run takes cwd only from its first line and scopes view" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.createDir(t.io, "feature space", .default_dir);
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00";
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "feature space/pixel.png", .data = png });
+    var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
+    defer client.deinit();
+    const cfg: provider.Config = .{ .provider = .openai, .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
+    var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
+    defer session.deinit();
+    var cancel: std.atomic.Value(bool) = .init(false);
+    var timing: sandbox.RunTiming = .init(t.io, .now(t.io, .awake));
+    const directory = try std.fmt.allocPrint(a, "{s}/feature space", .{root});
+    const code = try std.fmt.allocPrint(a, "// @cwd: {f}\r\nif (!(await tools.view({{path: 'pixel.png'}})).ok) throw Error('view failed');", .{std.json.fmt(directory, .{})});
+    const args = try std.json.Stringify.valueAlloc(a, .{ .code = code }, .{});
+    const SinkImpl = struct {
+        fn emit(_: *anyopaque, _: Event) !void {}
+    };
+    const result = try execute(&session, .{ .id = "custom", .type = "custom", .function = .{ .name = "run", .arguments = args } }, .{ .ctx = &cancel, .emit = SinkImpl.emit }, &cancel, &timing);
+    try t.expect(result.ok);
+    try t.expectEqual(@as(usize, 1), result.images.len);
+    try t.expectEqualStrings(try tmp.dir.realPathFileAlloc(t.io, "feature space", a), result.cwd.?);
+    try t.expectEqual(@as(?[]const u8, null), try customCwd(a, "1;\n// @cwd: bad"));
+    try t.expectError(error.SyntaxError, customCwd(a, "// @cwd: bad"));
+}
+
 const Edit = struct { old_text: []const u8, new_text: []const u8 };
 const Rerun = struct { base: []const u8, edits: []const Edit };
 
-fn patch(a: std.mem.Allocator, original: []const u8, edits: []const Edit) ![]const u8 {
-    if (edits.len == 0) return error.EmptyEdits;
+const Patch = union(enum) {
+    source: []const u8,
+    invalid: struct { index: usize, reason: []const u8 },
+};
+
+fn patch(a: std.mem.Allocator, original: []const u8, edits: []const Edit) !Patch {
     var code = original;
-    for (edits) |edit| {
-        if (edit.old_text.len == 0) return error.EmptyOldText;
-        const first = std.mem.indexOf(u8, code, edit.old_text) orelse return error.OldTextNotFound;
-        if (std.mem.indexOfPos(u8, code, first + 1, edit.old_text) != null) return error.AmbiguousOldText;
+    for (edits, 0..) |edit, i| {
+        if (edit.old_text.len == 0) return .{ .invalid = .{ .index = i, .reason = "old_text is empty" } };
+        const first = std.mem.indexOf(u8, code, edit.old_text) orelse
+            return .{ .invalid = .{ .index = i, .reason = "old_text did not match" } };
+        if (std.mem.indexOfPos(u8, code, first + 1, edit.old_text) != null)
+            return .{ .invalid = .{ .index = i, .reason = "old_text matched more than once" } };
         code = try std.mem.replaceOwned(u8, a, code, edit.old_text, edit.new_text);
     }
-    return code;
+    return .{ .source = code };
 }
 
 test "patch rejects overlapping matches and applies edits to a copy" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try std.testing.expectError(error.AmbiguousOldText, patch(a, "aaa", &.{.{ .old_text = "aa", .new_text = "b" }}));
+    const overlapping = try patch(a, "aaa", &.{.{ .old_text = "aa", .new_text = "b" }});
+    try std.testing.expectEqualStrings("old_text matched more than once", overlapping.invalid.reason);
     const original = "alpha beta";
     const resolved = try patch(a, original, &.{ .{ .old_text = "alpha", .new_text = "gamma" }, .{ .old_text = "gamma beta", .new_text = "delta" } });
-    try std.testing.expectEqualStrings("delta", resolved);
+    try std.testing.expectEqualStrings("delta", resolved.source);
     try std.testing.expectEqualStrings("alpha beta", original);
 }
 
 test "image handoff allocation failure leaves Outcome owned by Job" {
     const t = std.testing;
     var tools: @import("../tools.zig").Tools = .{ .io = t.io, .home = "/unused" };
-    const job = try @import("run_job.zig").Job.create(&tools, t.allocator, "'complete'", 1, 0, null);
+    const job = try @import("run_job.zig").Job.create(&tools, t.allocator, "'complete'", null, 1, 0, null);
     defer job.destroy();
     job.join();
     const original = job.outcome.?.text;
@@ -311,4 +389,13 @@ test "image handoff allocation failure leaves Outcome owned by Job" {
     const result = try takeJobResult(job, arena.allocator(), &.{});
     defer result.outcome.deinit(t.allocator);
     try t.expect(job.outcome == null);
+}
+
+test "auto-background threshold extends for one pending tool" {
+    const t = std.testing;
+    try t.expectEqual(@as(usize, 10_000), autoBackgroundAfterMs(10_000, 0));
+    try t.expectEqual(@as(usize, 30_000), autoBackgroundAfterMs(10_000, 1));
+    try t.expectEqual(@as(usize, 10_000), autoBackgroundAfterMs(10_000, 2));
+    try t.expectEqual(@as(usize, 150), autoBackgroundAfterMs(50, 1));
+    try t.expectEqual(@as(usize, 3_620_000), autoBackgroundAfterMs(3_600_000, 1));
 }

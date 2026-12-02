@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import signal
 import stat
 import subprocess
@@ -18,8 +19,9 @@ import threading
 import unittest
 
 from background_assertions import stop_result
+from redaction_fixtures import SYNTHETIC_TOKEN, assert_no_token
 
-from test_interjections import Terminal, wait_for
+from test_interjections import Terminal, screen, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "zig-out/bin/nib"
@@ -55,7 +57,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if codes:
             delta["tool_calls"] = [
                 {"index": n, "id": f"run-{len(self.server.requests)}-{n}", "type": "function",
-                 "function": {"name": "rerun" if isinstance(code, dict) else "run", "arguments": json.dumps(code if isinstance(code, dict) else {"code": code})}}
+                 "function": {"name": "rerun" if isinstance(code, dict) and "base" in code else "run", "arguments": json.dumps(code if isinstance(code, dict) else {"code": code})}}
                 for n, code in enumerate(codes)]
         events = [{"choices": [{"delta": delta}]},
                   {"choices": [{"delta": {}, "finish_reason": "tool_calls" if codes else "stop"}],
@@ -115,6 +117,71 @@ class ReplayTests(unittest.TestCase):
         result = self.command("replay", session, "--json", *args, check=check)
         return json.loads(result.stdout)
 
+    def test_run_output_redaction_preserves_raw_js_and_artifact(self):
+        raw = "before: " + SYNTHETIC_TOKEN + " : " + "界" * 9000 + " :after\n"
+        for name in ("sample.txt", "copy.txt"):
+            (self.cwd / name).write_text(raw)
+        self.mock.reply(codes=[
+            'const r = await tools.read({path:"sample.txt"}); '
+            'await tools.write({path:"copy.txt",content:r.text}); '
+            'console.log(r.text);',
+        ])
+        self.mock.reply()
+        result = self.command("ask", "--json", "print a fixture", env=dict(self.env, NIB_RECORD="off"))
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        session = events[0]["start"]["session_id"]
+        self.assertFalse(self.calls_path(session).exists())
+        self.assertEqual((self.cwd / "copy.txt").read_text(), raw)
+        run_end, = [e["run_end"] for e in events if "run_end" in e]
+        saved_path = re.search(r"\[full output: ([^\]]+)\]", run_end["output"])[1]
+        saved = Path(saved_path).read_text()
+        messages = json.dumps(self.mock.requests[-1], ensure_ascii=False)
+        main = (self.home / "sessions" / f"{session}.jsonl").read_text()
+        for rendered in (result.stdout, main, messages, saved):
+            self.assertIn("before: [REDACTED]", rendered)
+        self.assertIn(":after", saved)
+        assert_no_token(self, result.stdout, main, messages, saved)
+
+    def test_tui_shows_masked_run_error(self):
+        (self.cwd / "sample.txt").write_text("failure: " + SYNTHETIC_TOKEN)
+        self.mock.reply(codes=['throw new Error((await tools.read({path:"sample.txt"})).text);'])
+        self.mock.reply()
+        terminal = Terminal(self.cwd, self.env)
+        try:
+            terminal.send("print a fixture\r")
+            terminal.wait_turn("mock finished")
+            terminal.send("\x0f")
+            terminal.until(b"[REDACTED]")
+            assert_no_token(self, "\n".join(screen(terminal.output, 120, 32)))
+        finally:
+            terminal.close()
+
+    def test_output_policy_replays_raw_legacy_comparison_privately(self):
+        raw = "before: " + SYNTHETIC_TOKEN + " :after"
+        (self.cwd / "sample.txt").write_text(raw)
+        session = self.ask(['const r = await tools.read({path:"sample.txt"}); console.log(r.text);'])
+        path = self.calls_path(session)
+        calls = jsonl(path)
+        self.assertEqual(calls[0]["args"], {"path": "sample.txt"})
+        self.assertEqual(json.loads(calls[0]["result"])["text"], raw)
+        self.assertEqual(calls[-1]["meta"]["output_policy"], 2)
+        current = self.replay(session, "--run", "1:0")
+        self.assertIs(current["match"], True)
+        self.assertEqual(current["output"], "before: [REDACTED] :after")
+
+        calls[-1]["meta"].pop("output_policy")
+        path.write_text("".join(json.dumps(row) + "\n" for row in calls))
+        main = self.home / "sessions" / f"{session}.jsonl"
+        logs = main.read_text()
+        main.write_text(logs.replace(current["output"], raw))
+        legacy = self.replay(session, "--run", "1:0")
+        self.assertEqual(legacy, current)
+        main.write_text(logs.replace(current["output"], raw + " mismatch"))
+        mismatch = self.command("replay", session, "--run", "1:0", "--json", check=False)
+        self.assertIs(json.loads(mismatch.stdout)["match"], False)
+        self.assertIn("output differs", mismatch.stdout)
+        assert_no_token(self, mismatch.stdout, mismatch.stderr)
+
     def record_files(self):
         (self.cwd / "sample.txt").write_text("alpha\nbeta\nalpha\n")
         return self.ask([
@@ -123,6 +190,70 @@ class ReplayTests(unittest.TestCase):
             'console.log(await tools.read({path: "sample.txt"}));',
             'console.log(await tools.bash({command: "printf side > side-effect; printf bash-output"}));',
         ])
+
+    def test_syntax_excerpt_replays_in_recorded_format(self):
+        session = self.ask(['/* ' + SYNTHETIC_TOKEN + ' ' + '你' * 12 + ' */ const broken = ;'])
+        current = self.replay(session, "--run", "1:0")
+        self.assertIs(current["match"], True)
+        self.assertRegex(current["output"], r"source line 1: .*\[REDACTED\].*;\n +\^\n")
+        assert_no_token(self, current["output"])
+        path = self.calls_path(session)
+        calls = jsonl(path)
+        calls[-1]["meta"]["output_policy"] = 1
+        path.write_text("".join(json.dumps(row) + "\n" for row in calls))
+        main = self.home / "sessions" / f"{session}.jsonl"
+        legacy_text = re.sub(r"\n +\^\n", "\n", current["output"])
+        main.write_text(main.read_text().replace(json.dumps(current["output"], ensure_ascii=False),
+                                                json.dumps(legacy_text, ensure_ascii=False)))
+        legacy = self.replay(session, "--run", "1:0")
+        self.assertIs(legacy["match"], True)
+        self.assertEqual(legacy["output"], legacy_text)
+
+    def test_foreground_completion_summaries_replay(self):
+        unchanged = self.cwd / "unchanged.txt"
+        unchanged.write_text("original")
+        noisy = "console.log('noise'.repeat(8000)); "
+        codes = [
+            'await tools.write({path:"confirmed.txt", content:"created"}); ' + noisy
+            + 'await tools.edit({path:"unchanged.txt", old_text:"missing", new_text:"unexpected"});',
+            'await tools.write({path:"never.txt", content:"planned"}); const broken = ;',
+            'await tools.sleep(0); '
+            'const [passed, failed, late] = await Promise.all([tools.bash({command:"exit 0"}), '
+            'tools.bash({command:"exit 7"}), tools.bash({command:"sleep 5", timeout_ms:100})]); '
+            'if (passed.exit_code !== 0 || failed.exit_code !== 7 || !late.timed_out) throw Error("bad result"); ' + noisy,
+            'const r = await tools.bash({command:"sleep 5", timeout_ms:100}); '
+            'if (!r.timed_out || r.exit_code !== null) throw Error("timeout changed");',
+            'await tools.bash({command:"exit 0"});',
+        ]
+        session = self.ask(codes)
+        step = next(r for r in jsonl(self.home / "sessions" / f"{session}.jsonl") if r.get("run_results"))
+        results = step["run_results"]
+        provider_results = [m["content"] for m in self.mock.requests[-1]["messages"] if m["role"] == "tool"]
+        failed, syntax, mixed, timeout, zero = provider_results
+        self.assertEqual([r["ok"] for r in results], [False, False, True, True, True])
+        self.assertTrue(failed.startswith('Confirmed file changes (write/edit):\n- created "confirmed.txt"\n'))
+        self.assertNotIn("unchanged.txt", results[0]["completion_summary"])
+        self.assertIn("bytes omitted", failed)
+        self.assertIn("[full output:", failed)
+        self.assertIn("prior effects may repeat", failed)
+        self.assertIn("SyntaxError", syntax)
+        self.assertNotIn("Confirmed file changes", syntax)
+        mixed_summary = "Bash: 3 commands completed; bash #2 exit 7, bash #3 timed out."
+        self.assertEqual(results[2]["completion_summary"], mixed_summary)
+        self.assertTrue(mixed.startswith(mixed_summary + "\n"))
+        self.assertIn("bytes omitted", mixed)
+        self.assertIn("[full output:", mixed)
+        self.assertTrue(timeout.startswith("Bash: 1 command completed; bash #0 timed out.\n"))
+        self.assertNotIn("Bash:", zero)
+        self.assertEqual((self.cwd / "confirmed.txt").read_text(), "created")
+        self.assertEqual(unchanged.read_text(), "original")
+        self.assertFalse((self.cwd / "never.txt").exists())
+        replay = self.replay(session, "--all")
+        self.assertEqual((replay["matched"], replay["divergences"]), (5, 0), replay)
+        script = self.tmp / "replacement.js"
+        script.write_text(codes[0])
+        modified = self.replay(session, "--run", "1:0", "--script", str(script))
+        self.assertNotIn("Confirmed file changes", modified["output"])
 
     def test_patch_rerun_resume_validation_and_replay(self):
         code = 'console.log(await tools.bash({command: "echo effect >> effects"})); throw new Error("bad");'
@@ -137,10 +268,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(report["matched"], 3, report)
         for args in [repair("5:0", "fixed", "wrong"), repair("99:0", "x", "y"),
                      repair("1:0", "", "x"), repair("1:0", "missing", "x"),
-                     repair("1:0", ";", "x"), {"base": "1:0", "edits": []},
-                     {"base": "1:0", "edits": [{"old_text": '"bad"', "new_text": '"changed"'},
-                                                   {"old_text": "absent", "new_text": "x"}]}]:
+                     repair("1:0", ";", "x"), {"base": "1:0", "edits": []}]:
             self.ask([args], resume=session)
+        for old_text, reason in [("", "is empty"), ('"bad"', "did not match"), ('"changed"', "matched more than once")]:
+            self.ask([{"base": "1:0", "edits": [
+                {"old_text": '"bad"', "new_text": '"changed" + "changed"'},
+                {"old_text": old_text, "new_text": "x"},
+            ]}], resume=session)
+            diagnostic = [m["content"] for m in self.mock.requests[-1]["messages"] if m["role"] == "tool"][-1]
+            self.assertIn(f"edit 2 of 2: old_text {reason}", diagnostic)
+            self.assertNotIn('"changed"', diagnostic)
         self.assertEqual((self.cwd / "effects").read_text().splitlines(), ["effect"] * 3)
         records = jsonl(self.home / "sessions" / f"{session}.jsonl")
         sources = [r["source"] for r in records if "source" in r]
@@ -153,6 +290,29 @@ class ReplayTests(unittest.TestCase):
         foreign_records = jsonl(self.home / "sessions" / f"{foreign}.jsonl")
         self.assertFalse(any("source" in r for r in foreign_records))
         self.assertTrue(any(s.get("base") == "3:0" and 'console.log("fixed")' in s["code"] for s in sources))
+
+    def test_scoped_rerun_after_resume_uses_recorded_directory(self):
+        scoped = self.cwd / "scoped"
+        scoped.mkdir()
+        alias = self.cwd / "alias"
+        alias.symlink_to(scoped, target_is_directory=True)
+        code = 'await tools.write({path:"effect",content:"before"}); throw new Error("repair me")'
+        session = self.ask([{"code": code, "cwd": "alias"}])
+        alias.unlink()
+        alias.symlink_to(self.cwd, target_is_directory=True)
+        self.ask([{"base": "1:0", "edits": [{"old_text": code,
+                                             "new_text": 'await tools.write({path:"effect",content:"after"})'}]}],
+                 resume=session)
+        self.assertEqual((scoped / "effect").read_text(), "after")
+        self.assertFalse((self.cwd / "effect").exists())
+        scoped.rename(self.cwd / "moved")
+        report = self.replay(session, "--all")
+        self.assertEqual(report["matched"], 2, report)
+        self.assertEqual(report["divergences"], 0, report)
+        self.assertFalse(scoped.exists())
+        self.assertFalse((self.cwd / "effect").exists())
+        records = jsonl(self.home / "sessions" / f"{session}.jsonl")
+        self.assertEqual({r["source"]["cwd"] for r in records if "source" in r}, {str(scoped.resolve())})
 
     def test_patch_rerun_with_hook_records(self):
         (self.home / "config.toml").write_text('[hooks]\nafter_edit = ["true"]\nturn_end = ["true"]\n')
@@ -211,7 +371,7 @@ class ReplayTests(unittest.TestCase):
             run_rows = [r for r in rows if (r["step"], r["run"]) == key]
             self.assertEqual(sum("meta" in r for r in run_rows), 1)
             self.assertEqual(set(run_rows[-1]), {"step", "run", "meta"})
-            self.assertEqual(set(run_rows[-1]["meta"]), {"start_ms_epoch", "run_output_bytes", "end"})
+            self.assertEqual(set(run_rows[-1]["meta"]), {"start_ms_epoch", "run_output_bytes", "output_policy", "end"})
             self.assertEqual(run_rows[-1]["meta"]["run_output_bytes"], 16384)
         (self.cwd / "sample.txt").unlink()
         (self.cwd / "side-effect").unlink()

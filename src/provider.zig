@@ -139,6 +139,14 @@ pub const Config = struct {
         return cfg.custom_provider orelse @tagName(cfg.provider);
     }
 
+    pub fn sameService(cfg: Config, other: Config) bool {
+        return cfg.provider == other.provider and std.mem.eql(u8, cfg.name(), other.name());
+    }
+
+    pub fn sameModel(cfg: Config, other: Config) bool {
+        return cfg.sameService(other) and std.mem.eql(u8, cfg.model, other.model);
+    }
+
     pub fn protocol(cfg: Config) Protocol {
         return if (cfg.provider == .custom) cfg.custom_protocol else definition(cfg.provider).protocol;
     }
@@ -255,6 +263,7 @@ pub const StepEffort = struct {
 
 pub const Message = struct {
     executed_source: ?[]const u8 = null,
+    run_cwd: ?[]const u8 = null,
     role: []const u8,
     content: ?[]const u8 = null,
     tool_calls: ?[]const ToolCall = null,
@@ -266,9 +275,11 @@ pub const Message = struct {
     step_effort: ?StepEffort = null,
     bash_replacements: ?[]const @import("tools/bash/registry.zig").Event = null,
     run_ok: ?bool = null,
+    run_changed_files: ?usize = null,
     tool_summary: ?@import("session/tool_summary.zig").Summary = null,
     step_calls_omitted: ?u64 = null,
     source: ?enum { background, undo } = null,
+    interjection: ?bool = null,
     background_id: ?[]const u8 = null,
     background_ok: ?bool = null,
     background_run: ?@import("session/events.zig").RunCompletion = null,

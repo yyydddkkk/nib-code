@@ -18,7 +18,10 @@ pub const Position = struct {
 
 pub fn position(frame: Frame, entries: []Entry, col: u16, row: u16) ?Position {
     if (frame.window.height == 0) return null;
-    var remaining: u32 = @as(u32, frame.top.row) + @min(row, frame.window.height - 1);
+    const y: u16 = @intCast(frame.window.y_off);
+    if (row < y) return null;
+    var remaining: u32 = @as(u32, frame.top.row) + @min(row - y, frame.window.height - 1);
+    if (frame.top.entry >= entries.len) return null;
     for (entries[frame.top.entry..], frame.top.entry..) |*entry, i| {
         if (remaining < entry.extent(frame.window)) return .{ .entry = i, .row = @intCast(remaining), .col = col };
         remaining -= entry.extent(frame.window);
@@ -41,7 +44,8 @@ pub const History = struct {
 
     pub fn highlight(h: History, screen: *vaxis.Screen, frame: Frame, entries: []Entry) void {
         const range = h.ordered();
-        for (0..@min(frame.window.height, screen.height)) |row| {
+        const y: usize = @intCast(frame.window.y_off);
+        for (y..@min(y + frame.window.height, screen.height)) |row| {
             const p = position(frame, entries, 0, @intCast(row)) orelse break;
             const first = if (p.entry == range.first.entry and p.row == range.first.row) range.first.col else 0;
             const last = if (p.entry == range.last.entry and p.row == range.last.row) range.last.col else screen.width -| 1;
@@ -67,6 +71,7 @@ pub const History = struct {
         var wrote_row = false;
         for (entries[range.first.entry .. range.last.entry + 1], range.first.entry..) |*entry, i| {
             const height = entry.height(body);
+            const pad = entry.verticalPadding(body);
             const start: u32 = if (i == range.first.entry) @min(range.first.row, height) else 0;
             const end: u32 = if (i == range.last.entry) @min(range.last.row, height) else height;
             var row = start;
@@ -75,6 +80,8 @@ pub const History = struct {
                 _ = entry.print(body.child(.{ .y_off = @intCast(-@as(i32, @intCast(row))), .height = height }), true);
                 const count = @min(screen.height, end - row + 1);
                 for (0..count) |r| {
+                    const entry_row = row + r;
+                    if (entry_row < pad or (entry_row < height and entry_row >= height - pad)) continue;
                     if (wrote_row) try out.append(gpa, '\n');
                     wrote_row = true;
                     const first = if (i == range.first.entry and row + r == range.first.row) range.first.col else 0;
