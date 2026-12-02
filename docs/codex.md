@@ -127,7 +127,7 @@ A reused WebSocket that closes (`WebSocketClosed` or `EndOfStream`) before any e
 
 Codex may retry after text/reasoning deltas; displayed failed fragments are not rolled back and may duplicate. Reuse requests, clearing failed partials used for cancellation commits; commit only successful complete Steps, final `end.text` rather than all deltas. Chat Completions retries only before deltas.
 
-Unretried/exhausted failures append independent diagnostic (`error_name`, code/message text, attempts, failed step), outside context/committed messages/context_tokens. Resume ignores; stats counts `errors.provider_failure` without Steps/tokens. Cancellation retains interruption commits.
+Unretried/exhausted failures (all providers) append independent diagnostic (`error_name`, code/message text, attempts, failed step), outside context/committed messages/context_tokens. Resume ignores; stats counts `errors.provider_failure` without Steps/tokens. Cancellation retains interruption commits.
 
 Local verification (temporary fictional credentials only):
 

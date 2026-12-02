@@ -505,8 +505,12 @@ pub const Session = struct {
         const text = if (partial.text.items.len == 0) marker else try std.fmt.allocPrint(a, "{s}\n\n{s}", .{ partial.text.items, marker });
         var reasoning: ?provider.Reasoning = null;
         if (s.cfg.protocol() == .chat_completions and s.cfg.thinking != false) {
-            // DeepSeek thinking mode rejects any later request whose assistant messages lack reasoning_content.
-            reasoning = .{ .provider = s.cfg.provider, .data = if (partial.reasoning.items.len == 0) marker else try a.dupe(u8, partial.reasoning.items) };
+            // DeepSeek thinking mode rejects later requests whose assistant messages lack reasoning_content; other gateways may reject an invented one.
+            if (partial.reasoning.items.len > 0) {
+                reasoning = .{ .provider = s.cfg.provider, .data = try a.dupe(u8, partial.reasoning.items) };
+            } else if (s.sendsReasoningContent(pending)) {
+                reasoning = .{ .provider = s.cfg.provider, .data = marker };
+            }
         }
         var messages: std.ArrayList(provider.Message) = .empty;
         defer messages.deinit(s.gpa);
@@ -516,6 +520,14 @@ pub const Session = struct {
         }
         try messages.append(s.gpa, .{ .role = "assistant", .content = text, .reasoning = reasoning });
         try s.commit(s.history.items.len, messages.items, s.context_tokens + compaction.estimateTokens(messages.items, s.cfg), null);
+    }
+
+    fn sendsReasoningContent(s: *const Session, pending: []const provider.Message) bool {
+        if (model_profile.Family.forModel(s.cfg.model) == .deepseek) return true;
+        for ([_][]const provider.Message{ s.history.items, pending }) |messages| {
+            for (messages) |m| if (m.reasoning) |r| if (r.provider == s.cfg.provider) return true;
+        }
+        return false;
     }
 
     fn finishStepLimit(s: *Session, delivery: *StepDelivery, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, max_steps: usize) !void {
@@ -757,7 +769,7 @@ pub const Session = struct {
                         // Visible failed-attempt deltas must not be committed on later cancellation.
                         f.partial.clear();
                     },
-                    .failed => |failure| if (f.session.cfg.provider == .codex) {
+                    .failed => |failure| {
                         try f.session.log.diagnose(f.io, f.gpa, .{
                             .error_name = @errorName(failure.err),
                             .message = failure.reason,
@@ -857,6 +869,41 @@ test "failed Turn leaves replay equal to in-memory safe history" {
         ctx.activities.clearRetainingCapacity();
         try t.expectError(if (canceled) error.Canceled else error.UnsupportedUriScheme, session.compact(.{ .ctx = &ctx, .emit = Quiet.emit, .onModelActivity = Quiet.activity }, &cancel, &detail));
         try t.expectEqualSlices(ModelActivity, &.{ .started, .finished }, ctx.activities.items);
+    }
+}
+
+test "interrupted Chat Completions Steps invent reasoning only where it is already sent" {
+    const t = std.testing;
+    const Case = struct { model: []const u8, prior_reasoning: bool, partial: []const u8 = "", expected: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .model = "deepseek-flash", .prior_reasoning = false, .expected = "[interrupted by user]" },
+        .{ .model = "claude-sonnet-5-5", .prior_reasoning = false, .expected = null },
+        .{ .model = "claude-sonnet-5-5", .prior_reasoning = true, .expected = "[interrupted by user]" },
+        .{ .model = "claude-sonnet-5-5", .prior_reasoning = false, .partial = "thinking", .expected = "thinking" },
+    };
+    for (cases) |case| {
+        var tmp = t.tmpDir(.{});
+        defer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(t.allocator);
+        defer arena.deinit();
+        const root = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}", .{tmp.sub_path});
+        var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
+        defer client.deinit();
+        const cfg: provider.Config = .{ .base_url = "invalid://local", .api_key = "mock", .model = case.model, .provider = .custom, .custom_provider = "gateway", .custom_protocol = .chat_completions };
+        var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
+        defer session.deinit();
+        if (case.prior_reasoning) try session.commit(session.history.items.len, &.{
+            .{ .role = "user", .content = "earlier" },
+            .{ .role = "assistant", .content = "done", .reasoning = .{ .provider = .custom, .data = "r" } },
+        }, 10, null);
+        var partial: Session.Partial = .{};
+        defer partial.deinit(t.allocator);
+        try partial.reasoning.appendSlice(t.allocator, case.partial);
+        const pending = [_]provider.Message{.{ .role = "user", .content = "go" }};
+        try session.commitInterrupted(&pending, &partial);
+        const last = session.history.items[session.history.items.len - 1];
+        try t.expectEqualStrings("[interrupted by user]", last.content.?);
+        if (case.expected) |data| try t.expectEqualStrings(data, last.reasoning.?.data) else try t.expect(last.reasoning == null);
     }
 }
 
