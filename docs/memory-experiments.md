@@ -142,9 +142,34 @@ Measured on macOS 27.0 arm64 (Mac17,3, 16 KiB pages), native stripped ReleaseFas
 
 An identical-binary long batch gave a post-Turn median delta of 0 KiB (range −224 to +176). Long restore-ready footprint fell 2,784 and 2,816 KiB. Paired median latency shifts for the two new Turns were within 0.5 ms in both batches; one first-Turn tail outlier did not repeat. The original resumed scenario's +128 KiB did not repeat. The benefit is specific to larger logs. Releasing only the input buffer in a separate experiment saved 320 and 240 KiB post-Turn and increased the restore-ready footprint, so that change was not retained.
 
+## Responses encoding after a long restore
+
+An instrumented run of the same 64-Turn workload measured these allocations for the first full Responses request. Counts are requested bytes, not resident memory; arena capacity includes slack and is not additive with the allocations inside it. WebSocket payload construction was not profiled.
+
+| Part | Size |
+| --- | ---: |
+| Retained history roles, content and reasoning (before encoding) | 2.03 MiB |
+| Decoded reasoning and normalized replay items, all 64 messages / largest message | 2.59 MiB / 41.6 KiB |
+| Serialized input, used / capacity at final serialization | 1.03 MiB / 1.11 MiB |
+| Tool definitions, parsing and serialization | 4.8 KiB |
+| Final request body, outside the encoder arena | 1.03 MiB |
+| Encoder arena capacity, including growth and unused space | 6.47 MiB |
+| CA DER payload / TLS connection buffers / SSE response buffer | 165 / 58 / 64 KiB |
+
+Each compatible reasoning message now uses a separate reusable scratch arena, reset once its items have been serialized. History, the final body and its encoding, tool definitions, and connection behavior are unchanged. The uninstrumented comparison uses the Session restore scratch change as its baseline, with the same Mac, local HTTPS mock, and seven alternating pairs per batch described above.
+
+| Scenario | Paired post-Turn footprint delta, KiB | Repeat | Paired sampled peak agent footprint delta, KiB |
+| --- | ---: | ---: | ---: |
+| Long | −6,016 (−6,464 to −5,728) | −5,856 (−6,016 to −5,776) | −6,000 |
+| Short | +96 | — | +112 |
+| Resumed (100 Turns) | −48 | — | −48 |
+| Wide | +96 | — | +96 |
+
+The long-workload paired median time to the rendered answer shifted by −0.04/+0.55 ms for the first/follow-up Turn and −1.58/+0.03 ms on repeat. The process-footprint change includes allocator page reuse and is not a count of bytes removed from the JSON. Do not generalize the large-history result to small requests, other protocols or Linux PSS.
+
 ## Open leads
 
-1. Measure memory while encoding requests after long restores; distinguish encoder scratch from retained history and transport state before changing ownership.
+1. Attribute the input buffer and final request body overlap on long requests before changing serialization. Measure WebSocket continuation separately from SSE.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
