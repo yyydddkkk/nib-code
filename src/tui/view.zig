@@ -339,7 +339,7 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     var view: Viewport = .{ .pending = -30 };
     const busy: status.Status = .{ .cfg = mock_cfg, .busy = .{ .phase = .thinking, .ms = 0 } };
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
-    const body_before = try gpa.dupe(vaxis.Cell, screen.buf[0 .. 19 * 100]);
+    const body_before = try gpa.dupe(vaxis.Screen.StoredCell, screen.buf[0 .. 19 * 100]);
     defer gpa.free(body_before);
     try t.entries.items[1].text.appendSlice(gpa, "\nmore streamed text");
     try t.add(gpa, .info, "Run output");

@@ -71,6 +71,20 @@ Two lessons from v6: the rodata orderer must skip sections over about 32 KiB (a 
 - v3 changes (parse TOML once, direct root log header encoding): no measurable idle effect.
 - `Session` is 3.3 KB, `App` 16 KB, `PagedLoop(Event)` 8 KB. Not the cause of anything.
 
+## Dense cells with out-of-line metadata (0.31.0)
+
+The compact-cell prototype keeps dense grids and leaves the public `Cell` unchanged. The live backing cell drops from 136 to 56 bytes on x86-64; the previous-frame backing cell drops from 128 to 72 bytes. Grapheme slices and widths stay intact, and the previous frame still owns its grapheme bytes. Live cells with links or images carry their complete metadata out of line; previous-frame hyperlink bytes are owned and allocated only on use. The delta for the dense arrays alone is 136 bytes per terminal cell, before optional backing allocations.
+
+Measured with the [full-agent HTTPS probe](full-agent-memory.md), stripped ReleaseFast Linux x86-64 musl, Zig 0.17.0, seven interleaved trials per build per scenario. Values are KiB. Deltas are medians of paired observations, not differences of the marginal medians.
+
+| Scenario | Post-Turn agent PSS, baseline → compact | Paired PSS delta | Sampled peak agent RSS, baseline → compact |
+| --- | ---: | ---: | ---: |
+| Short | 10,928 → 10,124 | −832 | 18,852 → 18,156 |
+| Resumed | 11,088 → 10,496 | −596 | 12,348 → 11,956 |
+| Wide | 13,420 → 11,092 | −2,340 | 14,468 → 12,176 |
+
+A second batch gave a short PSS delta of −432 KiB and a wide delta of −2,336 KiB. The short median time to the final rendered answer stayed within 1.3 ms of baseline in both batches. The wide edit Turn took 27.22 → 32.46 ms in the first batch and 25.89 → 37.61 ms in the second. This end-to-end signal does not isolate rendering, but is enough to hold the change as a prototype pending attribution. The 60-Turn 283×73 terminal-output probe emitted identical masked bytes for both builds in one comparison.
+
 ## Open leads
 
 1. **Shrink `Cell`** (tracked in #223). It is 136 B: `image` 52, `link` 32, `char` 24, `style` 20, the remaining 8 are three small fields plus padding. `image` and `link` are empty in nearly every cell, so both need to become small handles for the saving to be large. Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.
