@@ -116,13 +116,16 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
     var model: ?[]const u8 = null;
     var replacements: std.StringHashMap(@import("../../tools/bash/registry.zig").Event) = .init(gpa);
     defer replacements.deinit();
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
     var lines = std.mem.splitScalar(u8, data, '\n');
     var torn = false;
     var steps: usize = 0;
     while (lines.next()) |line| {
         if (lines.peek() == null) break;
         if (line.len == 0) continue;
-        const r = schema.parseRecord(a, line) catch |err| {
+        defer _ = scratch.reset(.retain_capacity);
+        const r = schema.parseRecordWithScratch(a, scratch.allocator(), line) catch |err| {
             if (err == error.OutOfMemory) return err;
             torn = true;
             continue;
