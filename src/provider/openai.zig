@@ -149,7 +149,7 @@ pub fn stream(
         const chunk = std.json.parseFromSliceLeaky(Chunk, arena.allocator(), data, .{
             .ignore_unknown_fields = true,
         }) catch return error.InvalidResponse;
-        if (sink.timing) |timing| observeTiming(timing, chunk);
+        if (sink.timing) |timing| try observeTiming(timing, chunk);
         if (chunk.usage) |u| usage = .{ .prompt_tokens = u.prompt_tokens, .completion_tokens = u.completion_tokens, .prompt_cache_hit_tokens = if (u.prompt_tokens_details) |d| d.cached_tokens else u.prompt_cache_hit_tokens, .prompt_cache_write_tokens = if (u.prompt_tokens_details) |d| d.cache_write_tokens else 0 };
         for (chunk.choices) |choice| {
             if (choice.finish_reason) |reason| finish_tool_calls = std.mem.eql(u8, reason, "tool_calls");
@@ -205,10 +205,10 @@ fn upload(req: *std.http.Client.Request, body: []const u8) std.Io.Writer.Error!v
     try req.connection.?.flush();
 }
 
-fn observeTiming(timing: *@import("../provider.zig").ModelTiming, chunk: Chunk) void {
+fn observeTiming(timing: *@import("../provider.zig").ModelTiming, chunk: Chunk) !void {
     for (chunk.choices) |choice| {
         for (choice.delta.tool_calls) |call| {
-            if (call.function.arguments) |args| timing.arguments(call.index, args.len);
+            if (call.function.arguments) |args| try timing.arguments(call.index, args.len);
         }
     }
 }
@@ -355,7 +355,8 @@ test "chat timing collects argument chunks without emitted text" {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const out = arena.allocator();
-    var timing: @import("../provider.zig").ModelTiming = .init(t.io, .now(t.io, .awake));
+    var timing: @import("../provider.zig").ModelTiming = .init(t.allocator, t.io, .now(t.io, .awake));
+    defer timing.deinit();
     const chunks = [_][]const u8{
         "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"run\"}}]}}]}",
         "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\"}}]}}]}",
@@ -363,7 +364,7 @@ test "chat timing collects argument chunks without emitted text" {
     };
     for (chunks) |data| {
         const chunk = try std.json.parseFromSliceLeaky(Chunk, out, data, .{});
-        observeTiming(&timing, chunk);
+        try observeTiming(&timing, chunk);
     }
     timing.bind(0, 0);
     const calls = [_]ToolCall{.{ .id = "call", .function = .{ .name = "run", .arguments = "{}" } }};

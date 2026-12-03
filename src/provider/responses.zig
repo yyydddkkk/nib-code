@@ -97,7 +97,7 @@ pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.
             }
             if (detail.*) |d| gpa.free(d);
             detail.* = null;
-            if (sink.timing) |timing| timing.used = 0;
+            if (sink.timing) |timing| timing.clearArguments();
             return streamSse(gpa, out, client, cfg, cache_key, messages, tools_json, max_tokens, sink, cancel, detail, monitor);
         };
     }
@@ -570,7 +570,7 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
                 }
             };
         };
-        if (sink.timing) |timing| observeTiming(timing, ev);
+        if (sink.timing) |timing| try observeTiming(timing, ev);
         if (std.mem.eql(u8, ev.type, "response.output_text.delta") or std.mem.eql(u8, ev.type, "response.refusal.delta")) {
             const delta = ev.delta orelse return error.InvalidResponse;
             try text.appendSlice(gpa, delta);
@@ -625,9 +625,9 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     return .{ .text = try out.dupe(u8, text.items), .phase = phase, .reasoning = if (replayable and items.items.len > 0) .{ .provider = .codex, .data = try std.json.Stringify.valueAlloc(out, items.items, .{}), .includes_output = true } else if (reasoning.items.len > 0) .{ .provider = .codex, .data = try std.json.Stringify.valueAlloc(out, reasoning.items, .{}) } else null, .tool_calls = try out.dupe(p.ToolCall, calls.items), .usage = usage };
 }
 
-fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) void {
+fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) !void {
     if (std.mem.eql(u8, ev.type, "response.function_call_arguments.delta") or std.mem.eql(u8, ev.type, "response.custom_tool_call_input.delta")) {
-        if (ev.delta) |delta| timing.arguments(ev.output_index, delta.len);
+        if (ev.delta) |delta| try timing.arguments(ev.output_index, delta.len);
     } else if (std.mem.eql(u8, ev.type, "response.output_item.added") or std.mem.eql(u8, ev.type, "response.output_item.done")) {
         const item = ev.item orelse return;
         if (item != .object) return;
@@ -637,9 +637,9 @@ fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) void {
         const args = item.object.get(key) orelse return;
         if (args != .string) return;
         if (std.mem.eql(u8, ev.type, "response.output_item.added")) {
-            timing.arguments(ev.output_index, args.string.len);
+            try timing.arguments(ev.output_index, args.string.len);
         } else {
-            timing.finalArguments(ev.output_index, args.string.len);
+            try timing.finalArguments(ev.output_index, args.string.len);
         }
     }
 }
@@ -1028,7 +1028,8 @@ test "Codex parser times argument deltas and final-only calls at sparse output i
     var cancel: std.atomic.Value(bool) = .init(false);
     var detail: ?[]u8 = null;
     defer if (detail) |text| t.allocator.free(text);
-    var timing: p.ModelTiming = .init(t.io, .now(t.io, .awake));
+    var timing: p.ModelTiming = .init(t.allocator, t.io, .now(t.io, .awake));
+    defer timing.deinit();
     var reader: std.Io.Reader = .fixed(bytes.written());
     const reply = try readStream(t.allocator, out, &reader, .{ .ctx = &count, .onDelta = Counter.delta, .timing = &timing }, &cancel, &detail);
     try t.expectEqual(@as(usize, 0), count);
