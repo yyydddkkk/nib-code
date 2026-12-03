@@ -127,9 +127,24 @@ Measured with the full-agent HTTPS probe, Zig 0.17.0, stripped ReleaseFast Linux
 
 An earlier batch before the WebSocket fallback cleanup gave paired deltas of −724, −1,328 and −952 KiB, respectively. In the final batch, short whole-tree peak RSS fell from 29,864 to 25,732 KiB. Short peak agent anonymous memory fell from 6,644 to 4,584 KiB, but five-second post-Turn anonymous memory was nearly unchanged (3,688 to 3,664 KiB). The executable shrank from 6,916,400 to 5,851,008 bytes, mostly in read-only data. The 140×40 fresh startup RSS rose from 4,524 to 4,652 KiB; this is a Turn memory improvement, not an across-the-board idle improvement. Median time to the rendered answer did not grow by more than 0.2 ms for any Turn in the final batch; seven trials do not rule out a tail regression.
 
+## Session restore: JSON parse scratch
+
+A separate arena for the temporary JSON value tree is reused across records and released when replay ends. The typed record uses the original allocator; restored messages, legacy reasoning and tuning keys do not borrow from scratch. This experiment leaves the input file buffer unchanged.
+
+Measured on macOS 27.0 arm64 (Mac17,3, 16 KiB pages), native stripped ReleaseFast with Zig 0.17.0, against `fb7da64`. The local adapter uses the full-screen TUI workload with verified loopback HTTPS and samples the macOS physical footprint, not Linux PSS. The additional long case restores a 2.11 MiB JSONL file committed by nib over 64 mock Turns, then edits and verifies a file in two new Turns. Values are paired differences in KiB from seven alternating pairs per batch.
+
+| Scenario | Agent footprint five seconds after the final reply | Repeat | Sampled peak agent footprint |
+| --- | ---: | ---: | ---: |
+| Long | −3,456 | −3,472 | −3,456 |
+| Short | −16 | — | −16 |
+| Resumed (100 Turns) | +128 | 0 | +128 |
+| Wide | −48 | — | −48 |
+
+An identical-binary long batch gave a post-Turn median delta of 0 KiB (range −224 to +176). Long restore-ready footprint fell 2,784 and 2,816 KiB. Paired median latency shifts for the two new Turns were within 0.5 ms in both batches; one first-Turn tail outlier did not repeat. The original resumed scenario's +128 KiB did not repeat. The benefit is specific to larger logs. Releasing only the input buffer in a separate experiment saved 320 and 240 KiB post-Turn and increased the restore-ready footprint, so that change was not retained.
+
 ## Open leads
 
-1. Profile Session restore in a larger, unmodified log. `Log.restore` keeps the file bytes and JSON parse intermediates in the Session arena; quantify retained temporary data separately from active history and TUI entries before changing ownership.
+1. Measure memory while encoding requests after long restores; distinguish encoder scratch from retained history and transport state before changing ownership.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
