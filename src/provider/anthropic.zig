@@ -266,7 +266,7 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             if (d.partial_json) |value| {
                 try b.args.appendSlice(a, value);
                 if (sink.monitor) |m| m.content(value.len);
-                if (sink.timing) |timing| timing.arguments(ev.index, value.len);
+                if (sink.timing) |timing| try timing.arguments(ev.index, value.len);
                 if (value.len > 0) try sink.toolArguments();
             }
         } else if (std.mem.eql(u8, ev.type, "content_block_stop")) {
@@ -300,7 +300,7 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             const args = try std.json.Stringify.valueAlloc(out, input, .{});
             try calls.append(a, .{ .id = try out.dupe(u8, try string(b.value, "id")), .function = .{ .name = try out.dupe(u8, try string(b.value, "name")), .arguments = args } });
             if (sink.timing) |timing| {
-                timing.finalArguments(index, b.args.items.len);
+                try timing.finalArguments(index, b.args.items.len);
                 timing.bind(index, calls.items.len - 1);
             }
         }

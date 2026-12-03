@@ -1,6 +1,6 @@
-# Idle memory experiments (0.29.0 to 0.30.0)
+# Memory experiments
 
-Local experiments on how much memory an idle `nib` TUI holds, and which changes are worth keeping. Nothing here shipped. Dated 2026-12-01; all numbers are observations from one Linux x86-64 machine, Zig 0.17.0, `-Doptimize=ReleaseSmall`, musl target.
+Local experiments on TUI and full-agent memory. The idle experiments date to 2026-12-01 and did not ship. They used Zig 0.17.0 and `-Doptimize=ReleaseSmall` on Linux x86-64 musl; later sections name their own build settings.
 
 ## Summary
 
@@ -113,13 +113,25 @@ Without instrumentation, the full-agent comparison measured these medians (KiB).
 
 In a second uninstrumented batch, the wide edit Turn was 28.72 → 21.85 ms (maximum 47.71 → 27.07 ms) and wide paired PSS fell 2,336 KiB. Short paired PSS fell only 252 KiB in that batch, below the 512 KiB engineering threshold. Treat this as a repeatable wide-screen improvement, not a large short-session win. The 283×73 populated-screen probe again emitted identical masked terminal output.
 
+## Tool argument progress storage (0.32.0 reference)
+
+Every Step used to reserve space for 65 streams of 1,024 timestamp/byte-count pairs in `Session.runSteps`, even for text-only replies. The initialized slot array also produced a large constant in the Linux executable. The candidate grows each stream's progress buffer on demand, frees samples on retry or WebSocket fallback, and preserves the 1,024-point sampling cap and the 32-point log representation.
+
+Measured with the full-agent HTTPS probe, Zig 0.17.0, stripped ReleaseFast Linux x86-64 musl, seven interleaved trials per binary and scenario. The 0.32.0 reference was built from the release tree with the same flags. Values are KiB; paired deltas are medians of per-trial differences.
+
+| Scenario | Post-Turn agent PSS, reference → candidate | Paired PSS delta (range) | Sampled peak agent RSS, reference → candidate |
+| --- | ---: | ---: | ---: |
+| Short | 10,128 → 9,144 | −908 (−1,572 to −244) | 18,112 → 14,028 |
+| Resumed | 10,496 → 9,532 | −968 (−1,180 to −788) | 11,952 → 9,700 |
+| Wide | 11,072 → 9,908 | −1,160 (−1,392 to −920) | 11,992 → 10,096 |
+
+An earlier batch before the WebSocket fallback cleanup gave paired deltas of −724, −1,328 and −952 KiB, respectively. In the final batch, short whole-tree peak RSS fell from 29,864 to 25,732 KiB. Short peak agent anonymous memory fell from 6,644 to 4,584 KiB, but five-second post-Turn anonymous memory was nearly unchanged (3,688 to 3,664 KiB). The executable shrank from 6,916,400 to 5,851,008 bytes, mostly in read-only data. The 140×40 fresh startup RSS rose from 4,524 to 4,652 KiB; this is a Turn memory improvement, not an across-the-board idle improvement. Median time to the rendered answer did not grow by more than 0.2 ms for any Turn in the final batch; seven trials do not rule out a tail regression.
+
 ## Open leads
 
-1. **Shrink `Cell`** (tracked in #223). It is 136 B: `image` 52, `link` 32, `char` 24, `style` 20, the remaining 8 are three small fields plus padding. `image` and `link` are empty in nearly every cell, so both need to become small handles for the saving to be large. Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.
+1. Profile Session restore in a larger, unmodified log. `Log.restore` keeps the file bytes and JSON parse intermediates in the Session arena; quantify retained temporary data separately from active history and TUI entries before changing ownership.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
-3. `Session.runSteps` has a 1.1 MB stack frame. Idle runs never enter it, but every Turn pays it on the thread stack. Worth a look for peak memory, not idle.
-4. Fold the populated-screen scenario into the idle benchmark so one command reports both. Today they are separate (`bench-idle.py` is in the unpublished archive, `scripts/fullscreen.py` is in the repository).
-5. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
+3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
 ## Where things are
 

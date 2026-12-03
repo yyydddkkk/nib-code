@@ -580,7 +580,8 @@ pub const Session = struct {
             const step_effort: provider.StepEffort = .{ .effort = s.cfg.loggedEffort() };
             try sink.emit(sink.ctx, .{ .step = .{ .n = s.steps + 1, .effort = step_effort.effort } });
             const started: std.Io.Clock.Timestamp = .now(s.io, .awake);
-            var model_timing: provider.ModelTiming = .init(s.io, started);
+            var model_timing: provider.ModelTiming = .init(s.gpa, s.io, started);
+            defer model_timing.deinit();
             var attempts: u32 = 0;
             var first_data_ms: ?u64 = null;
             const buffer_text = s.tools.background.pending(s.io);
