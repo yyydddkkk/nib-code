@@ -322,12 +322,25 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     const a = arena.allocator();
     var reasoning_scratch: std.heap.ArenaAllocator = .init(gpa);
     defer reasoning_scratch.deinit();
-    var input: std.Io.Writer.Allocating = .init(a);
-    const w = &input.writer;
-    try w.writeByte('[');
-    var separator: []const u8 = "";
     const developer_system = usesDeveloperSystem(cfg);
     var instructions: []const u8 = default_instructions;
+    if (!developer_system) {
+        var reversed = std.mem.reverseIterator(messages);
+        while (reversed.next()) |m| {
+            if (std.mem.eql(u8, m.role, "system")) {
+                instructions = m.content orelse continue;
+                break;
+            }
+        }
+    }
+
+    var body: std.Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
+    const w = &body.writer;
+    try w.print(
+        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f},"input":[
+    , .{ std.json.fmt(cfg.model, .{}), std.json.fmt(cache_key, .{}), std.json.fmt(instructions, .{}) });
+    var separator: []const u8 = "";
     var pending_images: std.ArrayList(InputItem) = .empty;
     for (messages, 0..) |m, index| {
         if (std.mem.eql(u8, m.role, "system")) {
@@ -336,8 +349,6 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
                     try w.print("{s}{f}", .{ separator, std.json.fmt(.{ .role = "developer", .content = text }, .{}) });
                     separator = ",";
                 };
-            } else {
-                instructions = m.content orelse instructions;
             }
             continue;
         }
@@ -428,9 +439,36 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     else
         "";
     const service_tier = if (cfg.codexServiceTier()) |tier| try std.fmt.allocPrint(a, ",\"service_tier\":{f}", .{std.json.fmt(tier, .{})}) else "";
-    return std.fmt.allocPrint(gpa,
-        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f},"input":{s},"include":["reasoning.encrypted_content"]{s}{s}{s}{s}}}
-    , .{ std.json.fmt(cfg.model, .{}), std.json.fmt(cache_key, .{}), std.json.fmt(instructions, .{}), input.written(), if (tools.len == 0) "" else try std.fmt.allocPrint(a, ",\"tools\":{s}", .{tool_writer.written()}), reasoning, format, service_tier });
+    try w.writeAll(",\"include\":[\"reasoning.encrypted_content\"]");
+    if (tools.len != 0) try w.print(",\"tools\":{s}", .{tool_writer.written()});
+    try w.print("{s}{s}{s}}}", .{ reasoning, format, service_tier });
+    return body.toOwnedSlice();
+}
+
+test "Responses keeps exact request bytes with interleaved system messages" {
+    const t = std.testing;
+    const messages: []const p.Message = &.{
+        .{ .role = "system", .content = "first" },
+        .{ .role = "user", .content = "quoted \"text\"" },
+        .{ .role = "system", .content = "last\nsystem" },
+        .{ .role = "system" },
+    };
+    const tools =
+        \\[{"type":"function","function":{"name":"other","description":"test","parameters":{"type":"object"}}}]
+    ;
+    const legacy: p.Config = .{ .provider = .openai, .model = "gpt-6.1-sol", .base_url = "", .api_key = "", .reasoning_summary = .auto };
+    const old_body = try requestBody(t.allocator, t.io, legacy, "key", messages, tools, null);
+    defer t.allocator.free(old_body);
+    try t.expectEqualStrings(
+        \\{"model":"gpt-6.1-sol","prompt_cache_key":"key","store":false,"stream":true,"instructions":"last\nsystem","input":[{"role":"user","content":"quoted \"text\""}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"other","description":"test","parameters":{"type":"object"},"strict":false}],"reasoning":{"summary":"auto"}}
+    , old_body);
+    var modern = legacy;
+    modern.model = "gpt-6.2-sol";
+    const new_body = try requestBody(t.allocator, t.io, modern, "key", messages, tools, null);
+    defer t.allocator.free(new_body);
+    try t.expectEqualStrings(
+        \\{"model":"gpt-6.2-sol","prompt_cache_key":"key","store":false,"stream":true,"instructions":"You are a helpful assistant.","input":[{"role":"developer","content":"first"},{"role":"user","content":"quoted \"text\""},{"role":"developer","content":"last\nsystem"}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"other","description":"test","parameters":{"type":"object"},"strict":false}],"reasoning":{"summary":"auto"}}
+    , new_body);
 }
 
 test "Responses only requests Fast for supported Codex GPT models when enabled" {
