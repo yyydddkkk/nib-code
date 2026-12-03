@@ -320,6 +320,8 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var reasoning_scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer reasoning_scratch.deinit();
     var input: std.Io.Writer.Allocating = .init(a);
     const w = &input.writer;
     try w.writeByte('[');
@@ -340,9 +342,11 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
             continue;
         }
         if (m.reasoning) |r| if (r.compatible(cfg)) {
-            const items = try std.json.parseFromSliceLeaky([]const std.json.Value, a, r.data, .{});
+            const scratch = reasoning_scratch.allocator();
+            defer _ = reasoning_scratch.reset(.retain_capacity);
+            const items = try std.json.parseFromSliceLeaky([]const std.json.Value, scratch, r.data, .{});
             for (items) |raw| {
-                const item = if (r.includes_output) (try ws_state.normalize(a, raw) orelse return error.InvalidResponse) else raw;
+                const item = if (r.includes_output) (try ws_state.normalize(scratch, raw) orelse return error.InvalidResponse) else raw;
                 try w.print("{s}{f}", .{ separator, std.json.fmt(item, .{}) });
                 separator = ",";
             }
@@ -773,6 +777,35 @@ test "GPT-6.2+ on Codex and OpenAI sends system prompt as leading developer inpu
             try t.expectEqualStrings("user", input[0].object.get("role").?.string);
         }
     }
+}
+
+test "Responses serializes each restored reasoning message before reusing scratch" {
+    const t = std.testing;
+    const cfg: p.Config = .{ .provider = .openai, .model = "gpt-6.2-sol", .base_url = "", .api_key = "" };
+    const messages: []const p.Message = &.{
+        .{ .role = "assistant", .content = "do not duplicate", .reasoning = .{
+            .provider = .openai,
+            .model = cfg.model,
+            .includes_output = true,
+            .data =
+            \\[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first\n"},{"type":"refusal","refusal":"second"}],"phase":"commentary"}]
+            ,
+        } },
+        .{ .role = "assistant", .content = "final text", .reasoning = .{
+            .provider = .openai,
+            .model = cfg.model,
+            .data =
+            \\[{"type":"reasoning","encrypted_content":"second\u0041"}]
+            ,
+        } },
+        .{ .role = "user", .content = "next" },
+    };
+    const body = try requestBody(t.allocator, t.io, cfg, "test", messages, "[]", null);
+    defer t.allocator.free(body);
+    const expected =
+        \\"input":[{"role":"assistant","content":"first\nsecond","phase":"commentary"},{"type":"reasoning","encrypted_content":"secondA"},{"role":"assistant","content":"final text"},{"role":"user","content":"next"}]
+    ;
+    try t.expect(std.mem.indexOf(u8, body, expected) != null);
 }
 
 test "Codex reasoning mapping and readable summaries" {
