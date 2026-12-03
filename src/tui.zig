@@ -2185,3 +2185,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         try t.expectEqualStrings("s", vx.screen.readCell(7, top.row + 7).?.char.grapheme);
     }
 }
+
+test {
+    _ = @import("tui/cell_storage_test.zig");
+}

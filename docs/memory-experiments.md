@@ -71,6 +71,48 @@ Two lessons from v6: the rodata orderer must skip sections over about 32 KiB (a 
 - v3 changes (parse TOML once, direct root log header encoding): no measurable idle effect.
 - `Session` is 3.3 KB, `App` 16 KB, `PagedLoop(Event)` 8 KB. Not the cause of anything.
 
+## Dense cells with out-of-line metadata (0.31.0)
+
+The compact-cell prototype keeps dense grids and leaves the public `Cell` unchanged. The live backing cell drops from 136 to 56 bytes on x86-64; the previous-frame backing cell drops from 128 to 72 bytes. Grapheme slices and widths stay intact, and the previous frame still owns its grapheme bytes. Live cells with links or images carry their complete metadata out of line; previous-frame hyperlink bytes are owned and allocated only on use. The delta for the dense arrays alone is 136 bytes per terminal cell, before optional backing allocations.
+
+Measured with the [full-agent HTTPS probe](full-agent-memory.md), stripped ReleaseFast Linux x86-64 musl, Zig 0.17.0, seven interleaved trials per build per scenario. Values are KiB. Deltas are medians of paired observations, not differences of the marginal medians.
+
+| Scenario | Post-Turn agent PSS, baseline → compact | Paired PSS delta | Sampled peak agent RSS, baseline → compact |
+| --- | ---: | ---: | ---: |
+| Short | 10,928 → 10,124 | −832 | 18,852 → 18,156 |
+| Resumed | 11,088 → 10,496 | −596 | 12,348 → 11,956 |
+| Wide | 13,420 → 11,092 | −2,340 | 14,468 → 12,176 |
+
+A second batch gave a short PSS delta of −432 KiB and a wide delta of −2,336 KiB. The short median time to the final rendered answer stayed within 1.3 ms of baseline in both batches. The wide edit Turn took 27.22 → 32.46 ms in the first batch and 25.89 → 37.61 ms in the second. This end-to-end signal prompted the phase breakdown below. The 60-Turn 283×73 terminal-output probe emitted identical masked bytes for both builds in one comparison.
+
+### Wide Turn latency attribution
+
+Temporary instrumentation on both builds recorded monotonic timestamps around TUI layout, libvaxis diff and final flush. The same HTTPS probe also timestamped mock request arrival and final SSE write, and read request and Run durations from the Session log. The instrumentation was not included in shipped code or in the final memory comparison.
+
+Seven interleaved trials per build at 283×73, median milliseconds. Frame sums include frames from submission through the rendered answer (18 frames in the median trial for all three builds). Intervals overlap across threads and medians are not additive.
+
+| Phase | Original | Compact v1 | Compact with diff fast path |
+| --- | ---: | ---: | ---: |
+| Submit to rendered answer | 23.91 | 28.19 | 22.12 |
+| Submit to first request received by the mock | 15.89 | 19.87 | 13.50 |
+| Tool reply sent by mock to follow-up request received | 6.58 | 6.36 | 6.34 |
+| Final reply sent by mock to answer observed in PTY | 1.58 | 1.96 | 1.72 |
+| TUI frame preparation and layout, sum | 3.30 | 3.74 | 3.89 |
+| libvaxis frame diff, sum | 7.47 | 10.05 | 4.58 |
+| libvaxis diff per keypress-triggered frame | 0.421 | 0.468 | 0.232 |
+
+The largest measured change was before the first request, where typing generated most of the frames. On v1 the diff expanded every dense cell into a full `Cell` even if it would skip painting it. Comparing the compact records in place and expanding only cells with metadata or cells that need painting removed the observed rendering regression without touching cell capacity, image positioning, or the link ownership rules. This measures the original workload and does not establish a general speedup.
+
+Without instrumentation, the full-agent comparison measured these medians (KiB). The wide edit Turn was 22.40 → 22.22 ms; the candidate's slowest of seven was 39.70 ms versus 26.57 ms for baseline. The identical median does not rule out a tail regression.
+
+| Scenario | Post-Turn agent PSS, baseline → fast | Paired PSS delta | Sampled peak agent RSS, baseline → fast |
+| --- | ---: | ---: | ---: |
+| Short | 10,704 → 10,260 | −552 | 18,664 → 18,308 |
+| Resumed | 11,076 → 10,520 | −408 | 12,532 → 11,956 |
+| Wide | 13,432 → 11,296 | −2,340 | 14,520 → 12,176 |
+
+In a second uninstrumented batch, the wide edit Turn was 28.72 → 21.85 ms (maximum 47.71 → 27.07 ms) and wide paired PSS fell 2,336 KiB. Short paired PSS fell only 252 KiB in that batch, below the 512 KiB engineering threshold. Treat this as a repeatable wide-screen improvement, not a large short-session win. The 283×73 populated-screen probe again emitted identical masked terminal output.
+
 ## Open leads
 
 1. **Shrink `Cell`** (tracked in #223). It is 136 B: `image` 52, `link` 32, `char` 24, `style` 20, the remaining 8 are three small fields plus padding. `image` and `link` are empty in nearly every cell, so both need to become small handles for the saving to be large. Fewer bytes per cell cuts both dense arrays without changing render logic and without the full-screen regression. Needs a libvaxis patch or an upstream change; check which fields the renderer reads.

@@ -45,6 +45,7 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "third_party/vaxis",
         // For example...
         //"LICENSE",
         //"README.md",
