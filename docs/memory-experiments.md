@@ -83,7 +83,35 @@ Measured with the [full-agent HTTPS probe](full-agent-memory.md), stripped Relea
 | Resumed | 11,088 → 10,496 | −596 | 12,348 → 11,956 |
 | Wide | 13,420 → 11,092 | −2,340 | 14,468 → 12,176 |
 
-A second batch gave a short PSS delta of −432 KiB and a wide delta of −2,336 KiB. The short median time to the final rendered answer stayed within 1.3 ms of baseline in both batches. The wide edit Turn took 27.22 → 32.46 ms in the first batch and 25.89 → 37.61 ms in the second. This end-to-end signal does not isolate rendering, but is enough to hold the change as a prototype pending attribution. The 60-Turn 283×73 terminal-output probe emitted identical masked bytes for both builds in one comparison.
+A second batch gave a short PSS delta of −432 KiB and a wide delta of −2,336 KiB. The short median time to the final rendered answer stayed within 1.3 ms of baseline in both batches. The wide edit Turn took 27.22 → 32.46 ms in the first batch and 25.89 → 37.61 ms in the second. This end-to-end signal prompted the phase breakdown below. The 60-Turn 283×73 terminal-output probe emitted identical masked bytes for both builds in one comparison.
+
+### Wide Turn latency attribution
+
+Temporary instrumentation on both builds recorded monotonic timestamps around TUI layout, libvaxis diff and final flush. The same HTTPS probe also timestamped mock request arrival and final SSE write, and read request and Run durations from the Session log. The instrumentation was not included in shipped code or in the final memory comparison.
+
+Seven interleaved trials per build at 283×73, median milliseconds. Frame sums include frames from submission through the rendered answer (18 frames in the median trial for all three builds). Intervals overlap across threads and medians are not additive.
+
+| Phase | Original | Compact v1 | Compact with diff fast path |
+| --- | ---: | ---: | ---: |
+| Submit to rendered answer | 23.91 | 28.19 | 22.12 |
+| Submit to first request received by the mock | 15.89 | 19.87 | 13.50 |
+| Tool reply sent by mock to follow-up request received | 6.58 | 6.36 | 6.34 |
+| Final reply sent by mock to answer observed in PTY | 1.58 | 1.96 | 1.72 |
+| TUI frame preparation and layout, sum | 3.30 | 3.74 | 3.89 |
+| libvaxis frame diff, sum | 7.47 | 10.05 | 4.58 |
+| libvaxis diff per keypress-triggered frame | 0.421 | 0.468 | 0.232 |
+
+The largest measured change was before the first request, where typing generated most of the frames. On v1 the diff expanded every dense cell into a full `Cell` even if it would skip painting it. Comparing the compact records in place and expanding only cells with metadata or cells that need painting removed the observed rendering regression without touching cell capacity, image positioning, or the link ownership rules. This measures the original workload and does not establish a general speedup.
+
+Without instrumentation, the full-agent comparison measured these medians (KiB). The wide edit Turn was 22.40 → 22.22 ms; the candidate's slowest of seven was 39.70 ms versus 26.57 ms for baseline. The identical median does not rule out a tail regression.
+
+| Scenario | Post-Turn agent PSS, baseline → fast | Paired PSS delta | Sampled peak agent RSS, baseline → fast |
+| --- | ---: | ---: | ---: |
+| Short | 10,704 → 10,260 | −552 | 18,664 → 18,308 |
+| Resumed | 11,076 → 10,520 | −408 | 12,532 → 11,956 |
+| Wide | 13,432 → 11,296 | −2,340 | 14,520 → 12,176 |
+
+In a second uninstrumented batch, the wide edit Turn was 28.72 → 21.85 ms (maximum 47.71 → 27.07 ms) and wide paired PSS fell 2,336 KiB. Short paired PSS fell only 252 KiB in that batch, below the 512 KiB engineering threshold. Treat this as a repeatable wide-screen improvement, not a large short-session win. The 283×73 populated-screen probe again emitted identical masked terminal output.
 
 ## Open leads
 

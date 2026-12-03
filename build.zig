@@ -135,7 +135,7 @@ fn patchedVaxis(b: *std.Build, dep: *std.Build.Dependency) *std.Build.Module {
     // nib owns its image placements; a text diff must not delete them before they can be replaced.
     const with_option = std.mem.replaceOwned(u8, b.allocator, vaxis, options, options ++ "\n    keep_image_placements: bool = false,") catch @panic("OOM");
     const with_images = std.mem.replaceOwned(u8, b.allocator, with_option, clear, "if (vx.caps.kitty_graphics and !vx.opts.keep_image_placements)\n                try io.writeAll(ctlseqs.kitty_graphics_clear);") catch @panic("OOM");
-    const renderer = replacePinned(b, with_images, "const cell = self.screen.buf[i];", "const cell = self.screen.readAt(i);", 2);
+    const renderer = patchVaxisRenderer(b, with_images);
     const window = patchVaxisWindow(b, dep);
     const view_path = "src/widgets/View.zig";
     const view = readVaxisSource(b, dep, view_path);
@@ -165,6 +165,42 @@ fn patchedVaxis(b: *std.Build, dep: *std.Build.Dependency) *std.Build.Module {
     const module = dep.module("vaxis");
     module.root_source_file = sources.getDirectory().path(b, "src/main.zig");
     return module;
+}
+
+fn patchVaxisRenderer(b: *std.Build, source: []const u8) []const u8 {
+    const loops = "const cell = self.screen.buf[i];";
+    if (std.mem.count(u8, source, loops) != 2) @panic("revisit vaxis render loops");
+    const first = std.mem.indexOf(u8, source, loops).?;
+    const second = std.mem.lastIndexOf(u8, source, loops).?;
+    const diff_loop = source[first..second];
+    const compact = replacePinned(b, diff_loop, loops, "const stored = &self.screen.buf[i];", 1);
+    const width = replacePinned(b, compact, "if (cell.char.width != 0) break :blk cell.char.width;", "if (stored.char.width != 0) break :blk stored.char.width;", 1);
+    const glyph = replacePinned(b, width, "gwidth.gwidth(cell.char.grapheme, method)", "gwidth.gwidth(stored.char.grapheme, method)", 1);
+    const wrap = replacePinned(b, glyph, "if (!cell.wrapped)", "if (!stored.wrapped)", 1);
+    const skip = replacePinned(b, wrap,
+        \\        const last = self.screen_last.buf[i];
+        \\        if ((!self.refresh and
+        \\            last.eql(cell) and
+        \\            !last.skipped and
+        \\            cell.image == null) or
+        \\            last.skip)
+    ,
+        \\        const last = &self.screen_last.buf[i];
+        \\        const unchanged = !self.refresh and !last.skipped and sameRenderCell(last, &self.screen, i, stored);
+        \\        if (unchanged or last.skip)
+    , 1);
+    const draw = replacePinned(b, skip, "        self.screen_last.buf[i].skipped = false;", "        const cell = self.screen.readAt(i);\n        self.screen_last.buf[i].skipped = false;", 1);
+    const helper =
+        \\fn sameRenderCell(last: *const InternalScreen.InternalCell, screen: *const Screen, i: usize, stored: *const Screen.StoredCell) bool {
+        \\    if (!stored.has_extras) return last.eqlPlain(stored);
+        \\    const cell = screen.readAt(i);
+        \\    return cell.image == null and last.eql(cell);
+        \\}
+        \\
+    ;
+    return std.mem.concat(b.allocator, u8, &.{
+        helper, source[0..first], draw, "const cell = self.screen.readAt(i);", source[second + loops.len ..],
+    }) catch @panic("OOM");
 }
 
 fn patchVaxisWindow(b: *std.Build, dep: *std.Build.Dependency) []const u8 {

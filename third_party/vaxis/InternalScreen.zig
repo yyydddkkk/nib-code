@@ -23,16 +23,21 @@ pub const InternalCell = struct {
 
     scale: Cell.Scale = .{},
 
-    pub fn eql(self: InternalCell, cell: Cell) bool {
+    pub fn eql(self: *const InternalCell, cell: Cell) bool {
+        return self.eqlParts(cell.char.grapheme, cell.style, cell.default, cell.link);
+    }
 
-        // fastpath when both cells are default
-        if (self.default and cell.default) return true;
+    pub inline fn eqlPlain(self: *const InternalCell, cell: *const @import("Screen.zig").StoredCell) bool {
+        return self.eqlParts(cell.char.grapheme, cell.style, cell.default, .{});
+    }
 
+    inline fn eqlParts(self: *const InternalCell, grapheme: []const u8, style: Style, is_default: bool, current_link: Cell.Hyperlink) bool {
+        if (self.default and is_default) return true;
         const link = self.hyperlink();
-        return std.mem.eql(u8, self.char.items, cell.char.grapheme) and
-            Style.eql(self.style, cell.style) and
-            std.mem.eql(u8, link.uri, cell.link.uri) and
-            std.mem.eql(u8, link.params, cell.link.params);
+        return std.mem.eql(u8, self.char.items, grapheme) and
+            Style.eql(self.style, style) and
+            std.mem.eql(u8, link.uri, current_link.uri) and
+            std.mem.eql(u8, link.params, current_link.params);
     }
     fn hyperlink(cell: InternalCell) Cell.Hyperlink {
         const link = cell.link orelse return .{};
