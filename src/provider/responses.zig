@@ -704,7 +704,7 @@ fn fatalStreamCode(code: []const u8) bool {
         "invalid_request_error",   "invalid_request",    "bad_request",        "unauthorized",
         "authentication_error",    "invalid_api_key",    "permission_denied",  "forbidden",
         "not_found",               "method_not_allowed", "request_too_large",  "unsupported_media_type",
-        "unprocessable_entity",
+        "unprocessable_entity",    "cyber_policy",
     }) |known| if (std.mem.eql(u8, code, known)) return true;
     return false;
 }
@@ -905,6 +905,7 @@ test "Codex stream errors preserve reasons and distinguish retryable failures" {
     try expectStreamFailure("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too much context\"}}}", error.ProviderFailed, "context_length_exceeded", "too much context");
     try expectStreamFailure("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"usage_not_included\"}}}", error.ProviderFailed, "usage_not_included", "usage_not_included");
     try expectStreamFailure("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", error.ProviderTransient, "max_output_tokens", "max_output_tokens");
+    try expectStreamFailure("{\"type\":\"error\",\"code\":\"cyber_policy\",\"message\":\"Request flagged\"}", error.ProviderFailed, "cyber_policy", "Request flagged");
     try expectStreamFailure("{\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"try again in 30ms\"}", error.RateLimited, "rate_limit_exceeded", "try again in 30ms");
     try expectStreamFailure("{\"type\":\"response.completed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"invalid_prompt\",\"message\":\"bad prompt\"}}}", error.ProviderFailed, "invalid_prompt", "bad prompt");
     try expectStreamFailure("{\"type\":\"error\",\"code\":400,\"message\":\"bad request\"}", error.ProviderFailed, "400", "bad request");

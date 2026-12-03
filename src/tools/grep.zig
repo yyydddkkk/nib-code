@@ -126,7 +126,7 @@ const Shared = struct {
     /// Files are claimed in index order, so the claimed ones always form a prefix
     /// and the first `limit` matches are the same as in a sequential scan.
     fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine) void {
-        const scratch = arena.allocator().alloc(?[*]u8, @max(s.regex.captures * 2, 2)) catch |err| return s.fail(err);
+        const scratch = arena.allocator().alloc(?[*]u8, s.regex.scratch_len) catch |err| return s.fail(err);
         while (s.found.load(.acquire) < s.limit) {
             if (s.cancel) |c| if (c.load(.acquire)) return s.fail(error.Canceled);
             const i = s.next.fetchAdd(1, .acq_rel);
