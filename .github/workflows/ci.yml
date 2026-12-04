@@ -132,12 +132,30 @@ jobs:
       matrix: ${{ needs.list.outputs.linux }}
 
   e2e-macos:
-    needs: [list]
-    uses: ./.github/workflows/e2e.yml
-    with:
-      os: macos-latest
-      matrix: ${{ needs.list.outputs.macos }}
-      build: true
+    needs: list
+    timeout-minutes: 15
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: true
+      - run: zig build -Dcpu=baseline
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Run macOS mock e2e tests
+        env:
+          TEST_GROUPS: ${{ needs.list.outputs.macos }}
+          LANG: en_US.UTF-8
+        run: python3 scripts/ci_e2e_groups.py "$TEST_GROUPS"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-macos-latest
+          path: e2e-logs/*.log
+          if-no-files-found: ignore
 
   gate:
     name: CI gate

@@ -83,16 +83,46 @@ class CiMatrixTest(unittest.TestCase):
         portable = [test for test in tests if Path(test).stem.removeprefix('test_') not in ci.LINUX_ONLY]
         self.assertCountEqual(flatten(matrices['macos']), portable)
         self.assertEqual(len(matrices['linux']['include']), 6)
-        self.assertEqual(len(matrices['macos']['include']), ci.MACOS_SHARDS)
+        self.assertEqual(len(matrices['macos']['include']), ci.MACOS_GROUPS)
         for matrix in matrices.values():
             names = [entry['name'] for entry in matrix['include']]
             self.assertEqual(len(names), len(set(names)))
             self.assertTrue(all(entry['test'] for entry in matrix['include']))
 
-    def test_macos_jobs_fit_the_concurrency_limit(self):
-        seconds = json.loads((ROOT / '.github/ci-e2e-seconds.json').read_text())
-        matrices = ci.matrices(ci.discover_tests(ROOT), seconds)
-        self.assertLessEqual(len(matrices['macos']['include']) + 1, 5)
+    def test_macos_e2e_groups_run_concurrently_and_keep_going_after_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / 'tests'
+            tests.mkdir()
+            (tests / 'test_wait.py').write_text(
+                "from pathlib import Path\nimport time\n"
+                "deadline = time.monotonic() + 5\n"
+                "while not Path('other-group').exists() and time.monotonic() < deadline:\n"
+                "    time.sleep(0.01)\n"
+                "assert Path('other-group').exists()\n"
+                "print('intentional failure')\n"
+                "raise SystemExit(7)\n"
+            )
+            (tests / 'test_signal.py').write_text("from pathlib import Path\nPath('other-group').touch()\n")
+            (tests / 'test_after.py').write_text("print('ran after failed script')\n")
+            matrix = {'include': [{'test': 'tests/test_wait.py tests/test_after.py'},
+                                  {'test': 'tests/test_signal.py'}]}
+            result = subprocess.run([sys.executable, str(ROOT / 'scripts/ci_e2e_groups.py'), json.dumps(matrix)],
+                                    cwd=root, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn('FAIL: tests/test_wait.py (exit 7)', result.stdout)
+            self.assertIn('intentional failure', result.stdout)
+            self.assertIn('3 scripts, 1 failed (2 groups)', result.stdout)
+            self.assertEqual((root / 'e2e-logs' / 'test_after.py.log').read_text(), 'ran after failed script\n')
+
+    def test_macos_e2e_runner_rejects_empty_and_duplicate_groups(self):
+        runner = [sys.executable, str(ROOT / 'scripts/ci_e2e_groups.py')]
+        for tests, message in (([], 'nonempty groups'), (['tests/test_ci.py'] * 2, 'Duplicate e2e test')):
+            with self.subTest(tests=tests):
+                matrix = {'include': [{'test': test} for test in tests]}
+                result = subprocess.run([*runner, json.dumps(matrix)], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
 
     def test_recorded_estimates_improve_over_round_robin(self):
         tests = ci.discover_tests(ROOT)
@@ -101,7 +131,7 @@ class CiMatrixTest(unittest.TestCase):
         def longest(groups):
             return max(sum(seconds.get(test, ci.DEFAULT_SECONDS) for test in group) for group in groups)
         self.assertLess(longest(ci.balanced_groups(portable, seconds)),
-                        longest([portable[index::ci.MACOS_SHARDS] for index in range(ci.MACOS_SHARDS)]))
+                        longest([portable[index::ci.MACOS_GROUPS] for index in range(ci.MACOS_GROUPS)]))
         self.assertLess(longest(ci.balanced_groups(tests, seconds, ci.LINUX_SHARDS)),
                         longest([tests[index::ci.LINUX_SHARDS] for index in range(ci.LINUX_SHARDS)]))
 
