@@ -253,9 +253,24 @@ Same workload and build settings, against the single-frame serialization change 
 
 The first full-request phase peak rose by 64/60 KiB, and the reconnect full-request phase was nearly unchanged (0/−96 KiB). The reconnect still sets the candidate's overall peak in both batches, so this is evidence for the incremental path, not a material whole-workload or post-Turn win. All 56 paired request payload hashes matched. Paired median edit Turn latency shifted −1.12/+18.23 ms; the forced-reconnect Turn shifted −2.31/+0.85 ms. The edit Turn slowdown did not repeat; the tool-result delta arrived slightly earlier in both batches (−2.98/−0.89 ms).
 
+### Skip decoding the old input when saving the next prefix (not retained)
+
+The probe now runs separately with healthy continuation (one connection, a full first request and two deltas) and forced reconnect. The experimental build scanned the encoded request for its input array, then copied that array and appended normalized output without decoding the input into a second JSON tree. It still retained a complete serialized prefix.
+
+With healthy continuation, the item-wise prefix comparison build and its preceding changes together reduced median sampled peak RSS from 24,396 to 18,540 KiB against 0.32.1 (paired median −5,892 KiB, range −6,112 to −5,348, seven pairs). Post-Turn PSS shifted −36 KiB; all 21 paired payload hashes matched.
+
+Against the item-wise prefix comparison build, two batches of seven interleaved pairs per mode:
+
+| Mode | Paired change in sampled peak agent RSS (KiB) | Paired change in five-second post-Turn PSS (KiB) | Paired change in final Turn render latency (ms) |
+| --- | ---: | ---: | ---: |
+| Healthy | +24 / +16 | +52 / +12 | −12.50 / −11.34 |
+| Reconnect | −4 / −116 | −36 / +92 | −13.08 / −11.06 |
+
+All 98 paired wire payload hashes matched. Removing this decode did not move the sampled memory peak or consistently reduce retained memory. Parsing the last response can occur between samples, so this does not prove its transient allocations were negligible. The repeated final Turn latency reduction is a separate lead, not a memory result; the experimental product change was not retained.
+
 ## Open leads
 
-1. Separate healthy continuation from forced reconnect in the benchmark. An all-incremental follow-up workload would show steady-state peaks without the larger full resend masking them. Also isolate the cost of reparsing the current request in `remember` before changing how the next prefix is retained.
+1. Attribute healthy-mode peaks to request body encoding versus the current full request's WebSocket decode. The prior prefix is already compared one item at a time; measure where the current request and retained serialized prefix still overlap before replacing either representation.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
