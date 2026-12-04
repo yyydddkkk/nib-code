@@ -167,9 +167,24 @@ Each compatible reasoning message now uses a separate reusable scratch arena, re
 
 The long-workload paired median time to the rendered answer shifted by −0.04/+0.55 ms for the first/follow-up Turn and −1.58/+0.03 ms on repeat. The process-footprint change includes allocator page reuse and is not a count of bytes removed from the JSON. Do not generalize the large-history result to small requests, other protocols or Linux PSS.
 
+## Responses encoding: one request buffer
+
+On top of per-message reasoning scratch, the first long request still overlapped a 1,165,101-byte input buffer with a 1,076,632-byte final body. The input writer's arena held 1,974,194 bytes at that point, including capacity left by buffer growth. The encoder now writes the same JSON directly into the owned request buffer instead of copying a separate serialized input. It preserves the final non-null system message as top-level instructions for older models, and the original developer-message order for newer models.
+
+Same Mac and loopback HTTPS workload, seven alternating pairs per batch. The mock captured lengths and SHA-256 hashes of the raw request bodies: all 56 long-workload main request comparisons matched, including order. Physical footprint paired medians, in KiB:
+
+| Scenario | Agent five seconds after the final reply | Sampled peak agent | Long repeat: post-Turn / peak |
+| --- | ---: | ---: | ---: |
+| Long | −2,448 | −2,400 | −2,320 / −2,320 |
+| Short | −112 | −144 | — |
+| Resumed (100 Turns) | −192 | −192 | — |
+| Wide | −208 | −208 | — |
+
+Long first/follow-up render latency paired medians shifted −0.49/+0.56 ms in the first batch and −0.58/−0.20 ms in the repeat. This is a long Responses SSE measurement; it does not characterize the separate WebSocket payload and continuation buffers.
+
 ## Open leads
 
-1. Attribute the input buffer and final request body overlap on long requests before changing serialization. Measure WebSocket continuation separately from SSE.
+1. Measure WebSocket continuation separately from SSE, including the full body, the retained baseline and the temporary decoded JSON used to compare the input prefix.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
