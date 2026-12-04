@@ -41,25 +41,30 @@ CODE = '''await tools.edit({path:"sample.txt",old_text:"sample-original",new_tex
 console.log("Editverified");'''
 
 
-def seed(sessions, project, turns, reasoning_bytes):
-    sessions.mkdir(parents=True)
-    messages = [{'role': 'system', 'content': 'Work on files in this project.'}]
-    records = [dict(cwd=str(project), provider='codex', model=MODEL, messages=messages)]
+def history_records(turns, reasoning_bytes, retained):
     for i in range(turns):
         answer = f'Checked source files and verified expected result {i}.'
-        if i == turns - 1:
+        if retained and i == turns - 1:
             answer += ' Restoredmemoryfixture'
         # Non-secret, deterministic bytes; opaque reasoning is replayed, not interpreted by nib.
-        blob = base64.b64encode(hashlib.shake_128(str(i).encode()).digest((reasoning_bytes + 3) // 4 * 3))
+        blob = base64.b64encode(hashlib.shake_128((str(i) if retained else f'discarded-{i}').encode()).digest((reasoning_bytes + 3) // 4 * 3))
         reasoning = {'type': 'reasoning', 'id': f'rs-{i}', 'encrypted_content': blob[:reasoning_bytes].decode()}
         item = {'type': 'message', 'role': 'assistant', 'phase': 'final_answer',
                 'content': [{'type': 'output_text', 'text': answer}]}
-        records.append(dict(model=MODEL, **{'from': 1 + 2 * i}, messages=[
+        yield dict(model=MODEL, **{'from': 1 + 2 * i}, messages=[
             {'role': 'user', 'content': f'History question {i}'},
             {'role': 'assistant', 'content': answer, 'phase': 'final_answer',
              'reasoning': {'provider': 'codex', 'model': MODEL, 'includes_output': True,
                            'data': json.dumps([reasoning, item], separators=(',', ':'))}},
-        ]))
+        ])
+
+
+def seed(sessions, project, turns, reasoning_bytes, discarded_turns=0):
+    sessions.mkdir(parents=True)
+    messages = [{'role': 'system', 'content': 'Work on files in this project.'}]
+    records = [dict(cwd=str(project), provider='codex', model=MODEL, messages=messages)]
+    records.extend(history_records(discarded_turns, reasoning_bytes, retained=False))
+    records.extend(history_records(turns, reasoning_bytes, retained=True))
     path = sessions / f'{SID}.jsonl'
     path.write_text(''.join(json.dumps(record) + '\n' for record in records))
     return path
@@ -191,7 +196,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        usage=dict(input_tokens=300000, output_tokens=20)))
 
 
-def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown, tcp_nodelay):
+def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown, tcp_nodelay, discarded_turns):
     identity = (binary.stat().st_dev, binary.stat().st_ino)
     with tempfile.TemporaryDirectory(prefix='nib-ws-memory-') as temp:
         home = Path(temp)
@@ -204,7 +209,7 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown
         (auth / 'auth.json').write_text(json.dumps({'tokens': {'access_token': 'fake-ws-access',
                                                              'account_id': 'fake-ws-account'}}))
         nib_home = home / 'nib'
-        log = seed(nib_home / 'sessions', project, turns, reasoning_bytes)
+        log = seed(nib_home / 'sessions', project, turns, reasoning_bytes, discarded_turns)
         (nib_home / 'config.toml').write_text('[limits]\nstream_idle_timeout_s = 10\n')
         seed_bytes = log.stat().st_size
         mock = Mock(tls, turns, reasoning_bytes, proof, mode, tcp_nodelay)
@@ -317,11 +322,14 @@ def main():
     parser.add_argument('--tcp-nodelay', action='store_true', help='disable TCP write coalescing on the mock socket')
     parser.add_argument('--collect-shutdown', action='store_true', help='quit normally after the post-Turn sample')
     parser.add_argument('--turns', type=int, default=64)
+    parser.add_argument('--discarded-turns', type=int, default=0, help='seed an overwritten history prefix in the JSONL log')
     parser.add_argument('--reasoning-bytes', type=int, default=32768)
     parser.add_argument('--json-out', type=Path, required=True)
     args = parser.parse_args()
     if min(args.trials, args.turns, args.reasoning_bytes) < 1:
         parser.error('trials, turns and reasoning bytes must be positive')
+    if args.discarded_turns < 0:
+        parser.error('discarded turns must not be negative')
     bins = {}
     for spec in args.binaries:
         label, sep, path = spec.partition('=')
@@ -333,7 +341,7 @@ def main():
     if platform.system() != 'Linux' or not (bundle and bwrap and openssl):
         parser.error('requires Linux, OpenSSL, Bubblewrap and a system CA bundle')
     data = dict(schema=1, mode=args.mode, mock_tcp_nodelay=args.tcp_nodelay, host=platform.platform(), page_bytes=os.sysconf('SC_PAGE_SIZE'),
-                cols=140, rows=40, turns=args.turns, reasoning_bytes=args.reasoning_bytes,
+                cols=140, rows=40, turns=args.turns, reasoning_bytes=args.reasoning_bytes, discarded_turns=args.discarded_turns,
                 mock_hold_ms=1000 * HOLD, sample_interval_ms=1000 * INTERVAL, post_delay_s=SETTLE, binaries={
                     label: dict(version=subprocess.check_output([p, '--version'], text=True).strip(),
                                 sha256=hashlib.sha256(p.read_bytes()).hexdigest(), trials=[])
@@ -345,7 +353,7 @@ def main():
         for i in range(args.trials):
             for label in (bins if i % 2 == 0 else reversed(bins)):
                 print(f'{label} {i + 1}/{args.trials}', file=sys.stderr, flush=True)
-                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode, args.collect_shutdown, args.tcp_nodelay))
+                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode, args.collect_shutdown, args.tcp_nodelay, args.discarded_turns))
     for label, result in data['binaries'].items():
         runs = result['trials']
         print(label)

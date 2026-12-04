@@ -370,12 +370,31 @@ Seven interleaved pairs per batch, with mock-only TCP_NODELAY. Values below are 
 
 The full-resend phase peak dropped by the same 2,056/2,060 KiB in the two reconnect batches. Overall reconnect peak medians were 14,784 to 12,580 KiB and 14,608 to 12,668 KiB. On a healthy connection the smaller delta phases still set the overall peak. The change does not reduce retained memory, and latency did not shift consistently. All 77 paired request payload hashes matched.
 
+### Healthy continuation and remaining five-second PSS
+
+A second healthy-mode seven-pair batch confirmed the frame-slice change: first full phase peak −2,064 KiB again, tool delta −4 KiB and next-Turn delta −16 KiB (paired medians). The overall sampled peak changed −460 KiB (first batch −288), and five-second PSS changed −24 KiB (first batch −40). Both healthy batches matched all 42 paired request hashes. Median final Turn latency shifted −1.67/+1.11 ms across the two batches.
+
+Normal shutdown with the frame-slice build attributed the remaining resident pages. In seven interleaved healthy-mode pairs the diagnostic shifted five-second PSS by +96 KiB (range −256 to +208); all 21 paired payload hashes matched. Teardown deltas reflect resident page releases, not the total bytes each subsystem uses.
+
+| Boundary | PSS decrease (KiB) |
+| --- | ---: |
+| Transcript | 136 |
+| Terminal rendering | 704 |
+| Saved continuation prefix and metadata (13,795 owned bytes) | 0 |
+| WebSocket close | 28 |
+| Session arena (2,569,082 bytes of capacity) | 2,144 |
+| Main HTTP client | 292 |
+
+The active history itself contains 2,111,591 reasoning bytes that must be available to form the same request. The prefix already borrows these bytes; evicting the prefix or reconnecting on idle is not a good retained-memory target.
+
+A separate, same-binary test added `--discarded-turns 64`, a synthetic append-only log with 64 older Turns overwritten by the final 64. The two cases had 2,133,882/4,267,547 file bytes but identical live history. In seven interleaved pairs, longer log five-second PSS increased from 10,356 to 12,692 KiB (paired +2,292, range +2,076 to +2,408); restore-ready RSS increased by a paired +2,144 KiB. All 21 paired payload hashes matched and the same connection/delta checks passed. The diagnostic repeat matched another 21 payload hashes and freed 4,280 versus 2,144 KiB of PSS when the Session arena was destroyed. Both diagnostic groups retained the same reasoning, text and prefix byte counts. This isolates superseded replay records in the arena, not live reasoning or transport state.
+
 ## Open leads
 
-1. Measure the remaining encoded-body allocation on normal deltas separately from request history and TLS buffers. The current body is still needed to compare the prefix and support a full resend.
-2. The owned full request and serialized prefix still overlap on a healthy delta. A full send also builds a contiguous frame. These are separate active peak targets; do not count them as post-Turn savings.
-2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
-3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
+1. Prototype reclaiming superseded message allocations after log replay. Keep log validation, repair, task metadata and live history byte-for-byte intact; the probe is evidence for a long rewritten log, not a guarantee of savings on a plain append-only history. Separate ownership of replay records and persistent state before trying to release anything.
+2. The full encoded request is still needed to compare the prefix and support a full resend; it is an active-peak target, not a post-Turn saving.
+3. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
+4. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
 ## Where things are
 
