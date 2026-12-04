@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import errno
 import hashlib
 import http.server
 import json
@@ -183,7 +184,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        usage=dict(input_tokens=300000, output_tokens=20)))
 
 
-def trial(binary, tls, namespace, turns, reasoning_bytes, mode):
+def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown):
     identity = (binary.stat().st_dev, binary.stat().st_ino)
     with tempfile.TemporaryDirectory(prefix='nib-ws-memory-') as temp:
         home = Path(temp)
@@ -210,9 +211,15 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode):
             bwrap, *options = namespace
             args = [*options, sys.executable, '-c', BOOT, str(pid_path), str(binary), '--resume', SID]
             with launch(bwrap, args, project, env, 140, 40) as term:
+                shutting_down = False
+
                 def drain(timeout):
                     if select.select([term.fd], [], [], max(0, timeout))[0]:
-                        output.extend(os.read(term.fd, 65536))
+                        try:
+                            output.extend(os.read(term.fd, 65536))
+                        except OSError as error:
+                            if not shutting_down or error.errno != errno.EIO:
+                                raise
 
                 def until(marker, root=None):
                     deadline = time.monotonic() + 20
@@ -276,6 +283,14 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode):
                     phases[phase] = {k: v for k, v in request.items() if k != 'at'}
                     phases[phase].update(hold_kib=peaks(hold), active_kib=peaks(active), hold_samples=len(hold),
                                          start_to_receive_ms=round(1000 * (request['at'] - start), 2))
+                if collect_shutdown:
+                    shutting_down = True
+                    term.send(b'\x04')
+                    deadline = time.monotonic() + 5
+                    while term.process.poll() is None and time.monotonic() < deadline:
+                        drain(INTERVAL)
+                    assert term.process.poll() == 0, bytes(output[-1200:])
+                    drain(0)
                 diagnostics = [line.decode() for line in re.findall(rb'WSMEM (?:payload|remember|phase [a-z_]+)(?: [0-9]+)+', output)]
                 return dict(seed_bytes=seed_bytes, ready_kib=ready, post_kib=after, diagnostics=diagnostics,
                             sampled_peak_kib=peaks([s for _, s in samples]), phases=phases,
@@ -291,6 +306,7 @@ def main():
     parser.add_argument('binaries', nargs='+', metavar='LABEL=PATH')
     parser.add_argument('--trials', type=int, default=7)
     parser.add_argument('--mode', choices=PHASES, default='reconnect')
+    parser.add_argument('--collect-shutdown', action='store_true', help='quit normally after the post-Turn sample')
     parser.add_argument('--turns', type=int, default=64)
     parser.add_argument('--reasoning-bytes', type=int, default=32768)
     parser.add_argument('--json-out', type=Path, required=True)
@@ -320,7 +336,7 @@ def main():
         for i in range(args.trials):
             for label in (bins if i % 2 == 0 else reversed(bins)):
                 print(f'{label} {i + 1}/{args.trials}', file=sys.stderr, flush=True)
-                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode))
+                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode, args.collect_shutdown))
     for label, result in data['binaries'].items():
         runs = result['trials']
         print(label)

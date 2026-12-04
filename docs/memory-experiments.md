@@ -305,9 +305,31 @@ The healthy tool-result delta phase peak was down 2,112/2,088 KiB, and the first
 
 In a direct seven-pair comparison against the installed 0.32.1 reference, sampled peak RSS fell from 24,260 to 16,436 KiB in healthy mode and from 25,824 to 16,536 KiB with reconnect. The paired reductions were 7,804 and 9,408 KiB, respectively.
 
+### Five-second retained memory: restored log and continuation prefix
+
+The send-path work removed transient peaks, not the saved continuation data or restored history. A separate build sampled PSS during normal teardown. In seven interleaved healthy-mode pairs, the diagnostic shifted five-second PSS by a paired median +4 KiB. Phase deltas below are measured inside the diagnostic process, after shutdown has begun. They identify resident pages released at each boundary; they are not a sum that reconstructs the five-second sample.
+
+| Teardown boundary | Paired PSS decrease (KiB) |
+| --- | ---: |
+| Free TUI transcript | 152 |
+| Free serialized continuation prefix (2,111,422 bytes) and its metadata | 2,064 |
+| Close WebSocket | 28 |
+| Free Session arena (4,802,706 bytes of capacity) | 4,220 |
+
+Session restore kept the 2,133,882-byte JSONL input in the same arena as the owned typed records. The input is now separately allocated and freed after replay and any repair writes. Restored messages, tuning and continuation state are unchanged. This does not reduce the memory required while reading the log. Against the before-change build, seven interleaved pairs per batch:
+
+| Mode | Restore-ready RSS (KiB, before → after) | Five-second PSS paired delta (KiB) | Sampled peak RSS paired delta (KiB) |
+| --- | ---: | ---: | ---: |
+| Healthy | 8,904 → 6,824 | −2,116 | −2,084 |
+| Healthy repeat | 8,900 → 6,820 | −2,072 | −2,100 |
+| Reconnect | 8,900 → 6,824 | −2,200 | −2,140 |
+
+All 70 paired request payload hashes matched; the probe also checked tool execution, previous response IDs, and full resend after a WebSocket close. These savings are for restoring a large log, not starting a fresh Session.
+
 ## Open leads
 
-1. Inspect the remaining large buffers: the owned full request and the old serialized prefix can still overlap on a healthy delta, and a full send still builds a contiguous frame. Measure their lifetimes before changing how frames are written or how the prefix is retained.
+1. The serialized continuation prefix retains about 2 MiB in the long workload, but it is needed for exact comparison. Measure lossless alternatives on realistic opaque reasoning payloads or verify whether stable, owned history can back some of the bytes. Never replace structural equality with a digest-only check or drop the prefix on idle to improve the benchmark.
+2. The owned full request and serialized prefix still overlap on a healthy delta. A full send also builds a contiguous frame. These are separate active peak targets; do not count them as post-Turn savings.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
