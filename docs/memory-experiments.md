@@ -337,11 +337,26 @@ Against the raw-log release change, two batches of seven interleaved pairs per m
 | Healthy | −1,992 / −1,808 | −1,572 / −1,596 | +1.34 / +5.70; +21.14 / −2.66 |
 | Reconnect | −1,784 / −1,932 | +56 / +64 | +17.24 / +11.49; +17.41 / +23.48 |
 
-All 98 paired payload hashes matched. Restore-ready RSS in healthy mode increased by 132/140 KiB. This is a retained-memory win for this history, with a repeatable latency cost in the reconnect workload, not a clean across-the-board improvement. Leave it as a draft until the latency cost is isolated.
+All 98 paired payload hashes matched. Restore-ready RSS in healthy mode increased by 132/140 KiB. This is a retained-memory win for this history. The initial uninstrumented reconnect batches showed a latency cost; the phase experiment below tested whether it was in nib or the mock.
+
+### Attribute reconnect latency before changing nib
+
+Instrumented the builds before and after borrowing the prefix, then ran two interleaved batches of seven pairs with the original mock and two more with `--tcp-nodelay` on the mock only. The original mock writes each TLS WebSocket event separately. Two further seven-pair runs used both original (uninstrumented) executables with the mock setting enabled. All 168 paired request payload hashes matched, including the full resend, and the continuation and reconnect assertions passed.
+
+| Phase | Observation |
+| --- | --- |
+| Track reusable reasoning spans | 0.08–0.13 ms median per request in the candidate |
+| Build the stale delta payload, including prefix comparison | Paired median 7.6–13.4 ms faster in the original mock; 6.7–15.7 ms faster with TCP_NODELAY |
+| Process Close and schedule immediate retry | Cleanup and retry gap each about 0.1–0.2 ms; no retry backoff |
+| Encode, handshake, build and send the full retry | No single phase explained the earlier 11–23 ms end-to-end difference; individual paired median shifts were within 5.7 ms in all four instrumented batches |
+| Wait for the tool-result delta reply, including the 80 ms hold | About 80.5 → 121 ms with the original mock; about 80.5 ms for both builds with TCP_NODELAY |
+| Final reconnect Turn, uninstrumented and TCP_NODELAY | Paired render latency −14.20 / −7.94 ms; both ranges crossed zero |
+
+The approximately 40 ms wait difference was sensitive to TCP coalescing in the mock, not to prefix bookkeeping or retry scheduling. The initial reconnect slowdown did not reproduce under the control; this does not prove faster production reconnects. With uninstrumented executables and TCP_NODELAY, five-second PSS still fell 1,940/1,752 KiB, while sampled reconnect peak RSS was flat to slightly higher (paired +0/+168 KiB). No product code or socket defaults changed in this experiment.
 
 ## Open leads
 
-1. Isolate source tracking, matching and reconnect from each other in the timing measurements. Do not replace structural equality with a digest-only check or drop the prefix on idle to improve the benchmark.
+1. The full reconnect still sends a contiguous copy of the encoded input. Measure that overlap separately if targeting reconnect peak memory; the timing probe does not justify changing retry behavior.
 2. The owned full request and serialized prefix still overlap on a healthy delta. A full send also builds a contiguous frame. These are separate active peak targets; do not count them as post-Turn savings.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
