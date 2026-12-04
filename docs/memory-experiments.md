@@ -207,9 +207,25 @@ A separate diagnostic build recorded lengths and arena capacity at the JSON boun
 
 The separate arena in `remember` reaches 3,788,330 bytes before building the next serialized prefix, while the payload arena is still live. A small wire delta is not a small local request.
 
+### Release the payload arena after sending
+
+The request frame is flushed synchronously. The payload arena is now released before receiving the response and building the next retained prefix. The original full request body stays live for response processing and retry. No JSON encoding or prefix comparison changed.
+
+Same 64-Turn WSS workload and Linux build settings as the reference, two batches of seven interleaved pairs. Values are paired medians of candidate minus reference in KiB:
+
+| Agent memory metric | First batch | Repeat |
+| --- | ---: | ---: |
+| First full request, RSS while waiting | −7,652 | −7,644 |
+| Tool result delta, RSS while waiting | −4,288 | −4,284 |
+| Reconnect full request, RSS while waiting | −7,640 | −7,684 |
+| Overall sampled peak RSS | −3,848 (−4,204 to −3,456) | −3,928 (−4,336 to −3,004) |
+| Five-second post-Turn PSS | +36 | −40 |
+
+In the first batch, the overall sampled peak RSS medians were 26,004 and 22,160 KiB. The first full-request phase peak did not fall (−4 and +4 KiB paired); the allocations are still needed during encoding and sending. This is an active peak improvement, not a post-Turn PSS win. All 56 paired request payload hashes matched across the four phases. Median paired time to the rendered edit answer shifted by −24.34/+8.55 ms between batches; the Turn with forced reconnect shifted by +13.27/+14.46 ms, about 2–3% of the reference Turn time including the mock holds. The probe does not isolate allocator cleanup time from network and scheduling noise.
+
 ## Open leads
 
-1. Shorten the WebSocket payload arena's lifetime: it only needs to survive the send, not response decoding and construction of the next retained prefix. Measure that independently before changing prefix comparison or serialization.
+1. Measure payload construction itself: the first full request still overlaps the encoded body, parsed input, serialized input used to count bytes, and final frame. Isolate that from retained-prefix comparison before changing either path.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 

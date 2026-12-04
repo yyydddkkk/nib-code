@@ -182,11 +182,13 @@ fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.
     defer monitor.detach(socket.connection);
     var observed = try socket.observe(gpa, monitor, sink);
     defer socket.saveReader(&observed.reader);
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
     for (0..2) |attempt| {
-        const payload = try state.payload(arena.allocator(), body, attempt != 0);
-        try socket.send(1, payload);
+        {
+            var payload_arena: std.heap.ArenaAllocator = .init(gpa);
+            defer payload_arena.deinit();
+            const payload = try state.payload(payload_arena.allocator(), body, attempt != 0);
+            try socket.send(1, payload);
+        }
         const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, body) catch |err| {
             if (err == error.PreviousResponseNotFound and attempt == 0 and state.last.incremental and !forward.emitted) {
                 state.clearPrevious(gpa);
