@@ -223,9 +223,24 @@ Same 64-Turn WSS workload and Linux build settings as the reference, two batches
 
 In the first batch, the overall sampled peak RSS medians were 26,004 and 22,160 KiB. The first full-request phase peak did not fall (−4 and +4 KiB paired); the allocations are still needed during encoding and sending. This is an active peak improvement, not a post-Turn PSS win. All 56 paired request payload hashes matched across the four phases. Median paired time to the rendered edit answer shifted by −24.34/+8.55 ms between batches; the Turn with forced reconnect shifted by +13.27/+14.46 ms, about 2–3% of the reference Turn time including the mock holds. The probe does not isolate allocator cleanup time from network and scheduling noise.
 
+### Count input bytes in the final frame
+
+Payload construction no longer serializes the input array into a separate buffer just to log its length. It records the writer offsets around that array in the final frame. The full request body and both decoded JSON trees are otherwise unchanged.
+
+Same workload and build settings, now against the payload lifetime change above. Two batches of seven interleaved pairs, values in KiB (paired medians unless noted):
+
+| Agent memory metric | First batch | Repeat |
+| --- | ---: | ---: |
+| First full-request phase peak RSS | −2,148 | −2,168 |
+| Reconnect full-request phase peak RSS | −2,096 | −2,144 |
+| Overall sampled peak RSS | −1,896 (−2,008 to −1,600) | −1,868 (−2,112 to −1,540) |
+| Five-second post-Turn PSS | +96 | +24 |
+
+In the first batch the overall peak RSS medians were 22,096 and 20,220 KiB. The delta phase peaks did not shift in a consistent direction. All 56 paired payload hashes matched, including the first full request and reconnect. Paired median time to the rendered edit answer shifted −12.17/−8.82 ms; the forced-reconnect Turn shifted −14.43/+0.04 ms. Neither result establishes a general latency change.
+
 ## Open leads
 
-1. Measure payload construction itself: the first full request still overlaps the encoded body, parsed input, serialized input used to count bytes, and final frame. Isolate that from retained-prefix comparison before changing either path.
+1. Measure whether comparing the retained WebSocket prefix one JSON item at a time can avoid keeping a second decoded tree through payload construction. Preserve object equality independent of key order and the exact mismatch index; do not use raw serialization equality as the only test.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 

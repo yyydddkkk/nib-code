@@ -78,17 +78,6 @@ pub const State = struct {
         var delta: std.array_list.Managed(std.json.Value) = .init(a);
         try delta.appendSlice(input.array.items[start..]);
         const value: std.json.Value = .{ .array = delta };
-        s.last = .{
-            .transport = .websocket,
-            .incremental = incremental,
-            .input_items = delta.items.len,
-            .input_bytes = (try std.json.Stringify.valueAlloc(a, value, .{})).len,
-            .fallback_reason = s.last.fallback_reason,
-            .fallback_at = s.last.fallback_at,
-            .fallback_detail = s.last.fallback_detail,
-            .full_reason = reason,
-            .mismatch_index = mismatch,
-        };
         try request.object.put(a, "input", value);
         try request.object.put(a, "type", .{ .string = "response.create" });
         if (s.socket) |socket| if (socket.turn_state) |turn_state| {
@@ -96,7 +85,22 @@ pub const State = struct {
             try object.put(a, "x-codex-turn-state", .{ .string = turn_state });
             try request.object.put(a, "client_metadata", .{ .object = object });
         };
-        return std.json.Stringify.valueAlloc(a, request, .{});
+        var frame: std.Io.Writer.Allocating = .init(a);
+        defer frame.deinit();
+        const input_bytes = writePayload(&frame, request.object) catch return error.OutOfMemory;
+        const payload_bytes = try frame.toOwnedSlice();
+        s.last = .{
+            .transport = .websocket,
+            .incremental = incremental,
+            .input_items = delta.items.len,
+            .input_bytes = input_bytes,
+            .fallback_reason = s.last.fallback_reason,
+            .fallback_at = s.last.fallback_at,
+            .fallback_detail = s.last.fallback_detail,
+            .full_reason = reason,
+            .mismatch_index = mismatch,
+        };
+        return payload_bytes;
     }
 
     pub fn remember(s: *State, gpa: std.mem.Allocator, body: []const u8, id: ?[]const u8, output: []const ?std.json.Value) !void {
@@ -126,6 +130,27 @@ pub const State = struct {
         s.baseline = baseline;
     }
 };
+
+fn writePayload(frame: *std.Io.Writer.Allocating, request: std.json.ObjectMap) !usize {
+    var json: std.json.Stringify = .{ .writer = &frame.writer };
+    var input_bytes: usize = 0;
+    try json.beginObject();
+    var fields = request.iterator();
+    while (fields.next()) |field| {
+        try json.objectField(field.key_ptr.*);
+        if (std.mem.eql(u8, field.key_ptr.*, "input")) {
+            try json.beginWriteRaw();
+            const start = frame.written().len;
+            try std.json.Stringify.value(field.value_ptr.*, .{}, &frame.writer);
+            input_bytes = frame.written().len - start;
+            json.endWriteRaw();
+        } else {
+            try json.write(field.value_ptr.*);
+        }
+    }
+    try json.endObject();
+    return input_bytes;
+}
 
 fn mismatchIndex(input: []const std.json.Value, baseline: []const std.json.Value) ?usize {
     for (baseline, 0..) |old, i| {
@@ -191,6 +216,23 @@ pub fn normalize(a: std.mem.Allocator, item: std.json.Value) !?std.json.Value {
     return .{ .object = object };
 }
 
+test "payload counts the serialized input once and preserves field order" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: State = .{ .socket = .{ .connection = undefined, .turn_state = @constCast("mock-turn") } };
+    for ([_][]const u8{
+        "[]",
+        "[{\"role\":\"user\",\"content\":\"你好\\n\\\"quoted\\\"\"}]",
+    }) |input| {
+        const body = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"input\":{s},\"store\":false}}", .{input});
+        const expected = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"store\":false,\"input\":{s},\"type\":\"response.create\",\"client_metadata\":{{\"x-codex-turn-state\":\"mock-turn\"}}}}", .{input});
+        try t.expectEqualStrings(expected, try s.payload(a, body, false));
+        try t.expectEqual(input.len, s.last.input_bytes);
+    }
+}
+
 test "continuation requires live connection, same properties and input plus output prefix" {
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
@@ -206,6 +248,8 @@ test "continuation requires live connection, same properties and input plus outp
     const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try s.payload(a, next, false), .{});
     try t.expect(s.last.incremental and s.last.input_items == 1);
     try t.expectEqualStrings("resp1", delta.object.get("previous_response_id").?.string);
+    try t.expectEqualStrings("[{\"role\":\"user\",\"content\":\"next\"}]", try std.json.Stringify.valueAlloc(a, delta.object.get("input").?, .{}));
+    try t.expectEqual("[{\"role\":\"user\",\"content\":\"next\"}]".len, s.last.input_bytes);
     _ = try s.payload(a, next, true);
     try t.expect(!s.last.incremental and s.last.input_items == 3);
     _ = try s.payload(a, body, false);
