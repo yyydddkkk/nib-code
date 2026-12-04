@@ -48,7 +48,7 @@ pub const State = struct {
         s.last = .{ .fallback_reason = reason };
     }
 
-    pub fn payload(s: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, request: Request, force_full: bool) ![]const u8 {
+    pub fn payload(s: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, request: Request, force_full: bool) !FrameParts {
         var input = request.input[1 .. request.input.len - 1];
         var previous_id: ?[]const u8 = null;
         var reason: ?[]const u8 = if (force_full) "previous_response_not_found" else s.reset_reason;
@@ -171,7 +171,9 @@ const Baseline = struct {
     }
 };
 
-fn makeFrame(a: std.mem.Allocator, properties: []const u8, input: []const u8, previous_id: ?[]const u8, turn_state: ?[]const u8) ![]const u8 {
+const FrameParts = [7][]const u8;
+
+fn makeFrame(a: std.mem.Allocator, properties: []const u8, input: []const u8, previous_id: ?[]const u8, turn_state: ?[]const u8) !FrameParts {
     const property_bytes = properties[0 .. properties.len - 1];
     const separator: []const u8 = if (property_bytes.len == 1) "" else ",";
     const previous = if (previous_id) |id|
@@ -182,7 +184,7 @@ fn makeFrame(a: std.mem.Allocator, properties: []const u8, input: []const u8, pr
         try std.fmt.allocPrint(a, ",\"client_metadata\":{f}", .{std.json.fmt(.{ .@"x-codex-turn-state" = state }, .{})})
     else
         "";
-    return std.mem.concat(a, u8, &.{ property_bytes, previous, "\"input\":[", input, "],\"type\":\"response.create\"", metadata, "}" });
+    return .{ property_bytes, previous, "\"input\":[", input, "],\"type\":\"response.create\"", metadata, "}" };
 }
 
 fn countInput(a: std.mem.Allocator, input: []const u8) !usize {
@@ -299,6 +301,11 @@ pub fn normalize(a: std.mem.Allocator, item: std.json.Value) !?std.json.Value {
     return .{ .object = object };
 }
 
+fn testPayload(state: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, request: Request, force_full: bool) ![]const u8 {
+    const parts = try state.payload(a, gpa, request, force_full);
+    return std.mem.concat(a, u8, &parts);
+}
+
 test "saved prefix compares borrowed objects and preserves raw fallback" {
     const t = std.testing;
     const shared = "{\"type\":\"reasoning\",\"encrypted_content\":\"the same opaque value already in history\"}";
@@ -317,9 +324,9 @@ test "saved prefix compares borrowed objects and preserves raw fallback" {
     defer arena.deinit();
     const a = arena.allocator();
     const next = "[null,{\"encrypted_content\":\"the same opaque value already in history\",\"type\":\"reasoning\"},null,42]";
-    try t.expectEqualStrings("{\"previous_response_id\":\"r1\",\"input\":[42],\"type\":\"response.create\"}", try state.payload(a, t.allocator, .{ .input = next, .properties = "{}" }, false));
+    try t.expectEqualStrings("{\"previous_response_id\":\"r1\",\"input\":[42],\"type\":\"response.create\"}", try testPayload(&state, a, t.allocator, .{ .input = next, .properties = "{}" }, false));
     const mismatch = "[null,null,null,42]";
-    try t.expectEqualStrings("{\"input\":" ++ mismatch ++ ",\"type\":\"response.create\"}", try state.payload(a, t.allocator, .{ .input = mismatch, .properties = "{}" }, false));
+    try t.expectEqualStrings("{\"input\":" ++ mismatch ++ ",\"type\":\"response.create\"}", try testPayload(&state, a, t.allocator, .{ .input = mismatch, .properties = "{}" }, false));
     try t.expectEqual(@as(?usize, 1), state.last.mismatch_index);
 }
 
@@ -359,7 +366,7 @@ test "payload counts the serialized input and preserves field order" {
     }) |input| {
         const request: Request = .{ .properties = "{\"model\":\"m\",\"store\":false}", .input = input };
         const expected = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"store\":false,\"input\":{s},\"type\":\"response.create\",\"client_metadata\":{{\"x-codex-turn-state\":\"mock-turn\"}}}}", .{input});
-        try t.expectEqualStrings(expected, try s.payload(a, t.allocator, request, false));
+        try t.expectEqualStrings(expected, try testPayload(&s, a, t.allocator, request, false));
         try t.expectEqual(input.len, s.last.input_bytes);
     }
 }
@@ -376,27 +383,27 @@ test "continuation requires live connection, same properties and input plus outp
     try s.remember(t.allocator, body, "resp1", &.{item});
     s.socket = .{ .connection = undefined };
     const next: Request = .{ .properties = body.properties, .input = "[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"next\"}]" };
-    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try s.payload(a, t.allocator, next, false), .{});
+    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try testPayload(&s, a, t.allocator, next, false), .{});
     try t.expect(s.last.incremental and s.last.input_items == 1);
     try t.expectEqualStrings("resp1", delta.object.get("previous_response_id").?.string);
     try t.expectEqualStrings("[{\"role\":\"user\",\"content\":\"next\"}]", try std.json.Stringify.valueAlloc(a, delta.object.get("input").?, .{}));
     try t.expectEqual("[{\"role\":\"user\",\"content\":\"next\"}]".len, s.last.input_bytes);
-    _ = try s.payload(a, t.allocator, next, true);
+    _ = try testPayload(&s, a, t.allocator, next, true);
     try t.expect(!s.last.incremental and s.last.input_items == 3);
-    _ = try s.payload(a, t.allocator, body, false);
+    _ = try testPayload(&s, a, t.allocator, body, false);
     try t.expect(!s.last.incremental);
     try t.expectEqualStrings("input_prefix_mismatch", s.last.full_reason.?);
     try t.expectEqual(@as(?usize, 1), s.last.mismatch_index);
-    _ = try s.payload(a, t.allocator, .{ .properties = "{\"model\":\"other\"}", .input = "[]" }, false);
+    _ = try testPayload(&s, a, t.allocator, .{ .properties = "{\"model\":\"other\"}", .input = "[]" }, false);
     try t.expect(!s.last.incremental);
     for ([_][]const u8{ "instructions", "tools", "reasoning", "text" }) |key| {
         const properties = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"{s}\":\"changed\"}}", .{key});
-        _ = try s.payload(a, t.allocator, .{ .properties = properties, .input = next.input }, false);
+        _ = try testPayload(&s, a, t.allocator, .{ .properties = properties, .input = next.input }, false);
         try t.expect(!s.last.incremental);
         try t.expectEqualStrings(if (std.mem.eql(u8, key, "reasoning")) "effort_changed" else "properties_changed", s.last.full_reason.?);
     }
     s.socket = null;
-    _ = try s.payload(a, t.allocator, next, false);
+    _ = try testPayload(&s, a, t.allocator, next, false);
     try t.expect(!s.last.incremental);
     s.degrade(t.allocator, "WebSocketHandshake");
     try t.expectEqualStrings("WebSocketHandshake", s.degraded.?);

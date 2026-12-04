@@ -157,9 +157,13 @@ pub const Connection = struct {
     }
 
     pub fn send(ws: *Connection, opcode: u4, payload: []const u8) !void {
+        return ws.sendParts(opcode, &.{payload});
+    }
+
+    pub fn sendParts(ws: *Connection, opcode: u4, parts: []const []const u8) !void {
         var mask: [4]u8 = undefined;
         ws.connection.client.io.random(&mask);
-        try writeFrame(ws.connection.writer(), opcode, payload, mask);
+        try writeFrame(ws.connection.writer(), opcode, parts, mask);
         try ws.connection.flush();
     }
 
@@ -221,26 +225,36 @@ fn readHeader(r: *std.Io.Reader) !Header {
     return .{ .fin = a & 0x80 != 0, .opcode = opcode, .len = @intCast(len) };
 }
 
-fn writeFrame(w: *std.Io.Writer, opcode: u4, payload: []const u8, mask: [4]u8) !void {
+fn writeFrame(w: *std.Io.Writer, opcode: u4, parts: []const []const u8, mask: [4]u8) !void {
+    var len: usize = 0;
+    for (parts) |part| len += part.len;
     try w.writeByte(0x80 | @as(u8, opcode));
-    if (payload.len < 126) {
-        try w.writeByte(0x80 | @as(u8, @intCast(payload.len)));
-    } else if (payload.len <= 65535) {
+    if (len < 126) {
+        try w.writeByte(0x80 | @as(u8, @intCast(len)));
+    } else if (len <= 65535) {
         try w.writeByte(0x80 | 126);
-        try w.writeInt(u16, @intCast(payload.len), .big);
+        try w.writeInt(u16, @intCast(len), .big);
     } else {
         try w.writeByte(0x80 | 127);
-        try w.writeInt(u64, payload.len, .big);
+        try w.writeInt(u64, len, .big);
     }
     try w.writeAll(&mask);
     var buffer: [4096]u8 = undefined;
-    var offset: usize = 0;
-    while (offset < payload.len) {
-        const n = @min(buffer.len, payload.len - offset);
-        for (payload[offset..][0..n], 0..) |byte, i| buffer[i] = byte ^ mask[(offset + i) % 4];
-        try w.writeAll(buffer[0..n]);
-        offset += n;
+    var filled: usize = 0;
+    for (parts) |part| {
+        var remaining = part;
+        while (remaining.len > 0) {
+            const n = @min(buffer.len - filled, remaining.len);
+            for (remaining[0..n], buffer[filled..][0..n], filled..) |byte, *masked, i| masked.* = byte ^ mask[i % 4];
+            filled += n;
+            remaining = remaining[n..];
+            if (filled == buffer.len) {
+                try w.writeAll(&buffer);
+                filled = 0;
+            }
+        }
     }
+    try w.writeAll(buffer[0..filled]);
 }
 
 test "WebSocket client masks short and extended frames" {
@@ -252,7 +266,9 @@ test "WebSocket client masks short and extended frames" {
         var w: std.Io.Writer.Allocating = .init(t.allocator);
         defer w.deinit();
         const mask = [4]u8{ 1, 2, 3, 4 };
-        try writeFrame(&w.writer, 1, payload, mask);
+        const first = @min(3, len);
+        const second = @min(4097, len);
+        try writeFrame(&w.writer, 1, &.{ payload[0..first], "", payload[first..second], payload[second..] }, mask);
         var r = std.Io.Reader.fixed(w.written());
         try t.expectEqual(@as(u8, 0x81), try r.takeByte());
         const b = try r.takeByte();
