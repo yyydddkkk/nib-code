@@ -290,9 +290,24 @@ For the two deltas, encoding added 2,116/2,120 KiB (paired medians), almost all 
 
 The encoder alone did not set the healthy continuation peak. Both the pre-send decode and the later `remember` decode reached about 18.13 MiB at the next-Turn boundaries, at different times. This explains why removing only the latter did not move the outer workload peak. The first full request also incurred a large frame buffer, but had no retained prefix yet.
 
+### Reuse the serialized input in both WebSocket paths
+
+The Responses encoder records the input array's boundaries while writing the full request. The WebSocket code scans and compares one current item and one prior item at a time, then uses the serialized suffix for a delta or the whole input for a full frame. After a reply it retains that input plus normalized output without decoding the current request again. SSE still receives the same encoder output.
+
+Same Linux 64-Turn workload, two batches of seven interleaved pairs per mode against the previous item-wise comparison build. Changes are paired medians:
+
+| Mode | Overall sampled peak agent RSS (KiB) | Five-second post-Turn PSS (KiB) | Final Turn render latency (ms) |
+| --- | ---: | ---: | ---: |
+| Healthy | −2,028 / −2,000 | +144 / +112 | −17.09 / −15.93 |
+| Reconnect | −3,336 / −3,328 | +104 / +72 | −23.26 / −19.04 |
+
+The healthy tool-result delta phase peak was down 2,112/2,088 KiB, and the first full phase peak was down 3,440/3,432 KiB. All 98 paired payload hashes matched across both modes. These are peak and local-fixture latency improvements; retained memory did not improve.
+
+In a direct seven-pair comparison against the installed 0.32.1 reference, sampled peak RSS fell from 24,260 to 16,436 KiB in healthy mode and from 25,824 to 16,536 KiB with reconnect. The paired reductions were 7,804 and 9,408 KiB, respectively.
+
 ## Open leads
 
-1. Prototype reusing the encoder's serialized input instead of decoding the current full body in both WebSocket paths. Keep structural prefix equality, mismatch indexes, and wire and fallback behavior. Measure both peaks; moving only one can leave the other as the maximum.
+1. Inspect the remaining large buffers: the owned full request and the old serialized prefix can still overlap on a healthy delta, and a full send still builds a contiguous frame. Measure their lifetimes before changing how frames are written or how the prefix is retained.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 

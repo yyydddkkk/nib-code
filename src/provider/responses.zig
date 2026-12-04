@@ -135,8 +135,11 @@ fn fallbackError(err: anyerror) bool {
 fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, forward: *WsForward, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor, state: *ws_state.State) anyerror!p.Reply {
     const sink: p.Sink = .{ .ctx = forward, .onDelta = WsForward.delta, .onData = WsForward.data, .onToolArguments = WsForward.arguments, .timing = forward.sink.timing, .codex_state = state, .monitor = monitor };
     errdefer state.reset(gpa);
-    const body = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    const encoded = try encodeRequest(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
+    defer gpa.free(encoded.body);
+    var request_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer request_arena.deinit();
+    const request = try encoded.forWebSocket(request_arena.allocator());
     var auth = try credentials(gpa, client, cfg, detail, null);
     defer auth.deinit();
     const bearer = try std.fmt.allocPrint(gpa, "Bearer {s}", .{auth.access_token});
@@ -186,10 +189,10 @@ fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.
         {
             var payload_arena: std.heap.ArenaAllocator = .init(gpa);
             defer payload_arena.deinit();
-            const payload = try state.payload(payload_arena.allocator(), gpa, body, attempt != 0);
+            const payload = try state.payload(payload_arena.allocator(), gpa, request, attempt != 0);
             try socket.send(1, payload);
         }
-        const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, body) catch |err| {
+        const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, request) catch |err| {
             if (err == error.PreviousResponseNotFound and attempt == 0 and state.last.incremental and !forward.emitted) {
                 state.clearPrevious(gpa);
                 state.last.fallback_reason = "previous_response_not_found";
@@ -319,6 +322,26 @@ pub fn usesDeveloperSystem(cfg: p.Config) bool {
 }
 
 pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32) ![]u8 {
+    return (try encodeRequest(gpa, io, cfg, cache_key, messages, tools_json, max_tokens)).body;
+}
+
+const EncodedRequest = struct {
+    body: []u8,
+    input_field: usize,
+    input_end: usize,
+
+    fn forWebSocket(encoded: EncodedRequest, a: std.mem.Allocator) !ws_state.Request {
+        const properties = try std.mem.concat(a, u8, &.{ encoded.body[0..encoded.input_field], encoded.body[encoded.input_end..] });
+        return .{
+            .input = encoded.body[encoded.input_field + input_key.len .. encoded.input_end],
+            .properties = properties,
+        };
+    }
+};
+
+const input_key = ",\"input\":";
+
+fn encodeRequest(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32) !EncodedRequest {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -340,8 +363,10 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     defer body.deinit();
     const w = &body.writer;
     try w.print(
-        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f},"input":[
+        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f}
     , .{ std.json.fmt(cfg.model, .{}), std.json.fmt(cache_key, .{}), std.json.fmt(instructions, .{}) });
+    const input_field = body.written().len;
+    try w.writeAll(input_key ++ "[");
     var separator: []const u8 = "";
     var pending_images: std.ArrayList(InputItem) = .empty;
     for (messages, 0..) |m, index| {
@@ -422,6 +447,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
         }
     }
     try w.writeByte(']');
+    const input_end = body.written().len;
     const tools = try std.json.parseFromSliceLeaky([]const struct { function: struct { name: []const u8, description: []const u8, parameters: std.json.Value } }, a, tools_json, .{ .ignore_unknown_fields = true });
     var tool_writer: std.Io.Writer.Allocating = .init(a);
     try tool_writer.writer.writeByte('[');
@@ -444,7 +470,27 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     try w.writeAll(",\"include\":[\"reasoning.encrypted_content\"]");
     if (tools.len != 0) try w.print(",\"tools\":{s}", .{tool_writer.written()});
     try w.print("{s}{s}{s}}}", .{ reasoning, format, service_tier });
-    return body.toOwnedSlice();
+    return .{ .body = try body.toOwnedSlice(), .input_field = input_field, .input_end = input_end };
+}
+
+test "WebSocket borrows the encoded input and keeps remaining request properties in order" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cfg: p.Config = .{ .provider = .codex, .base_url = "", .api_key = "", .model = "gpt-6.1-terra" };
+    const messages: []const p.Message = &.{
+        .{ .role = "system", .content = "Literal JSON: [\"input\"]" },
+        .{ .role = "user", .content = "Escaped input: ], [\n你好" },
+    };
+    for ([_][]const p.Message{ messages[0..1], messages }) |history| {
+        const encoded = try encodeRequest(a, t.io, cfg, "key", history, "[]", null);
+        const ws = try encoded.forWebSocket(a);
+        var body = try std.json.parseFromSliceLeaky(std.json.Value, a, encoded.body, .{});
+        const input = body.object.fetchOrderedRemove("input").?.value;
+        try t.expectEqualStrings(try std.json.Stringify.valueAlloc(a, input, .{}), ws.input);
+        try t.expectEqualStrings(try std.json.Stringify.valueAlloc(a, body, .{}), ws.properties);
+    }
 }
 
 test "Responses keeps exact request bytes with interleaved system messages" {
@@ -541,10 +587,10 @@ const ResponseEvent = struct {
 };
 
 fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !p.Reply {
-    return readEvents(gpa, out, reader, sink, cancel, detail, null, "");
+    return readEvents(gpa, out, reader, sink, cancel, detail, null, null);
 }
 
-fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, socket: ?*websocket.Connection, body: []const u8) anyerror!p.Reply {
+fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, socket: ?*websocket.Connection, request: ?ws_state.Request) anyerror!p.Reply {
     var parser: sse.Parser = .{};
     defer parser.deinit(gpa);
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -638,7 +684,7 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
                 return streamFailure(gpa, ev, detail);
             };
             if (pending != 0) return incompleteResponse(gpa, detail);
-            if (socket != null) if (sink.codex_state) |state| try state.remember(gpa, body, response.id, items.items);
+            if (request) |encoded| if (sink.codex_state) |state| try state.remember(gpa, encoded, response.id, items.items);
             if (response.usage) |u| usage = .{ .prompt_tokens = u.input_tokens, .completion_tokens = u.output_tokens, .prompt_cache_hit_tokens = if (u.input_tokens_details) |d| d.cached_tokens else 0, .prompt_cache_write_tokens = if (u.input_tokens_details) |d| d.cache_write_tokens else 0 };
             break;
         }
