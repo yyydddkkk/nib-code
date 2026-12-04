@@ -56,7 +56,8 @@ pub const Log = struct {
         const file = std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write, .lock = .exclusive, .lock_nonblocking = true }) catch |err| return if (err == error.WouldBlock) error.SessionBusy else err;
         errdefer file.close(io);
         var reader = file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(a, .unlimited);
+        const data = try reader.interface.allocRemaining(gpa, .unlimited);
+        defer gpa.free(data);
         const restored = try replay(gpa, a, data, history, tokens);
         if (expected_parent) |parent| {
             if (!std.mem.eql(u8, parent, restored.parent_session_id orelse "")) return error.AgentSessionParentMismatch;
