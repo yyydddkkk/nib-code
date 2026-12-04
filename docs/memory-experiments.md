@@ -268,9 +268,31 @@ Against the item-wise prefix comparison build, two batches of seven interleaved 
 
 All 98 paired wire payload hashes matched. Removing this decode did not move the sampled memory peak or consistently reduce retained memory. Parsing the last response can occur between samples, so this does not prove its transient allocations were negligible. The repeated final Turn latency reduction is a separate lead, not a memory result; the experimental product change was not retained.
 
+### Healthy continuation: encode versus decode
+
+A separate Linux ReleaseFast diagnostic build sampled its own `smaps_rollup` immediately before and after encoding, decoding, sending the frame, and retaining the new prefix. Same 64-Turn healthy workload, seven interleaved pairs against the uninstrumented item-wise prefix build. All 21 paired payload hashes matched. Instrumentation shifted the externally sampled overall peak by a paired median +24 KiB (range −24 to +48). Stage readings are boundary snapshots, not continuous peaks inside the allocator.
+
+Agent RSS medians, in KiB:
+
+| Boundary | First full request | Tool result delta | Next Turn delta |
+| --- | ---: | ---: | ---: |
+| Before encoding | 9,840 | 14,200 | 14,296 |
+| Encoder buffers live | 11,948 | 16,316 | 16,416 |
+| Before WebSocket decode | 12,772 | 16,280 | 16,380 |
+| After decoding the current full request | 14,932 | 18,432 | 18,532 |
+| While comparing the retained prefix | — | 18,468 | 18,568 |
+| Frame sent, payload arena still live | 18,272 | 18,460 | 18,560 |
+| After freeing the payload arena | 12,784 | 16,304 | 16,404 |
+| Next prefix allocated, `remember` decode still live | 17,012 | 18,528 | 18,568 |
+| After `remember` | 14,860 | 16,376 | 16,416 |
+
+For the two deltas, encoding added 2,116/2,120 KiB (paired medians), almost all accounted for by the owned full request. The final writer had 2,177,039 bytes of capacity, versus 14,556 and 77,682 bytes in the general and reasoning scratch arenas. WebSocket decoding then added another 2,152/2,156 KiB while the encoded body and roughly 2.01 MiB retained prefix were still live. Its arena capacity was 3,788,330 bytes. Prefix comparison added just 36 KiB at the sampled boundary (76,468 bytes of scratch arena capacity). Arena capacities are not RSS and must not be added to the resident deltas.
+
+The encoder alone did not set the healthy continuation peak. Both the pre-send decode and the later `remember` decode reached about 18.13 MiB at the next-Turn boundaries, at different times. This explains why removing only the latter did not move the outer workload peak. The first full request also incurred a large frame buffer, but had no retained prefix yet.
+
 ## Open leads
 
-1. Attribute healthy-mode peaks to request body encoding versus the current full request's WebSocket decode. The prior prefix is already compared one item at a time; measure where the current request and retained serialized prefix still overlap before replacing either representation.
+1. Prototype reusing the encoder's serialized input instead of decoding the current full body in both WebSocket paths. Keep structural prefix equality, mismatch indexes, and wire and fallback behavior. Measure both peaks; moving only one can leave the other as the maximum.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 

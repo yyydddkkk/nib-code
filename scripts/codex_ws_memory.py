@@ -276,7 +276,7 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode):
                     phases[phase] = {k: v for k, v in request.items() if k != 'at'}
                     phases[phase].update(hold_kib=peaks(hold), active_kib=peaks(active), hold_samples=len(hold),
                                          start_to_receive_ms=round(1000 * (request['at'] - start), 2))
-                diagnostics = [line.decode() for line in re.findall(rb'WSMEM (?:payload|remember)(?: [0-9]+)+', output)]
+                diagnostics = [line.decode() for line in re.findall(rb'WSMEM (?:payload|remember|phase [a-z_]+)(?: [0-9]+)+', output)]
                 return dict(seed_bytes=seed_bytes, ready_kib=ready, post_kib=after, diagnostics=diagnostics,
                             sampled_peak_kib=peaks([s for _, s in samples]), phases=phases,
                             turn_ms=[round(1000 * (r - s), 2) for s, r in zip(submitted, rendered, strict=True)],
