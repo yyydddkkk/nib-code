@@ -24,9 +24,9 @@ Dependabot updates GitHub Actions versions monthly in one grouped PR; security u
 
 ## Full validation
 
-Unit tests run on Linux; macOS runs its unit and bench tests in the job that builds its executable. Linux e2e waits for the Linux build artifact. macOS keeps the portable subset in three shards, and each shard builds its own binary instead of waiting for a build job, so the four macOS jobs start independently and stay within the five-concurrent-macOS-job limit of standard GitHub-hosted runners; a queued build cannot block every shard. The shared e2e workflow downloads the platform artifact unless the shard builds locally, runs every test in its shard even after a failure, and uploads per-script failure logs.
+Unit tests run on Linux; macOS runs its unit and bench tests in a separate job from its E2E suite. Linux E2E waits for the Linux build artifact and runs on six runners. macOS E2E builds once and runs three balanced groups concurrently on one runner. This leaves two independent macOS jobs to schedule instead of four. Both E2E paths run every script in a group even after a failure and upload per-script logs if the job fails.
 
-`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md`. Linux runs six sequential shards balanced by recorded durations; macOS keeps the portable subset in three. Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed by sharding.
+`scripts/ci_matrix.py` discovers the deduplicated test list from `AGENTS.md` and balances groups by recorded durations. Linux process-fixture and Linux-calibrated PTY tests remain Linux-only. No test assertions or timing limits are changed. Compare runner queue time and time to `CI gate` together when evaluating changes to the layout: a single runner can take longer to execute the suite while reducing the wait for the last job.
 
 The Linux TUI stream job sends a single bracketed paste larger than the terminal event queue. It waits for a completed rendered frame, checks that paste does not submit the input, and verifies the exact payload on explicit submission. Keep this test's queue pressure: retrying or chopping up the paste can hide an input stall. The build applies a cache-local pointer-receiver patch to the pinned libvaxis queue; remove it when the dependency carries the fix.
 
