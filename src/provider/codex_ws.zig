@@ -48,7 +48,7 @@ pub const State = struct {
         s.last = .{ .fallback_reason = reason };
     }
 
-    pub fn payload(s: *State, a: std.mem.Allocator, body: []const u8, force_full: bool) ![]const u8 {
+    pub fn payload(s: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, body: []const u8, force_full: bool) ![]const u8 {
         var request = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
         const input = request.object.fetchOrderedRemove("input").?.value;
         const properties = try std.json.Stringify.valueAlloc(a, request, .{});
@@ -57,14 +57,18 @@ pub const State = struct {
         var reason: ?[]const u8 = if (force_full) "previous_response_not_found" else s.reset_reason;
         var mismatch: ?usize = null;
         if (!force_full and s.socket != null and s.previous_id != null and s.properties != null and s.baseline != null and std.mem.eql(u8, properties, s.properties.?)) {
-            const baseline = try std.json.parseFromSliceLeaky(std.json.Value, a, s.baseline.?, .{});
-            mismatch = mismatchIndex(input.array.items, baseline.array.items);
-            if (mismatch == null) {
-                start = baseline.array.items.len;
-                incremental = true;
-                reason = null;
-                try request.object.put(a, "previous_response_id", .{ .string = s.previous_id.? });
-            } else reason = "input_prefix_mismatch";
+            switch (try matchPrefix(gpa, input.array.items, s.baseline.?)) {
+                .matched => |count| {
+                    start = count;
+                    incremental = true;
+                    reason = null;
+                    try request.object.put(a, "previous_response_id", .{ .string = s.previous_id.? });
+                },
+                .mismatch => |index| {
+                    mismatch = index;
+                    reason = "input_prefix_mismatch";
+                },
+            }
         } else if (!force_full and s.previous_id != null) {
             reason = if (s.socket == null) "reconnect" else "properties_changed";
             if (s.properties) |old| {
@@ -152,11 +156,24 @@ fn writePayload(frame: *std.Io.Writer.Allocating, request: std.json.ObjectMap) !
     return input_bytes;
 }
 
-fn mismatchIndex(input: []const std.json.Value, baseline: []const std.json.Value) ?usize {
-    for (baseline, 0..) |old, i| {
-        if (i >= input.len or !equal(old, input[i])) return i;
+const PrefixMatch = union(enum) { matched: usize, mismatch: usize };
+
+fn matchPrefix(gpa: std.mem.Allocator, input: []const std.json.Value, baseline: []const u8) !PrefixMatch {
+    var scanner: std.json.Scanner = .initCompleteInput(gpa, baseline);
+    defer scanner.deinit();
+    if (try scanner.next() != .array_begin) return error.InvalidResponse;
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
+    var i: usize = 0;
+    while (try scanner.peekNextTokenType() != .array_end) : (i += 1) {
+        if (i == input.len) return .{ .mismatch = i };
+        const previous = try std.json.Value.jsonParse(scratch.allocator(), &scanner, .{ .max_value_len = baseline.len });
+        if (!equal(previous, input[i])) return .{ .mismatch = i };
+        _ = scratch.reset(.retain_capacity);
     }
-    return null;
+    _ = try scanner.next();
+    if (try scanner.next() != .end_of_document) return error.InvalidResponse;
+    return .{ .matched = i };
 }
 
 fn extends(input: []const std.json.Value, baseline: []const std.json.Value) bool {
@@ -216,6 +233,25 @@ pub fn normalize(a: std.mem.Allocator, item: std.json.Value) !?std.json.Value {
     return .{ .object = object };
 }
 
+test "prefix matching compares values and stops at the first mismatching item" {
+    const t = std.testing;
+    const parsed = try std.json.parseFromSlice([]const std.json.Value, t.allocator,
+        \\[{"a":{"p":[1,"你好"]},"b":true},{"v":2.5},null]
+    , .{});
+    defer parsed.deinit();
+    const input = parsed.value;
+    const prefix =
+        \\[{"b":true,"a":{"p":[1,"\u4f60\u597d"]}},{"v":2.5}]
+    ;
+    try t.expectEqual(PrefixMatch{ .matched = 0 }, try matchPrefix(t.allocator, input, "[]"));
+    try t.expectEqual(PrefixMatch{ .matched = 2 }, try matchPrefix(t.allocator, input, prefix));
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, input[0..1], prefix));
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, input,
+        \\[{"b":true,"a":{"p":[1,"你好"]}},{"v":2},null]
+    ));
+    try t.expectError(error.UnexpectedEndOfInput, matchPrefix(t.allocator, input, "["));
+}
+
 test "payload counts the serialized input once and preserves field order" {
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
@@ -228,7 +264,7 @@ test "payload counts the serialized input once and preserves field order" {
     }) |input| {
         const body = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"input\":{s},\"store\":false}}", .{input});
         const expected = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"store\":false,\"input\":{s},\"type\":\"response.create\",\"client_metadata\":{{\"x-codex-turn-state\":\"mock-turn\"}}}}", .{input});
-        try t.expectEqualStrings(expected, try s.payload(a, body, false));
+        try t.expectEqualStrings(expected, try s.payload(a, t.allocator, body, false));
         try t.expectEqual(input.len, s.last.input_bytes);
     }
 }
@@ -245,28 +281,28 @@ test "continuation requires live connection, same properties and input plus outp
     try s.remember(t.allocator, body, "resp1", &.{item});
     s.socket = .{ .connection = undefined };
     const next = "{\"model\":\"m\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"next\"}]}";
-    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try s.payload(a, next, false), .{});
+    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try s.payload(a, t.allocator, next, false), .{});
     try t.expect(s.last.incremental and s.last.input_items == 1);
     try t.expectEqualStrings("resp1", delta.object.get("previous_response_id").?.string);
     try t.expectEqualStrings("[{\"role\":\"user\",\"content\":\"next\"}]", try std.json.Stringify.valueAlloc(a, delta.object.get("input").?, .{}));
     try t.expectEqual("[{\"role\":\"user\",\"content\":\"next\"}]".len, s.last.input_bytes);
-    _ = try s.payload(a, next, true);
+    _ = try s.payload(a, t.allocator, next, true);
     try t.expect(!s.last.incremental and s.last.input_items == 3);
-    _ = try s.payload(a, body, false);
+    _ = try s.payload(a, t.allocator, body, false);
     try t.expect(!s.last.incremental);
     try t.expectEqualStrings("input_prefix_mismatch", s.last.full_reason.?);
     try t.expectEqual(@as(?usize, 1), s.last.mismatch_index);
-    _ = try s.payload(a, "{\"model\":\"other\",\"input\":[]}", false);
+    _ = try s.payload(a, t.allocator, "{\"model\":\"other\",\"input\":[]}", false);
     try t.expect(!s.last.incremental);
     for ([_][]const u8{ "instructions", "tools", "reasoning", "text" }) |key| {
         var changed = try std.json.parseFromSliceLeaky(std.json.Value, a, next, .{});
         try changed.object.put(a, key, .{ .string = "changed" });
-        _ = try s.payload(a, try std.json.Stringify.valueAlloc(a, changed, .{}), false);
+        _ = try s.payload(a, t.allocator, try std.json.Stringify.valueAlloc(a, changed, .{}), false);
         try t.expect(!s.last.incremental);
         try t.expectEqualStrings(if (std.mem.eql(u8, key, "reasoning")) "effort_changed" else "properties_changed", s.last.full_reason.?);
     }
     s.socket = null;
-    _ = try s.payload(a, next, false);
+    _ = try s.payload(a, t.allocator, next, false);
     try t.expect(!s.last.incremental);
     s.degrade(t.allocator, "WebSocketHandshake");
     try t.expectEqualStrings("WebSocketHandshake", s.degraded.?);
