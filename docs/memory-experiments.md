@@ -182,9 +182,34 @@ Same Mac and loopback HTTPS workload, seven alternating pairs per batch. The moc
 
 Long first/follow-up render latency paired medians shifted −0.49/+0.56 ms in the first batch and −0.58/−0.20 ms in the repeat. This is a long Responses SSE measurement; it does not characterize the separate WebSocket payload and continuation buffers.
 
+## Codex WebSocket continuation (0.32.1 reference)
+
+Linux x86-64, 4 KiB pages, stripped ReleaseFast musl, commit `ce808ba`. Both labels pointed to an independent copy of the same installed binary, run in seven alternating pairs against verified loopback WSS. The 140×40 TUI restores a 2,133,882-byte synthetic JSONL with 64 Turns and opaque reasoning, then runs two more Turns. Each WebSocket request is held 80 ms after receipt to make the outstanding allocation overlap observable. Memory values in the table are median KiB (agent only), not allocations or kernel high-water marks.
+
+| Phase | WebSocket payload bytes | Input items | Agent RSS while waiting for reply | Agent peak RSS in phase window |
+| --- | ---: | ---: | ---: | ---: |
+| First full request | 2,112,341 | 193 | 20,496 | 20,496 |
+| Tool result delta | 1,505 | 1 | 20,580 | 24,368 |
+| Next Turn delta, socket closed by mock | 1,415 | 1 | 20,652 | 22,576 |
+| Reconnect and resend full input | 2,112,743 | 197 | 22,136 | 22,136 |
+
+Restore-ready RSS was 9,020 KiB, overall sampled peak RSS was 25,936 KiB, and RSS/PSS five seconds after the second answer were 14,456/14,448 KiB. The same-binary repeat gave paired PSS deltas of +12 KiB post-Turn (−64 to +156) and −92 KiB for the sampled peak (−368 to +396). Phase windows can include the previous response's completion and the build and upload of the next request. The largest observed sample gap was 147 ms, so short spikes can be missed even with a 5 ms nominal cadence.
+
+A separate diagnostic build recorded lengths and arena capacity at the JSON boundaries; the instrumentation was not used for the RSS/PSS comparison. Values are bytes, and arena growth includes spare capacity, not just decoded data:
+
+| Boundary | First full | Tool delta | Reconnect full |
+| --- | ---: | ---: | ---: |
+| Full Responses request body | 2,112,260 | 2,112,544 | 2,112,662 |
+| Serialized prior input prefix retained before payload construction | 0 | 2,111,153 | 0 |
+| Payload arena capacity after parsing the current full body | 3,788,330 | 3,788,330 | 3,788,330 |
+| Extra arena capacity incurred by parsing the previous prefix | 0 | 2,412,844 | 0 |
+| Total payload arena capacity after serialization | 9,244,218 | 6,201,174 | 9,244,218 |
+
+The separate arena in `remember` reaches 3,788,330 bytes before building the next serialized prefix, while the payload arena is still live. A small wire delta is not a small local request.
+
 ## Open leads
 
-1. Measure WebSocket continuation separately from SSE, including the full body, the retained baseline and the temporary decoded JSON used to compare the input prefix.
+1. Shorten the WebSocket payload arena's lifetime: it only needs to survive the send, not response decoding and construction of the next retained prefix. Measure that independently before changing prefix comparison or serialization.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 
