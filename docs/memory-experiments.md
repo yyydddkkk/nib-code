@@ -354,9 +354,25 @@ Instrumented the builds before and after borrowing the prefix, then ran two inte
 
 The approximately 40 ms wait difference was sensitive to TCP coalescing in the mock, not to prefix bookkeeping or retry scheduling. The initial reconnect slowdown did not reproduce under the control; this does not prove faster production reconnects. With uninstrumented executables and TCP_NODELAY, five-second PSS still fell 1,940/1,752 KiB, while sampled reconnect peak RSS was flat to slightly higher (paired +0/+168 KiB). No product code or socket defaults changed in this experiment.
 
+### Write the WebSocket frame from slices
+
+Three diagnostic reconnect trials showed a 2,112,662-byte encoded body live alongside a 2,112,743-byte frame payload. Reconnect RSS rose from 12,476 to 14,540 KiB at frame construction and dropped to 12,480 KiB after sending and freeing the frame. The incremental frame was only 1,415 bytes.
+
+The candidate writes the same single masked frame from slices of the encoded request and its JSON envelope. It fills the same 4 KiB masking buffer across slice boundaries and flushes once. Continuation and retry logic are unchanged.
+
+Seven interleaved pairs per batch, with mock-only TCP_NODELAY. Values below are paired medians, candidate minus reference:
+
+| Mode | First full phase peak RSS (KiB) | Overall sampled peak RSS (KiB) | Five-second PSS (KiB) | Final Turn render latency (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Reconnect | −2,060 | −2,056 | +8 | +5.37 |
+| Reconnect repeat | −2,072 | −2,060 | +204 | −4.89 |
+| Healthy | −2,064 | −288 | −40 | −1.67 |
+
+The full-resend phase peak dropped by the same 2,056/2,060 KiB in the two reconnect batches. Overall reconnect peak medians were 14,784 to 12,580 KiB and 14,608 to 12,668 KiB. On a healthy connection the smaller delta phases still set the overall peak. The change does not reduce retained memory, and latency did not shift consistently. All 77 paired request payload hashes matched.
+
 ## Open leads
 
-1. The full reconnect still sends a contiguous copy of the encoded input. Measure that overlap separately if targeting reconnect peak memory; the timing probe does not justify changing retry behavior.
+1. Measure the remaining encoded-body allocation on normal deltas separately from request history and TLS buffers. The current body is still needed to compare the prefix and support a full resend.
 2. The owned full request and serialized prefix still overlap on a healthy delta. A full send also builds a contiguous frame. These are separate active peak targets; do not count them as post-Turn savings.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.

@@ -193,7 +193,7 @@ fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.
             var payload_arena: std.heap.ArenaAllocator = .init(gpa);
             defer payload_arena.deinit();
             const payload = try state.payload(payload_arena.allocator(), gpa, request, attempt != 0);
-            try socket.send(1, payload);
+            try socket.sendParts(1, &payload);
         }
         const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, request) catch |err| {
             if (err == error.PreviousResponseNotFound and attempt == 0 and state.last.incremental and !forward.emitted) {
