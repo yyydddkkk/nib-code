@@ -29,7 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tests'))
 from mock_http import ThreadingHTTPServer, is_prediction
 from test_codex_websocket import frame, receive
 
-PHASES = ('first_full', 'tool_delta', 'stale_delta', 'reconnect_full')
+PHASES = {'reconnect': ('first_full', 'tool_delta', 'stale_delta', 'reconnect_full'),
+          'healthy': ('first_full', 'tool_delta', 'next_delta')}
 HOLD = 0.08
 MODEL = 'gpt-6.1-terra'
 PROMPTS = ('Edit the fixture', 'Verify the fixture')
@@ -65,8 +66,10 @@ def seed(sessions, project, turns, reasoning_bytes):
 class Mock(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, tls, turns, reasoning_bytes, proof):
+    def __init__(self, tls, turns, reasoning_bytes, proof, mode):
         self.turns, self.reasoning_bytes, self.proof = turns, reasoning_bytes, proof
+        self.mode = mode
+        self.phases = PHASES[mode]
         self.connections = 0
         self.requests = []
         self.replies = {}
@@ -131,8 +134,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             items = body['input']
             previous = body.get('previous_response_id')
             index = len(server.requests)
-            assert index < len(PHASES)
-            phase = PHASES[index]
+            assert index < len(server.phases)
+            phase = server.phases[index]
             assert body['type'] == 'response.create' and body['model'] == MODEL
             tool = dict(type='custom_tool_call', call_id='call-edit', name='run', input=CODE)
             user = {'role': 'user', 'content': PROMPTS[index >= 2]}
@@ -157,7 +160,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             server.requests.append(dict(phase=phase, at=received, bytes=len(payload), items=len(items),
                                         sha256=hashlib.sha256(payload).hexdigest(), connection=conn))
             time.sleep(max(0, HOLD - (time.monotonic() - received)))
-            if index == 2:
+            if phase == 'stale_delta':
                 server.replies[phase] = time.monotonic()
                 self.wfile.write(frame(struct.pack('!H', 1000), opcode=8))
                 self.wfile.flush()
@@ -166,7 +169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             response_id = f'resp-{index}'
             item = dict(tool, id='fc-edit', status='completed') if index == 0 else {
                 'type': 'message', 'role': 'assistant', 'phase': 'final_answer', 'id': f'msg-{index}',
-                'status': 'completed', 'content': [{'type': 'output_text', 'text': ANSWERS[index == 3].decode()}],
+                'status': 'completed', 'content': [{'type': 'output_text', 'text': ANSWERS[index >= 2].decode()}],
             }
             self.event('response.created', response=dict(id=response_id, status='in_progress'))
             self.event('response.output_item.added', output_index=0, item=item)
@@ -180,7 +183,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        usage=dict(input_tokens=300000, output_tokens=20)))
 
 
-def trial(binary, tls, namespace, turns, reasoning_bytes):
+def trial(binary, tls, namespace, turns, reasoning_bytes, mode):
     identity = (binary.stat().st_dev, binary.stat().st_ino)
     with tempfile.TemporaryDirectory(prefix='nib-ws-memory-') as temp:
         home = Path(temp)
@@ -196,7 +199,7 @@ def trial(binary, tls, namespace, turns, reasoning_bytes):
         log = seed(nib_home / 'sessions', project, turns, reasoning_bytes)
         (nib_home / 'config.toml').write_text('[limits]\nstream_idle_timeout_s = 10\n')
         seed_bytes = log.stat().st_size
-        mock = Mock(tls, turns, reasoning_bytes, proof)
+        mock = Mock(tls, turns, reasoning_bytes, proof, mode)
         env = dict(HOME=temp, NIB_HOME=str(nib_home), CODEX_HOME=str(auth), TERM='xterm-256color',
                    LANG='C.UTF-8', PATH='/usr/bin:/bin', NIB_PROVIDER='codex', NIB_MODEL=MODEL,
                    NIB_BASE_URL=f'https://127.0.0.1:{mock.server_port}')
@@ -245,19 +248,25 @@ def trial(binary, tls, namespace, turns, reasoning_bytes):
                     rendered.append(until(answer, root))
                 settle(SETTLE, root)
                 after = tree_memory(root, identity)['memory_kib']
-                assert [r['phase'] for r in mock.requests] == list(PHASES)
-                assert mock.connections == 2 and set(mock.replies) == set(PHASES)
+                reconnect = mode == 'reconnect'
+                assert [r['phase'] for r in mock.requests] == list(mock.phases)
+                assert mock.connections == (2 if reconnect else 1) and set(mock.replies) == set(mock.phases)
                 records = [json.loads(line) for line in log.read_text().splitlines()]
                 steps = [r for r in records if r.get('transport') == 'websocket' and 'model_ms' in r]
-                assert [r['incremental'] for r in steps] == [False, True, False], steps
+                assert [r['incremental'] for r in steps] == [False, True, not reconnect], steps
                 assert steps[0]['full_reason'] == 'first_request'
-                assert steps[-1]['full_reason'] == 'reconnect'
                 attempts = steps[-1]['model_attempts']
-                assert len(attempts) == 2 and attempts[0]['error_name'] == 'WebSocketClosed', attempts
+                if reconnect:
+                    assert steps[-1]['full_reason'] == 'reconnect'
+                    assert len(attempts) == 2 and attempts[0]['error_name'] == 'WebSocketClosed', attempts
+                else:
+                    assert len(attempts) == 1 and 'full_reason' not in steps[-1], steps[-1]
                 assert proof.read_text() == 'sample-updated\n'
                 assert all(any(m.get('content') == a.decode() for r in records
                                for m in r.get('messages', [])) for a in ANSWERS)
-                starts = (submitted[0], mock.replies['first_full'], submitted[1], mock.replies['stale_delta'])
+                starts = [submitted[0], mock.replies['first_full'], submitted[1]]
+                if reconnect:
+                    starts.append(mock.replies['stale_delta'])
                 phases = {}
                 for request, start in zip(mock.requests, starts, strict=True):
                     phase = request['phase']
@@ -281,6 +290,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binaries', nargs='+', metavar='LABEL=PATH')
     parser.add_argument('--trials', type=int, default=7)
+    parser.add_argument('--mode', choices=PHASES, default='reconnect')
     parser.add_argument('--turns', type=int, default=64)
     parser.add_argument('--reasoning-bytes', type=int, default=32768)
     parser.add_argument('--json-out', type=Path, required=True)
@@ -297,7 +307,7 @@ def main():
     bwrap, openssl = shutil.which('bwrap'), shutil.which('openssl')
     if platform.system() != 'Linux' or not (bundle and bwrap and openssl):
         parser.error('requires Linux, OpenSSL, Bubblewrap and a system CA bundle')
-    data = dict(schema=1, host=platform.platform(), page_bytes=os.sysconf('SC_PAGE_SIZE'),
+    data = dict(schema=1, mode=args.mode, host=platform.platform(), page_bytes=os.sysconf('SC_PAGE_SIZE'),
                 cols=140, rows=40, turns=args.turns, reasoning_bytes=args.reasoning_bytes,
                 mock_hold_ms=1000 * HOLD, sample_interval_ms=1000 * INTERVAL, post_delay_s=SETTLE, binaries={
                     label: dict(version=subprocess.check_output([p, '--version'], text=True).strip(),
@@ -310,11 +320,11 @@ def main():
         for i in range(args.trials):
             for label in (bins if i % 2 == 0 else reversed(bins)):
                 print(f'{label} {i + 1}/{args.trials}', file=sys.stderr, flush=True)
-                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes))
+                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode))
     for label, result in data['binaries'].items():
         runs = result['trials']
         print(label)
-        for phase in PHASES:
+        for phase in PHASES[args.mode]:
             rows = [r['phases'][phase] for r in runs]
             print(phase, f"{median(r['bytes'] for r in rows):g} bytes on wire",
                   'hold agent RSS/PSS KiB',

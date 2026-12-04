@@ -26,7 +26,7 @@ All three workloads use verified loopback HTTPS and fake provider credentials. T
 
 ## Codex WebSocket continuation
 
-`scripts/codex_ws_memory.py` is a separate Linux probe for the default full-screen TUI and verified loopback WSS. It restores a deterministic synthetic 64-Turn log with opaque reasoning (about 2 MiB), edits a file, then starts a verification Turn. It checks that the tool result is sent as a one-item delta and forces the next incremental request to fail with a WebSocket Close frame so nib reconnects and sends full input. It verifies the retained history, reconstructed full input, edit, and committed answers. Parser probes can emit brief `WSMEM payload` and `WSMEM remember` lines, which are captured separately from the process samples.
+`scripts/codex_ws_memory.py` is a separate Linux probe for the default full-screen TUI and verified loopback WSS. It restores a deterministic synthetic 64-Turn log with opaque reasoning (about 2 MiB), edits a file, then starts a verification Turn. It checks that the tool result is sent as a one-item delta. The default `--mode reconnect` forces the next incremental request to fail with a WebSocket Close frame so nib reconnects and sends full input. `--mode healthy` instead completes that incremental request on the existing connection. It verifies the retained history, reconstructed full input, edit, and committed answers. Parser probes can emit brief `WSMEM payload` and `WSMEM remember` lines, which are captured separately from the process samples.
 
 ```sh
 python3 scripts/codex_ws_memory.py reference=/path/to/nib repeat=/path/to/nib \
