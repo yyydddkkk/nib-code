@@ -24,6 +24,17 @@ All three workloads use verified loopback HTTPS and fake provider credentials. T
 - **Guardrails:** agent and whole-tree sampled peak RSS/PSS, `resumed` and `wide` post-Turn memory, and per-Turn time to the rendered answer. Record anonymous memory and the observed sample gap for diagnosis. Samples cover the first submission through the final five-second settling window and target 5 ms. They are not a kernel peak and can miss short spikes and short-lived processes.
 - **Diagnostic only:** process memory after the first frame, and executable bytes on disk. Neither is a result for an agent that has done work.
 
+## Codex WebSocket continuation
+
+`scripts/codex_ws_memory.py` is a separate Linux probe for the default full-screen TUI and verified loopback WSS. It restores a deterministic synthetic 64-Turn log with opaque reasoning (about 2 MiB), edits a file, then starts a verification Turn. It checks that the tool result is sent as a one-item delta and forces the next incremental request to fail with a WebSocket Close frame so nib reconnects and sends full input. It verifies the retained history, reconstructed full input, edit, and committed answers. Parser probes can emit brief `WSMEM payload` and `WSMEM remember` lines, which are captured separately from the process samples.
+
+```sh
+python3 scripts/codex_ws_memory.py reference=/path/to/nib repeat=/path/to/nib \
+  --json-out zig-out/ws-baseline-aa.json
+```
+
+It reports wire bytes and hashes, per-phase sampled peaks, restore-ready and five-second post-Turn memory, and the overall sampled peak. The mock holds each request for 80 ms so the outstanding buffers can be sampled; full request upload, mock decoding and the artificial hold all affect latency. Use this as a different workload, not as a direct comparison against the SSE numbers. See [the 0.32.1 reference](memory-experiments.md#codex-websocket-continuation-0321-reference).
+
 ## Initial reference
 
 Zig 0.17.0, nib 0.31.0 (commit `0ef523b`), stripped ReleaseFast x86-64 Linux musl, Linux 7.0.0-42 with 4 KiB pages. Both labels pointed to the **same binary**. Seven trials per label, medians in KiB. The reference values are observations, not absolute per-build gates.
