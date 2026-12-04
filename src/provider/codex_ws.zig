@@ -20,7 +20,7 @@ pub const State = struct {
     scope: ?[32]u8 = null,
     previous_id: ?[]u8 = null,
     properties: ?[]u8 = null,
-    baseline: ?[]u8 = null,
+    baseline: ?Baseline = null,
     degraded: ?[]const u8 = null,
     degraded_at: ?i64 = null,
     reset_reason: []const u8 = "first_request",
@@ -36,7 +36,7 @@ pub const State = struct {
     pub fn clearPrevious(s: *State, gpa: std.mem.Allocator) void {
         if (s.previous_id) |v| gpa.free(v);
         if (s.properties) |v| gpa.free(v);
-        if (s.baseline) |v| gpa.free(v);
+        if (s.baseline) |v| v.deinit(gpa);
         s.previous_id = null;
         s.properties = null;
         s.baseline = null;
@@ -117,8 +117,8 @@ pub const State = struct {
         }
         const properties = try gpa.dupe(u8, request.properties);
         errdefer gpa.free(properties);
-        const baseline = try std.mem.concat(gpa, u8, &.{ request.input[0 .. request.input.len - 1], suffix.written(), "]" });
-        errdefer gpa.free(baseline);
+        const baseline = try Baseline.init(gpa, request, suffix.written());
+        errdefer baseline.deinit(gpa);
         s.previous_id = try gpa.dupe(u8, response_id);
         s.properties = properties;
         s.baseline = baseline;
@@ -129,6 +129,46 @@ pub const Request = struct {
     // Compact JSON from the Responses encoder. Properties is the ordered object without input.
     properties: []const u8,
     input: []const u8,
+    sources: []const Source = &.{},
+};
+
+pub const Source = struct {
+    offset: usize,
+    bytes: []const u8,
+};
+
+const Baseline = struct {
+    owned: []const u8,
+    // Each source replaces the null token at its offset in owned JSON.
+    sources: []const Source = &.{},
+
+    fn init(gpa: std.mem.Allocator, request: Request, suffix: []const u8) !Baseline {
+        if (request.sources.len == 0)
+            return .{ .owned = try std.mem.concat(gpa, u8, &.{ request.input[0 .. request.input.len - 1], suffix, "]" }) };
+
+        var size = request.input.len + suffix.len;
+        for (request.sources) |src| size -= src.bytes.len - "null".len;
+        const owned = try gpa.alloc(u8, size);
+        errdefer gpa.free(owned);
+        const sources = try gpa.alloc(Source, request.sources.len);
+        var cursor: usize = 0;
+        var writer: std.Io.Writer = .fixed(owned);
+        for (request.sources, sources) |src, *stored| {
+            writer.writeAll(request.input[cursor..src.offset]) catch unreachable;
+            stored.* = .{ .offset = writer.end, .bytes = src.bytes };
+            writer.writeAll("null") catch unreachable;
+            cursor = src.offset + src.bytes.len;
+        }
+        writer.writeAll(request.input[cursor .. request.input.len - 1]) catch unreachable;
+        writer.writeAll(suffix) catch unreachable;
+        writer.writeByte(']') catch unreachable;
+        return .{ .owned = owned, .sources = sources };
+    }
+
+    fn deinit(b: Baseline, gpa: std.mem.Allocator) void {
+        gpa.free(b.sources);
+        gpa.free(b.owned);
+    }
 };
 
 fn makeFrame(a: std.mem.Allocator, properties: []const u8, input: []const u8, previous_id: ?[]const u8, turn_state: ?[]const u8) ![]const u8 {
@@ -163,8 +203,8 @@ const PrefixMatch = union(enum) {
     mismatch: usize,
 };
 
-fn matchPrefix(gpa: std.mem.Allocator, input: []const u8, baseline: []const u8) !PrefixMatch {
-    var old: std.json.Scanner = .initCompleteInput(gpa, baseline);
+fn matchPrefix(gpa: std.mem.Allocator, input: []const u8, baseline: Baseline) !PrefixMatch {
+    var old: std.json.Scanner = .initCompleteInput(gpa, baseline.owned);
     defer old.deinit();
     var current: std.json.Scanner = .initCompleteInput(gpa, input);
     defer current.deinit();
@@ -172,11 +212,26 @@ fn matchPrefix(gpa: std.mem.Allocator, input: []const u8, baseline: []const u8) 
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var i: usize = 0;
+    var sources = baseline.sources;
     while (try old.peekNextTokenType() != .array_end) : (i += 1) {
         if (try current.peekNextTokenType() == .array_end) return .{ .mismatch = i };
-        const previous = try std.json.Value.jsonParse(scratch.allocator(), &old, .{ .max_value_len = baseline.len });
-        const next = try std.json.Value.jsonParse(scratch.allocator(), &current, .{ .max_value_len = input.len });
-        if (!equal(previous, next)) return .{ .mismatch = i };
+        if (sources.len > 0 and old.cursor == sources[0].offset) {
+            const src = sources[0].bytes;
+            sources = sources[1..];
+            _ = try old.next();
+            const start = current.cursor;
+            try current.skipValue();
+            const next_bytes = input[start..current.cursor];
+            if (!std.mem.eql(u8, src, next_bytes)) {
+                const previous = try std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), src, .{});
+                const next = try std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), next_bytes, .{});
+                if (!equal(previous, next)) return .{ .mismatch = i };
+            }
+        } else {
+            const previous = try std.json.Value.jsonParse(scratch.allocator(), &old, .{ .max_value_len = baseline.owned.len });
+            const next = try std.json.Value.jsonParse(scratch.allocator(), &current, .{ .max_value_len = input.len });
+            if (!equal(previous, next)) return .{ .mismatch = i };
+        }
         _ = scratch.reset(.retain_capacity);
     }
     _ = try old.next();
@@ -244,6 +299,30 @@ pub fn normalize(a: std.mem.Allocator, item: std.json.Value) !?std.json.Value {
     return .{ .object = object };
 }
 
+test "saved prefix compares borrowed objects and preserves raw fallback" {
+    const t = std.testing;
+    const shared = "{\"type\":\"reasoning\",\"encrypted_content\":\"the same opaque value already in history\"}";
+    const input = "[null," ++ shared ++ ",null]";
+    var state: State = .{};
+    defer state.clearPrevious(t.allocator);
+    try state.remember(t.allocator, .{
+        .input = input,
+        .properties = "{}",
+        .sources = &.{.{ .offset = "[null,".len, .bytes = shared }},
+    }, "r1", &.{});
+    try t.expectEqualStrings("[null,null,null]", state.baseline.?.owned);
+    try t.expectEqual(@as(usize, 1), state.baseline.?.sources.len);
+    state.socket = .{ .connection = undefined };
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const next = "[null,{\"encrypted_content\":\"the same opaque value already in history\",\"type\":\"reasoning\"},null,42]";
+    try t.expectEqualStrings("{\"previous_response_id\":\"r1\",\"input\":[42],\"type\":\"response.create\"}", try state.payload(a, t.allocator, .{ .input = next, .properties = "{}" }, false));
+    const mismatch = "[null,null,null,42]";
+    try t.expectEqualStrings("{\"input\":" ++ mismatch ++ ",\"type\":\"response.create\"}", try state.payload(a, t.allocator, .{ .input = mismatch, .properties = "{}" }, false));
+    try t.expectEqual(@as(?usize, 1), state.last.mismatch_index);
+}
+
 test "prefix matching handles nested structural equality and returns the serialized tail" {
     const t = std.testing;
     const input =
@@ -253,7 +332,7 @@ test "prefix matching handles nested structural equality and returns the seriali
         \\[{"b":true,"a":{"p":[1,"\u4f60\u597d"]}},{"v":2.5}]
     ;
     for ([_][]const u8{ "[]", prefix, input }, [_]usize{ 4, 2, 0 }) |old, expected| {
-        const result = (try matchPrefix(t.allocator, input, old)).matched;
+        const result = (try matchPrefix(t.allocator, input, .{ .owned = old })).matched;
         try t.expectEqual(expected, result.count);
         try t.expectEqualStrings(switch (expected) {
             4 => input[1 .. input.len - 1],
@@ -261,11 +340,11 @@ test "prefix matching handles nested structural equality and returns the seriali
             else => "",
         }, result.bytes);
     }
-    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, "[{\"b\":true,\"a\":{\"p\":[1,\"你好\"]}}]", prefix));
-    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, input,
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, "[{\"b\":true,\"a\":{\"p\":[1,\"你好\"]}}]", .{ .owned = prefix }));
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, input, .{ .owned =
         \\[{"b":true,"a":{"p":[1,"你好"]}},{"v":2},null]
-    ));
-    try t.expectError(error.UnexpectedEndOfInput, matchPrefix(t.allocator, input, "["));
+    }));
+    try t.expectError(error.UnexpectedEndOfInput, matchPrefix(t.allocator, input, .{ .owned = "[" }));
 }
 
 test "payload counts the serialized input and preserves field order" {
