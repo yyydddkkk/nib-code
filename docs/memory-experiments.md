@@ -238,9 +238,24 @@ Same workload and build settings, now against the payload lifetime change above.
 
 In the first batch the overall peak RSS medians were 22,096 and 20,220 KiB. The delta phase peaks did not shift in a consistent direction. All 56 paired payload hashes matched, including the first full request and reconnect. Paired median time to the rendered edit answer shifted −12.17/−8.82 ms; the forced-reconnect Turn shifted −14.43/+0.04 ms. Neither result establishes a general latency change.
 
+### Compare the retained prefix one item at a time
+
+The retained prefix is still JSON. Continuation compares each old item with the already decoded current input, reusing a scratch arena sized for one item rather than keeping a second full tree. Object key order is ignored, array order is significant, and the first mismatch still selects the same full-request fallback.
+
+Same workload and build settings, against the single-frame serialization change above. Two batches of seven interleaved pairs, paired medians in KiB:
+
+| Agent memory metric | First batch | Repeat |
+| --- | ---: | ---: |
+| Tool-result delta phase peak RSS | −1,364 (−2,104 to −1,196) | −1,800 (−2,088 to −1,212) |
+| Next-Turn delta phase peak RSS | −1,748 (−2,108 to −1,164) | −1,528 (−2,032 to −1,232) |
+| Overall sampled peak RSS | −380 (−612 to 0) | −532 (−736 to +112) |
+| Five-second post-Turn PSS | +196 | −120 |
+
+The first full-request phase peak rose by 64/60 KiB, and the reconnect full-request phase was nearly unchanged (0/−96 KiB). The reconnect still sets the candidate's overall peak in both batches, so this is evidence for the incremental path, not a material whole-workload or post-Turn win. All 56 paired request payload hashes matched. Paired median edit Turn latency shifted −1.12/+18.23 ms; the forced-reconnect Turn shifted −2.31/+0.85 ms. The edit Turn slowdown did not repeat; the tool-result delta arrived slightly earlier in both batches (−2.98/−0.89 ms).
+
 ## Open leads
 
-1. Measure whether comparing the retained WebSocket prefix one JSON item at a time can avoid keeping a second decoded tree through payload construction. Preserve object equality independent of key order and the exact mismatch index; do not use raw serialization equality as the only test.
+1. Separate healthy continuation from forced reconnect in the benchmark. An all-incremental follow-up workload would show steady-state peaks without the larger full resend masking them. Also isolate the cost of reparsing the current request in `remember` before changing how the next prefix is retained.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
 

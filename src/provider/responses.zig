@@ -186,7 +186,7 @@ fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.
         {
             var payload_arena: std.heap.ArenaAllocator = .init(gpa);
             defer payload_arena.deinit();
-            const payload = try state.payload(payload_arena.allocator(), body, attempt != 0);
+            const payload = try state.payload(payload_arena.allocator(), gpa, body, attempt != 0);
             try socket.send(1, payload);
         }
         const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, body) catch |err| {
