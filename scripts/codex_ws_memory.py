@@ -13,6 +13,7 @@ import platform
 import re
 import select
 import shutil
+import socket
 from statistics import median
 import struct
 import subprocess
@@ -67,9 +68,10 @@ def seed(sessions, project, turns, reasoning_bytes):
 class Mock(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, tls, turns, reasoning_bytes, proof, mode):
+    def __init__(self, tls, turns, reasoning_bytes, proof, mode, tcp_nodelay):
         self.turns, self.reasoning_bytes, self.proof = turns, reasoning_bytes, proof
         self.mode = mode
+        self.tcp_nodelay = tcp_nodelay
         self.phases = PHASES[mode]
         self.connections = 0
         self.requests = []
@@ -93,6 +95,11 @@ class Mock(ThreadingHTTPServer):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+
+    def setup(self):
+        if self.server.tcp_nodelay:
+            self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        super().setup()
 
     def log_message(self, *_):
         pass
@@ -184,7 +191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        usage=dict(input_tokens=300000, output_tokens=20)))
 
 
-def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown):
+def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown, tcp_nodelay):
     identity = (binary.stat().st_dev, binary.stat().st_ino)
     with tempfile.TemporaryDirectory(prefix='nib-ws-memory-') as temp:
         home = Path(temp)
@@ -200,7 +207,7 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown
         log = seed(nib_home / 'sessions', project, turns, reasoning_bytes)
         (nib_home / 'config.toml').write_text('[limits]\nstream_idle_timeout_s = 10\n')
         seed_bytes = log.stat().st_size
-        mock = Mock(tls, turns, reasoning_bytes, proof, mode)
+        mock = Mock(tls, turns, reasoning_bytes, proof, mode, tcp_nodelay)
         env = dict(HOME=temp, NIB_HOME=str(nib_home), CODEX_HOME=str(auth), TERM='xterm-256color',
                    LANG='C.UTF-8', PATH='/usr/bin:/bin', NIB_PROVIDER='codex', NIB_MODEL=MODEL,
                    NIB_BASE_URL=f'https://127.0.0.1:{mock.server_port}')
@@ -292,7 +299,8 @@ def trial(binary, tls, namespace, turns, reasoning_bytes, mode, collect_shutdown
                     assert term.process.poll() == 0, bytes(output[-1200:])
                     drain(0)
                 diagnostics = [line.decode() for line in re.findall(rb'WSMEM (?:payload|remember|phase [a-z_]+)(?: [0-9]+)+', output)]
-                return dict(seed_bytes=seed_bytes, ready_kib=ready, post_kib=after, diagnostics=diagnostics,
+                timings = [(name.decode(), int(ns)) for name, ns in re.findall(rb'WSTIME ([a-z_]+) ([0-9]+)', output)]
+                return dict(seed_bytes=seed_bytes, ready_kib=ready, post_kib=after, diagnostics=diagnostics, timings=timings,
                             sampled_peak_kib=peaks([s for _, s in samples]), phases=phases,
                             turn_ms=[round(1000 * (r - s), 2) for s, r in zip(submitted, rendered, strict=True)],
                             max_sample_gap_ms=round(1000 * max(
@@ -306,6 +314,7 @@ def main():
     parser.add_argument('binaries', nargs='+', metavar='LABEL=PATH')
     parser.add_argument('--trials', type=int, default=7)
     parser.add_argument('--mode', choices=PHASES, default='reconnect')
+    parser.add_argument('--tcp-nodelay', action='store_true', help='disable TCP write coalescing on the mock socket')
     parser.add_argument('--collect-shutdown', action='store_true', help='quit normally after the post-Turn sample')
     parser.add_argument('--turns', type=int, default=64)
     parser.add_argument('--reasoning-bytes', type=int, default=32768)
@@ -323,7 +332,7 @@ def main():
     bwrap, openssl = shutil.which('bwrap'), shutil.which('openssl')
     if platform.system() != 'Linux' or not (bundle and bwrap and openssl):
         parser.error('requires Linux, OpenSSL, Bubblewrap and a system CA bundle')
-    data = dict(schema=1, mode=args.mode, host=platform.platform(), page_bytes=os.sysconf('SC_PAGE_SIZE'),
+    data = dict(schema=1, mode=args.mode, mock_tcp_nodelay=args.tcp_nodelay, host=platform.platform(), page_bytes=os.sysconf('SC_PAGE_SIZE'),
                 cols=140, rows=40, turns=args.turns, reasoning_bytes=args.reasoning_bytes,
                 mock_hold_ms=1000 * HOLD, sample_interval_ms=1000 * INTERVAL, post_delay_s=SETTLE, binaries={
                     label: dict(version=subprocess.check_output([p, '--version'], text=True).strip(),
@@ -336,7 +345,7 @@ def main():
         for i in range(args.trials):
             for label in (bins if i % 2 == 0 else reversed(bins)):
                 print(f'{label} {i + 1}/{args.trials}', file=sys.stderr, flush=True)
-                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode, args.collect_shutdown))
+                data['binaries'][label]['trials'].append(trial(bins[label], tls, namespace, args.turns, args.reasoning_bytes, args.mode, args.collect_shutdown, args.tcp_nodelay))
     for label, result in data['binaries'].items():
         runs = result['trials']
         print(label)
