@@ -326,9 +326,22 @@ Session restore kept the 2,133,882-byte JSONL input in the same arena as the own
 
 All 70 paired request payload hashes matched; the probe also checked tool execution, previous response IDs, and full resend after a WebSocket close. These savings are for restoring a large log, not starting a fresh Session.
 
+### Borrow byte-identical reasoning from Session history
+
+In the 64-Turn fixture, 2,100,726 of the 2,111,422 serialized prefix bytes were reasoning item spans already present verbatim in restored history. The candidate borrows only spans verified byte-for-byte against the encoder output and only when the caller guarantees that the reasoning bytes outlive the prefix. Other items stay owned. Full and delta frames still come from the current request. Prefix comparison uses exact byte equality for matching borrowed items and falls back to structural comparison when their bytes differ, preserving key-order independence and the first mismatch index.
+
+Against the raw-log release change, two batches of seven interleaved pairs per mode. Changes are paired medians:
+
+| Mode | Five-second post-Turn PSS (KiB) | Overall sampled peak RSS (KiB) | First / final Turn latency (ms) |
+| --- | ---: | ---: | ---: |
+| Healthy | −1,992 / −1,808 | −1,572 / −1,596 | +1.34 / +5.70; +21.14 / −2.66 |
+| Reconnect | −1,784 / −1,932 | +56 / +64 | +17.24 / +11.49; +17.41 / +23.48 |
+
+All 98 paired payload hashes matched. Restore-ready RSS in healthy mode increased by 132/140 KiB. This is a retained-memory win for this history, with a repeatable latency cost in the reconnect workload, not a clean across-the-board improvement. Leave it as a draft until the latency cost is isolated.
+
 ## Open leads
 
-1. The serialized continuation prefix retains about 2 MiB in the long workload, but it is needed for exact comparison. Measure lossless alternatives on realistic opaque reasoning payloads or verify whether stable, owned history can back some of the bytes. Never replace structural equality with a digest-only check or drop the prefix on idle to improve the benchmark.
+1. Isolate source tracking, matching and reconnect from each other in the timing measurements. Do not replace structural equality with a digest-only check or drop the prefix on idle to improve the benchmark.
 2. The owned full request and serialized prefix still overlap on a healthy delta. A full send also builds a contiguous frame. These are separate active peak targets; do not count them as post-Turn savings.
 2. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 3. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.

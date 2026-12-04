@@ -135,11 +135,14 @@ fn fallbackError(err: anyerror) bool {
 fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, forward: *WsForward, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor, state: *ws_state.State) anyerror!p.Reply {
     const sink: p.Sink = .{ .ctx = forward, .onDelta = WsForward.delta, .onData = WsForward.data, .onToolArguments = WsForward.arguments, .timing = forward.sink.timing, .codex_state = state, .monitor = monitor };
     errdefer state.reset(gpa);
-    const encoded = try encodeRequest(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
-    defer gpa.free(encoded.body);
     var request_arena: std.heap.ArenaAllocator = .init(gpa);
     defer request_arena.deinit();
-    const request = try encoded.forWebSocket(request_arena.allocator());
+    const a = request_arena.allocator();
+    var spans: InputSources = .{ .allocator = a };
+    const encoded = try encodeRequest(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens, if (forward.sink.stable_reasoning) &spans else null);
+    defer gpa.free(encoded.body);
+    var request = try encoded.forWebSocket(a);
+    request.sources = spans.items.items;
     var auth = try credentials(gpa, client, cfg, detail, null);
     defer auth.deinit();
     const bearer = try std.fmt.allocPrint(gpa, "Bearer {s}", .{auth.access_token});
@@ -322,7 +325,7 @@ pub fn usesDeveloperSystem(cfg: p.Config) bool {
 }
 
 pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32) ![]u8 {
-    return (try encodeRequest(gpa, io, cfg, cache_key, messages, tools_json, max_tokens)).body;
+    return (try encodeRequest(gpa, io, cfg, cache_key, messages, tools_json, max_tokens, null)).body;
 }
 
 const EncodedRequest = struct {
@@ -341,7 +344,12 @@ const EncodedRequest = struct {
 
 const input_key = ",\"input\":";
 
-fn encodeRequest(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32) !EncodedRequest {
+const InputSources = struct {
+    allocator: std.mem.Allocator,
+    items: std.ArrayList(ws_state.Source) = .empty,
+};
+
+fn encodeRequest(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sources: ?*InputSources) !EncodedRequest {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -382,12 +390,26 @@ fn encodeRequest(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: [
         if (m.reasoning) |r| if (r.compatible(cfg)) {
             const scratch = reasoning_scratch.allocator();
             defer _ = reasoning_scratch.reset(.retain_capacity);
-            const items = try std.json.parseFromSliceLeaky([]const std.json.Value, scratch, r.data, .{});
-            for (items) |raw| {
+            var scanner: std.json.Scanner = .initCompleteInput(scratch, r.data);
+            defer scanner.deinit();
+            if (try scanner.next() != .array_begin) return error.InvalidResponse;
+            while (try scanner.peekNextTokenType() != .array_end) {
+                const raw_start = scanner.cursor;
+                const raw = try std.json.Value.jsonParse(scratch, &scanner, .{ .max_value_len = r.data.len });
                 const item = if (r.includes_output) (try ws_state.normalize(scratch, raw) orelse return error.InvalidResponse) else raw;
-                try w.print("{s}{f}", .{ separator, std.json.fmt(item, .{}) });
+                try w.writeAll(separator);
+                const start = body.written().len;
+                try w.print("{f}", .{std.json.fmt(item, .{})});
+                if (sources) |source| {
+                    const stored = r.data[raw_start..scanner.cursor];
+                    if (stored.len > @sizeOf(ws_state.Source) + 4 and std.mem.eql(u8, stored, body.written()[start..])) {
+                        try source.items.append(source.allocator, .{ .offset = start - (input_field + input_key.len), .bytes = stored });
+                    }
+                }
                 separator = ",";
             }
+            _ = try scanner.next();
+            if (try scanner.next() != .end_of_document) return error.InvalidResponse;
             if (r.includes_output) continue;
         };
         if (std.mem.eql(u8, m.role, "tool")) {
@@ -484,7 +506,7 @@ test "WebSocket borrows the encoded input and keeps remaining request properties
         .{ .role = "user", .content = "Escaped input: ], [\n你好" },
     };
     for ([_][]const p.Message{ messages[0..1], messages }) |history| {
-        const encoded = try encodeRequest(a, t.io, cfg, "key", history, "[]", null);
+        const encoded = try encodeRequest(a, t.io, cfg, "key", history, "[]", null, null);
         const ws = try encoded.forWebSocket(a);
         var body = try std.json.parseFromSliceLeaky(std.json.Value, a, encoded.body, .{});
         const input = body.object.fetchOrderedRemove("input").?.value;

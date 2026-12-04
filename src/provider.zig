@@ -331,6 +331,8 @@ pub const Sink = struct {
     replay_safe: bool = false,
     timing: ?*model_timing.Model = null,
     codex_state: ?*CodexState = null,
+    /// Reasoning bytes in the request outlive this continuation state.
+    stable_reasoning: bool = false,
     ctx: *anyopaque,
     onDelta: *const fn (ctx: *anyopaque, kind: Kind, text: []const u8) anyerror!void,
     monitor: ?*idle.Monitor = null,
