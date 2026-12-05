@@ -406,9 +406,28 @@ Native stripped ReleaseFast, Zig 0.17.0, macOS 27.0 arm64 (16 KiB pages), agains
 
 Overwritten post-Turn footprint medians were 19,265 → 17,729 and 18,833 → 17,521 KiB. All 63 paired WSS payload hashes matched (overwritten, repeat and plain). Paired edit/follow-up render latency shifts were +0.21/+1.42 ms and +2.77/+2.01 ms in the overwritten batches; the ranges crossed zero. The ordinary resumed scenario has a restore-ready cost of about 368 KiB, not a retained-memory win. Linux PSS and restore-time peak memory remain unmeasured for this change.
 
+## Live compaction and page-backed history (after restore reclamation)
+
+New message payloads and Run results use the history arena, separate from Session metadata. After a successful compaction, once the borrowed WebSocket prefix has been cleared, copy the retained history and pending input into a new arena. Skip reclamation while background work may borrow history through a fork snapshot. The transcript and log remain intact. A failed allocation leaves the old arena usable. Compaction's summary request uses temporary storage.
+
+A local macOS full-screen HTTPS Codex SSE probe starts a fresh Session, sends nine Turns (seven replies carry 256 KiB of deterministic opaque reasoning each), and invokes `/compact` twice, before Turns 5 and 9. Both builds must produce each reply, commit both summaries, and send identical conversation inputs. Same host and compiler as above, against `23c78be`, seven alternating pairs per batch. A first prototype using the general allocator reclaimed arena capacity but did not lower process footprint: final paired delta −32 KiB, first post-compaction delta +656 KiB. The general allocator retains freed pages for reuse. The next candidate uses the page allocator for the history arena, allowing the old mappings to be released directly.
+
+| Boundary | Reference → page-backed candidate footprint (KiB) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Fresh ready | 2,656 → 2,656 | 0 | 0 |
+| Before first compaction | 9,697 → 9,297 | −352 | −496 |
+| After first compaction | 9,905 → 8,337 | −1,456 | −1,648 |
+| Before second compaction | 11,185 → 9,713 | −1,424 | −1,488 |
+| After second compaction | 11,249 → 8,961 | −2,256 | −2,320 |
+| Five seconds after final Turn | 11,409 → 9,169 | −2,416 (−3,120 to −2,096) | −2,464 (−3,120 to −2,368) |
+
+Final RSS medians were 14,336 → 12,144 KiB and 14,352 → 11,792 KiB on repeat. Settled samples are not a measurement of the active peak during encoding or compaction. All 154 paired conversation-input hashes matched across the two page-backed batches (excluding system/developer input, which contains per-Session paths). Paired median render latency shifts across all eleven actions were within 2.2 ms in both batches.
+
+The same seven-pair guardrail workloads (short, resumed, wide, plain WSS, overwritten WSS) had paired five-second footprint changes of +144, +48, −80, 0 and −672 KiB respectively; all 42 paired WSS payload hashes matched. The page-backed candidate also reduced overwritten-history restore-ready footprint by 816 KiB, from 10,640 to 9,824 KiB. These are macOS results, not Linux PSS. A later compaction is needed to reclaim storage when background work prevented reclamation at an earlier one.
+
 ## Open leads
 
-1. Attribute the restore-ready cost for a single large record and investigate reclaiming obsolete history during live compaction. The latter must account for pending messages, fork snapshots, asynchronous Runs, and borrowed WebSocket prefix bytes before changing lifetimes.
+1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
 2. The full encoded request is still needed to compare the prefix and support a full resend; it is an active-peak target, not a post-Turn saving.
 3. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 4. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.

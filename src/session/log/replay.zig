@@ -4,6 +4,7 @@ const Background = @import("../events.zig").Background;
 const Tuning = @import("../tuning.zig").Resolved;
 const schema = @import("schema.zig");
 const Record = schema.Record;
+const copy = @import("../history.zig").copyPayload;
 const AgentSession = schema.AgentSession;
 const ForkedFrom = schema.ForkedFrom;
 const ResumeAdaptation = schema.ResumeAdaptation;
@@ -221,7 +222,7 @@ pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages:
             pending_background_bytes = schema.pendingBytes(pending_background_bytes, r);
         }
         if (r.from < history.items.len) {
-            var retained: std.heap.ArenaAllocator = .init(gpa);
+            var retained: std.heap.ArenaAllocator = .init(messages.child_allocator);
             errdefer retained.deinit();
             for (history.items[0..r.from]) |*message| message.* = try copy(retained.allocator(), message.*);
             messages.deinit();
@@ -268,27 +269,6 @@ pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages:
         .background_repairs = try background_repairs.toOwnedSlice(a),
         .pending_background_bytes = pending_background_bytes,
     };
-}
-
-fn copy(a: std.mem.Allocator, value: anytype) std.mem.Allocator.Error!@TypeOf(value) {
-    const T = @TypeOf(value);
-    switch (@typeInfo(T)) {
-        .optional => return if (value) |item| try copy(a, item) else null,
-        .pointer => |ptr| {
-            comptime std.debug.assert(ptr.size == .slice and ptr.sentinel() == null);
-            if (ptr.child == u8) return a.dupe(u8, value);
-            const items = try a.alloc(ptr.child, value.len);
-            for (value, items) |item, *out| out.* = try copy(a, item);
-            return items;
-        },
-        .@"struct" => {
-            var result: T = undefined;
-            inline for (comptime std.meta.fieldNames(T)) |name| @field(result, name) = try copy(a, @field(value, name));
-            return result;
-        },
-        .int, .bool, .float, .@"enum" => return value,
-        else => @compileError("unsupported replay field: " ++ @typeName(T)),
-    }
 }
 
 fn restoreId(id: []const u8, next_agent: *u64, next_bash: *u64, next_run: *u64) !void {

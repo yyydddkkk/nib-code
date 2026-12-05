@@ -42,7 +42,7 @@ pub const Session = struct {
     cfg: provider.Config,
     codex_state: provider.CodexState = .{},
     arena: std.heap.ArenaAllocator,
-    restored_history: std.heap.ArenaAllocator,
+    history_arena: std.heap.ArenaAllocator,
     history: std.ArrayList(provider.Message) = .empty,
     /// Totals for the current or most recent Turn.
     usage: provider.Usage = .{},
@@ -93,13 +93,13 @@ pub const Session = struct {
             .client = client,
             .cfg = cfg,
             .arena = .init(gpa),
-            .restored_history = .init(gpa),
+            .history_arena = .init(if (@import("builtin").is_test) gpa else std.heap.page_allocator),
             .tools = .{ .io = io, .home = options.user_home, .data_home = options.home, .depth = options.depth, .environ = options.environ, .cfg = cfg, .track_changes = true },
             .parent_session_id = options.parent_session_id,
             .options = options,
         };
         errdefer s.arena.deinit();
-        errdefer s.restored_history.deinit();
+        errdefer s.history_arena.deinit();
         errdefer s.history.deinit(gpa);
         errdefer s.tools.agent_sessions.deinit(gpa);
         errdefer s.tools.file_state.deinit(gpa);
@@ -126,7 +126,7 @@ pub const Session = struct {
                 break :blk try std.fmt.allocPrint(a, "{s}/{s}.jsonl", .{ directory, id });
             } else try session_log.latest(io, a, directory, cwd);
             s.id = try a.dupe(u8, std.fs.path.stem(path));
-            s.log = try session_log.Log.restoreWithHistory(io, gpa, a, &s.restored_history, path, &s.history, &s.context_tokens, options.parent_session_id);
+            s.log = try session_log.Log.restoreWithHistory(io, gpa, a, &s.history_arena, path, &s.history, &s.context_tokens, options.parent_session_id);
             errdefer s.log.close(io);
             s.tools.mcp_client.?.destroy();
             s.tools.mcp_client = null;
@@ -159,7 +159,7 @@ pub const Session = struct {
                 s.tools.depth = @max(s.tools.depth, 1);
                 s.parent_session_id = options.parent_session_id orelse try a.dupe(u8, fork.session);
                 try s.tools.file_state.importVersions(io, gpa, fork.file_versions);
-                const messages = try session_history.inherit(a, fork);
+                const messages = try session_history.inherit(s.history_arena.allocator(), fork);
                 const family = model_profile.Family.forModel(cfg.model);
                 const profile = model_profile.Profile.forFamily(family);
                 try s.resolveTuning(profile);
@@ -370,7 +370,7 @@ pub const Session = struct {
         if (s.recorder) |*recorder| recorder.deinit();
         s.log.close(s.io);
         s.history.deinit(s.gpa);
-        s.restored_history.deinit();
+        s.history_arena.deinit();
         s.arena.deinit();
     }
 
@@ -387,7 +387,7 @@ pub const Session = struct {
     const execute = runner.execute;
 
     pub fn undo(s: *Session) ![]u8 {
-        const a = s.arena.allocator();
+        const a = s.history_arena.allocator();
         const intent = "[undo requested] File restoration may follow. Re-read affected files before continuing.";
         try s.commit(s.history.items.len, &.{.{ .role = "user", .content = intent, .source = .undo }}, s.context_tokens + compaction.estimateTokens(&.{.{ .role = "user", .content = intent }}, s.cfg), null);
         const text = try s.undo_history.undo(&s.tools, s.gpa);
@@ -414,7 +414,7 @@ pub const Session = struct {
     /// Expands explicit skill mentions and enabled package commands for the model.
     pub fn expandSkills(s: *Session, text: []const u8) ![]const u8 {
         if (std.mem.indexOfScalar(u8, text, '$') == null and !s.isPluginCommand(text)) return text;
-        const a = s.arena.allocator();
+        const a = s.history_arena.allocator();
         return skills.expand(s.io, a, text, s.discoverSkills(a) catch return text);
     }
 
@@ -468,9 +468,9 @@ pub const Session = struct {
         defer pending.deinit(s.gpa);
         var partial: Partial = .{};
         defer partial.deinit(s.gpa);
-        const attached = try s.arena.allocator().alloc(@import("image.zig").Image, images.len);
-        for (images, attached) |item, *copy| copy.* = try item.clone(s.arena.allocator());
-        try pending.append(s.gpa, .{ .role = "user", .content = try prompt.turnBudgetText(s.arena.allocator(), s.history.items[0].content orelse "", s.cfg.limits.max_steps, try s.expandSkills(user_text)), .images = if (images.len > 0) attached else null });
+        const attached = try s.history_arena.allocator().alloc(@import("image.zig").Image, images.len);
+        for (images, attached) |item, *copy| copy.* = try item.clone(s.history_arena.allocator());
+        try pending.append(s.gpa, .{ .role = "user", .content = try prompt.turnBudgetText(s.history_arena.allocator(), s.history.items[0].content orelse "", s.cfg.limits.max_steps, try s.expandSkills(user_text)), .images = if (images.len > 0) attached else null });
         s.usage = .{};
         s.steps = 0;
         try sink.emit(sink.ctx, .{ .usage = s.usage });
@@ -503,7 +503,7 @@ pub const Session = struct {
 
     /// An unfinished Step is dropped, since its tool calls would need results.
     fn commitInterrupted(s: *Session, pending: []const provider.Message, partial: *const Partial) !void {
-        const a = s.arena.allocator();
+        const a = s.history_arena.allocator();
         const terminated = if (s.interrupt_signal) |signal| signal.load(.acquire) == .TERM else false;
         const marker = if (terminated) "[interrupted: process terminated]" else "[interrupted by user]";
         const text = if (partial.text.items.len == 0) marker else try std.fmt.allocPrint(a, "{s}\n\n{s}", .{ partial.text.items, marker });
@@ -793,11 +793,11 @@ pub const Session = struct {
         var fwd: Forward = .{ .sink = sink, .gpa = s.gpa, .partial = partial, .io = s.io, .started = timing.started, .first_data_ms = first_data_ms, .session = s, .buffer_text = buffer_text, .timing = timing };
         const provider_sink: provider.Sink = .{ .ctx = &fwd, .onDelta = Forward.onDelta, .onData = Forward.onData, .onToolArguments = Forward.onToolArguments, .onFallback = Forward.onFallback, .timing = timing, .codex_state = &s.codex_state, .stable_reasoning = true };
         if (!s.tools.background.anyPending(s.io))
-            return provider.complete(s.gpa, s.arena.allocator(), s.client, request_cfg, s.cache_key, messages, prompt.tools_json, s.cfg.sessionMaxTokens(), provider_sink, cancel, detail, attempts, .{ .ctx = &fwd, .onEvent = Forward.onRetry });
+            return provider.complete(s.gpa, s.history_arena.allocator(), s.client, request_cfg, s.cache_key, messages, prompt.tools_json, s.cfg.sessionMaxTokens(), provider_sink, cancel, detail, attempts, .{ .ctx = &fwd, .onEvent = Forward.onRetry });
         const Request = struct {
             fn work(session: *Session, cfg: provider.Config, history: []const provider.Message, ps: provider.Sink, flag: *const std.atomic.Value(bool), failure: *?[]u8, tries: *u32, observer: *Forward, done: *std.Io.Event) !provider.Reply {
                 defer done.set(session.io);
-                return provider.complete(session.gpa, session.arena.allocator(), session.client, cfg, session.cache_key, history, prompt.tools_json, session.cfg.sessionMaxTokens(), ps, flag, failure, tries, .{ .ctx = observer, .onEvent = Forward.onRetry });
+                return provider.complete(session.gpa, session.history_arena.allocator(), session.client, cfg, session.cache_key, history, prompt.tools_json, session.cfg.sessionMaxTokens(), ps, flag, failure, tries, .{ .ctx = observer, .onEvent = Forward.onRetry });
             }
         };
         var done: std.Io.Event = .unset;

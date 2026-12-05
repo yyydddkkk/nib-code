@@ -21,12 +21,12 @@ pub fn compactWithFocus(s: *Session, focus: []const u8, sink: Sink, cancel: *con
     return compactWithPending(s, focus, &.{}, 0, sink, cancel, detail);
 }
 
-fn compactWithPending(s: *Session, focus: []const u8, pending: []const provider.Message, pending_tokens: u64, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !Compaction {
-    const a = s.arena.allocator();
+fn compactWithPending(s: *Session, focus: []const u8, pending: []provider.Message, pending_tokens: u64, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !Compaction {
     const history = s.history.items;
     var scratch: std.heap.ArenaAllocator = .init(s.gpa);
     defer scratch.deinit();
     const temporary = scratch.allocator();
+    const a = temporary;
     const directory = try s.tools.outputsDir(temporary);
     const save: ?output.Save = if (directory) |dir| .{
         .io = s.io,
@@ -73,20 +73,36 @@ fn compactWithPending(s: *Session, focus: []const u8, pending: []const provider.
     if (cancel.load(.acquire)) return error.Canceled;
     const summary = std.mem.trim(u8, reply.text, " \t\r\n");
     if (summary.len == 0 or reply.tool_calls.len != 0) return error.InvalidSummary;
-    const replacement = try plan.prepare(a, temporary, history, summary, s.cfg) orelse {
+    const replacement = try plan.prepare(s.history_arena.allocator(), temporary, history, summary, s.cfg) orelse {
         try sink.emit(sink.ctx, .{ .notice = "compaction skipped: the summary would exceed the context budget" });
         return .ineffective;
     };
     const old_len = history.len;
     try replacement.publish(s, cancel);
+    s.codex_state.clearPrevious(s.gpa);
+    reclaimHistory(s, pending) catch {};
     s.compact_backoff = 0;
     try sink.emit(sink.ctx, .{ .usage = s.usage });
-    const message = try std.fmt.allocPrint(a, "compacted context: {d} → {d} messages, ~{d} → ~{d} tokens", .{ old_len, s.history.items.len, plan.before, replacement.tokens });
+    const message = try std.fmt.allocPrint(temporary, "compacted context: {d} → {d} messages, ~{d} → ~{d} tokens", .{ old_len, s.history.items.len, plan.before, replacement.tokens });
     try sink.emit(sink.ctx, .{ .notice = message });
     return .compacted;
 }
 
-pub fn autoCompact(s: *Session, pending: []const provider.Message, pending_tokens: u64, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !void {
+fn reclaimHistory(s: *Session, pending: []provider.Message) !void {
+    // Background Runs can hold shallow fork snapshots of the old history.
+    if (s.tools.background.anyPending(s.io) or s.tools.fork_snapshot != null) return;
+    const copy = @import("history.zig").copyPayload;
+    var next: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);
+    errdefer next.deinit();
+    const current = try copy(next.allocator(), s.history.items);
+    const waiting = try copy(next.allocator(), pending);
+    @memcpy(s.history.items, current);
+    @memcpy(pending, waiting);
+    s.history_arena.deinit();
+    s.history_arena = next;
+}
+
+pub fn autoCompact(s: *Session, pending: []provider.Message, pending_tokens: u64, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !void {
     const result = compactWithPending(s, "", pending, pending_tokens, sink, cancel, detail) catch |err| switch (err) {
         error.Canceled, error.OutOfMemory => return err,
         else => blk: {
@@ -471,6 +487,34 @@ test "compaction only publishes handoff evidence that fits the final budget" {
     try t.expectEqualStrings(summary_prefix ++ "summary", no_reference.messages[0].content.?);
     plan.limit = no_reference.tokens - 1;
     try t.expect(try plan.prepare(a, a, history, "summary", cfg) == null);
+}
+
+test "history reclamation preserves compacted messages and pending input" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const root = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
+    defer client.deinit();
+    var s = try Session.init(t.allocator, t.io, &client, .{ .base_url = "invalid://local", .api_key = "mock", .model = "mock" }, .{ .home = root, .user_home = root });
+    defer s.deinit();
+    const a = s.history_arena.allocator();
+    const large = try a.alloc(u8, 1024 * 1024);
+    @memset(large, 'x');
+    try s.commit(1, &.{.{ .role = "assistant", .content = large }}, 100000, null);
+    var pending = [_]provider.Message{.{ .role = "user", .content = try a.dupe(u8, "next prompt") }};
+    try s.commit(1, &.{.{ .role = "user", .content = try a.dupe(u8, "summary") }}, 42, null);
+    s.tools.fork_snapshot = .{ .session = s.id, .message_count = s.history.items.len, .history = s.history.items, .cache_key = s.cache_key, .id = "a1", .provider = s.cfg.provider, .model = s.cfg.model };
+    try reclaimHistory(&s, &pending);
+    try t.expect(s.history_arena.queryCapacity() >= large.len);
+    s.tools.fork_snapshot = null;
+    try reclaimHistory(&s, &pending);
+    try t.expect(s.history_arena.queryCapacity() < large.len);
+    try t.expectEqualStrings("summary", s.history.items[1].content.?);
+    try t.expectEqualStrings("next prompt", pending[0].content.?);
+    try t.expectEqual(@as(u64, 42), s.context_tokens);
 }
 
 test "compaction leaves the Session log untouched when evidence cannot be saved" {
