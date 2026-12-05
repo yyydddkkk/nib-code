@@ -41,8 +41,8 @@ pub const Session = struct {
     client: *std.http.Client,
     cfg: provider.Config,
     codex_state: provider.CodexState = .{},
-    /// Owns every string in `history`.
     arena: std.heap.ArenaAllocator,
+    restored_history: std.heap.ArenaAllocator,
     history: std.ArrayList(provider.Message) = .empty,
     /// Totals for the current or most recent Turn.
     usage: provider.Usage = .{},
@@ -93,11 +93,13 @@ pub const Session = struct {
             .client = client,
             .cfg = cfg,
             .arena = .init(gpa),
+            .restored_history = .init(gpa),
             .tools = .{ .io = io, .home = options.user_home, .data_home = options.home, .depth = options.depth, .environ = options.environ, .cfg = cfg, .track_changes = true },
             .parent_session_id = options.parent_session_id,
             .options = options,
         };
         errdefer s.arena.deinit();
+        errdefer s.restored_history.deinit();
         errdefer s.history.deinit(gpa);
         errdefer s.tools.agent_sessions.deinit(gpa);
         errdefer s.tools.file_state.deinit(gpa);
@@ -124,7 +126,7 @@ pub const Session = struct {
                 break :blk try std.fmt.allocPrint(a, "{s}/{s}.jsonl", .{ directory, id });
             } else try session_log.latest(io, a, directory, cwd);
             s.id = try a.dupe(u8, std.fs.path.stem(path));
-            s.log = try session_log.Log.restore(io, gpa, a, path, &s.history, &s.context_tokens, options.parent_session_id);
+            s.log = try session_log.Log.restoreWithHistory(io, gpa, a, &s.restored_history, path, &s.history, &s.context_tokens, options.parent_session_id);
             errdefer s.log.close(io);
             s.tools.mcp_client.?.destroy();
             s.tools.mcp_client = null;
@@ -368,6 +370,7 @@ pub const Session = struct {
         if (s.recorder) |*recorder| recorder.deinit();
         s.log.close(s.io);
         s.history.deinit(s.gpa);
+        s.restored_history.deinit();
         s.arena.deinit();
     }
 

@@ -46,7 +46,7 @@ fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, recor
     for (record.run_results orelse &.{}) |result| {
         if (result.background_id == null) continue;
         for (history[record.from..]) |*message| {
-            if (std.mem.eql(u8, message.role, "tool") and std.mem.eql(u8, message.tool_call_id orelse "", result.tool_call_id)) message.background_id = result.background_id;
+            if (std.mem.eql(u8, message.role, "tool") and std.mem.eql(u8, message.tool_call_id orelse "", result.tool_call_id)) message.background_id = try copy(a, result.background_id);
         }
     }
     for (record.messages) |message| {
@@ -95,6 +95,15 @@ fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, recor
 }
 
 pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
+    var messages: std.heap.ArenaAllocator = .init(gpa);
+    defer messages.deinit();
+    const restored = try replayWithHistory(gpa, a, &messages, data, history, tokens);
+    for (history.items) |*message| message.* = try copy(a, message.*);
+    return restored;
+}
+
+// Replay owns the message arena exclusively until the restored history is published.
+pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.heap.ArenaAllocator, data: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
     var resume_adaptation: ResumeAdaptation = .{};
     var parent_session_id: ?[]const u8 = null;
     var mcp_servers: []const @import("../../mcp/config.zig").Server = &.{};
@@ -125,30 +134,32 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
         if (lines.peek() == null) break;
         if (line.len == 0) continue;
         defer _ = scratch.reset(.retain_capacity);
-        const r = schema.parseRecordWithScratch(a, scratch.allocator(), line) catch |err| {
+        var r = schema.parseRecord(scratch.allocator(), line) catch |err| {
             if (err == error.OutOfMemory) return err;
             torn = true;
             continue;
         };
         if (r.hook != null or r.source != null) continue;
         if (history.items.len == 0 or (steps == 0 and r.from == 0 and r.provider != null)) {
-            parent_session_id = r.parent_session_id;
-            skills = r.skills orelse .{};
-            mcp_servers = r.mcp_servers orelse &.{};
-            plugin_skills = r.plugin_skills orelse &.{};
-            cache_key = r.cache_key;
+            parent_session_id = try copy(a, r.parent_session_id);
+            skills = if (r.skills) |value| try copy(a, value) else .{};
+            mcp_servers = if (r.mcp_servers) |value| try copy(a, value) else &.{};
+            plugin_skills = if (r.plugin_skills) |value| try copy(a, value) else &.{};
+            cache_key = try copy(a, r.cache_key);
             tuning = if (r.tuning) |record| Tuning.fromLog(record) else .{};
-            forked_from = r.forked_from;
+            forked_from = try copy(a, r.forked_from);
             // A fork header labels the child runtime, not the inherited system text.
-            resume_adaptation = .{
+            resume_adaptation = try copy(a, ResumeAdaptation{
                 .header_model = r.model,
                 .family = if (r.forked_from == null) r.family else null,
                 .profile = if (r.forked_from == null) r.profile else null,
-            };
+            });
             id = r.provider orelse .chat_completions;
-            custom_provider = r.custom_provider;
+            custom_provider = try copy(a, r.custom_provider);
         }
-        if (r.model) |m| model = m;
+        if (r.model) |m| {
+            if (model == null or !std.mem.eql(u8, model.?, m)) model = try a.dupe(u8, m);
+        }
         if (r.repair) {
             torn = false;
             continue;
@@ -164,13 +175,13 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
         }
         if (r.agent_session) |mapping| {
             try restoreId(mapping.id, &next_agent_id, &next_bash_id, &next_run_id);
-            try agent_sessions.append(a, mapping);
+            try agent_sessions.append(a, try copy(a, mapping));
             continue;
         }
         if (r.background) |b| {
             try restoreId(b.id, &next_agent_id, &next_bash_id, &next_run_id);
             if (b.state == .started) {
-                try pending_background.append(a, .{ .event = b });
+                try pending_background.append(a, .{ .event = try copy(a, b) });
             } else {
                 settleBackground(&pending_background, b.id);
             }
@@ -190,7 +201,10 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
             }
         };
         if (r.bash) |event| {
-            if (event.superseded_by != null) try replacements.put(event.id, event);
+            if (event.superseded_by != null) {
+                const owned = try copy(a, event);
+                try replacements.put(owned.id, owned);
+            }
             try restoreId(event.id, &next_agent_id, &next_bash_id, &next_run_id);
             continue;
         }
@@ -206,8 +220,19 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
             }
             pending_background_bytes = schema.pendingBytes(pending_background_bytes, r);
         }
+        if (r.from < history.items.len) {
+            var retained: std.heap.ArenaAllocator = .init(gpa);
+            errdefer retained.deinit();
+            for (history.items[0..r.from]) |*message| message.* = try copy(retained.allocator(), message.*);
+            messages.deinit();
+            messages.* = retained;
+        }
+        const owned = messages.allocator();
+        r.messages = try copy(owned, r.messages);
+        r.model = try copy(owned, r.model);
+        r.effort = try copy(owned, r.effort);
         schema.apply(history, r);
-        try restoreToolSummaries(a, history.items, r, &replacements);
+        try restoreToolSummaries(owned, history.items, r, &replacements);
         try validate(history.items);
         tokens.* = r.context_tokens;
     }
@@ -245,6 +270,27 @@ pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, hi
     };
 }
 
+fn copy(a: std.mem.Allocator, value: anytype) std.mem.Allocator.Error!@TypeOf(value) {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .optional => return if (value) |item| try copy(a, item) else null,
+        .pointer => |ptr| {
+            comptime std.debug.assert(ptr.size == .slice and ptr.sentinel() == null);
+            if (ptr.child == u8) return a.dupe(u8, value);
+            const items = try a.alloc(ptr.child, value.len);
+            for (value, items) |item, *out| out.* = try copy(a, item);
+            return items;
+        },
+        .@"struct" => {
+            var result: T = undefined;
+            inline for (comptime std.meta.fieldNames(T)) |name| @field(result, name) = try copy(a, @field(value, name));
+            return result;
+        },
+        .int, .bool, .float, .@"enum" => return value,
+        else => @compileError("unsupported replay field: " ++ @typeName(T)),
+    }
+}
+
 fn restoreId(id: []const u8, next_agent: *u64, next_bash: *u64, next_run: *u64) !void {
     if (id.len < 2 or (id[0] != 'a' and id[0] != 'b' and id[0] != 'r')) return;
     const number = std.fmt.parseInt(u64, id[1..], 10) catch return error.InvalidSessionLog;
@@ -265,6 +311,45 @@ fn validate(messages: []const provider.Message) !void {
                 !std.mem.eql(u8, messages[i].tool_call_id orelse "", call.id)) return error.InvalidSessionLog;
         }
     }
+}
+
+test "replay releases superseded message storage and preserves the retained prefix" {
+    const t = std.testing;
+    var metadata: std.heap.ArenaAllocator = .init(t.allocator);
+    defer metadata.deinit();
+    var messages: std.heap.ArenaAllocator = .init(t.allocator);
+    defer messages.deinit();
+    var history: std.ArrayList(provider.Message) = .empty;
+    defer history.deinit(t.allocator);
+    var data: std.Io.Writer.Allocating = .init(t.allocator);
+    defer data.deinit();
+    const large = try t.allocator.alloc(u8, 128 * 1024);
+    defer t.allocator.free(large);
+    @memset(large, 'x');
+    const records = [_]Record{
+        .{ .provider = .codex, .model = "m", .cache_key = "cache", .messages = &.{.{ .role = "system", .content = "base" }} },
+        .{ .from = 1, .messages = &.{ .{ .role = "user", .content = "keep" }, .{ .role = "assistant", .reasoning = .{ .provider = .codex, .data = "retained" }, .content = "answer" } }, .model = "m", .effort = "high" },
+        .{ .agent_session = .{ .id = "a7", .session = "child" } },
+        .{ .from = 3, .messages = &.{.{ .role = "assistant", .content = large }} },
+        .{ .from = 3, .messages = &.{.{ .role = "user", .content = "summary" }}, .context_tokens = 20 },
+    };
+    for (records) |record| try data.writer.print("{f}\n", .{std.json.fmt(record, .{ .emit_null_optional_fields = false })});
+    var tokens: u64 = 0;
+    const restored = try replayWithHistory(t.allocator, metadata.allocator(), &messages, data.written(), &history, &tokens);
+    try t.expect(messages.queryCapacity() < large.len);
+    try t.expect(metadata.queryCapacity() < large.len);
+    try t.expectEqual(@as(usize, 4), history.items.len);
+    try t.expectEqualStrings("base", history.items[0].content.?);
+    try t.expectEqualStrings("keep", history.items[1].content.?);
+    try t.expectEqualStrings("retained", history.items[2].reasoning.?.data);
+    try t.expectEqualStrings("m", history.items[2].reasoning.?.model.?);
+    try t.expectEqualStrings("high", history.items[2].step_effort.?.effort);
+    try t.expectEqualStrings("summary", history.items[3].content.?);
+    try t.expectEqualStrings("cache", restored.cache_key.?);
+    try t.expectEqualStrings("child", restored.agent_sessions[0].session);
+    try t.expectEqual(@as(u64, 8), restored.next_agent_id);
+    try t.expectEqual(@as(usize, 2), restored.steps);
+    try t.expectEqual(@as(u64, 20), tokens);
 }
 
 test "replay rejects dangling tool calls and unrepaired interior corruption" {

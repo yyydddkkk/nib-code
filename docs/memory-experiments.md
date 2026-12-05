@@ -389,9 +389,26 @@ The active history itself contains 2,111,591 reasoning bytes that must be availa
 
 A separate, same-binary test added `--discarded-turns 64`, a synthetic append-only log with 64 older Turns overwritten by the final 64. The two cases had 2,133,882/4,267,547 file bytes but identical live history. In seven interleaved pairs, longer log five-second PSS increased from 10,356 to 12,692 KiB (paired +2,292, range +2,076 to +2,408); restore-ready RSS increased by a paired +2,144 KiB. All 21 paired payload hashes matched and the same connection/delta checks passed. The diagnostic repeat matched another 21 payload hashes and freed 4,280 versus 2,144 KiB of PSS when the Session arena was destroyed. Both diagnostic groups retained the same reasoning, text and prefix byte counts. This isolates superseded replay records in the arena, not live reasoning or transport state.
 
+## Reclaim superseded restore history (0.32.2 reference)
+
+Replay parses each record into reusable scratch, copies persistent metadata separately, and owns restored messages in a history arena. When a record replaces history, replay copies only the preserved prefix into a new arena and releases the old one. Validation still visits every committed record, and task IDs, background recovery, and log repair still follow the original sequence. The history arena remains alive for the Session so existing fork snapshots and continuation references keep their lifetimes. This does not reclaim messages discarded by compaction during a running Session.
+
+Native stripped ReleaseFast, Zig 0.17.0, macOS 27.0 arm64 (16 KiB pages), against `v0.32.2` (`65c8a64`). The local macOS adapter uses the existing verified loopback WSS/HTTPS workloads and samples physical footprint, not Linux PSS. Seven alternating pairs per batch. The overwritten case restores 64 discarded and 64 retained Turns, each with 32 KiB of reasoning, then executes the two healthy WebSocket probe Turns. The identical-binary control had a five-second paired footprint delta of −128 KiB (range −592 to +1,072), and restore-ready delta of 0 KiB (range −16 to +16).
+
+| Scenario | Restore-ready footprint paired delta (KiB) | Five-second footprint paired delta (KiB) | Sampled peak agent RSS paired delta (KiB) |
+| --- | ---: | ---: | ---: |
+| Overwritten | −1,392 | −1,360 (−3,456 to −208) | −1,376 |
+| Overwritten repeat | −1,376 | −1,296 (−2,656 to −1,264) | −1,312 |
+| Plain 64-Turn WSS | +64 | +48 | +32 |
+| Short | 0 | +96 | −96 |
+| Resumed (100 Turns) | +368 | +96 | +96 |
+| Wide | +80 | −80 | −80 |
+
+Overwritten post-Turn footprint medians were 19,265 → 17,729 and 18,833 → 17,521 KiB. All 63 paired WSS payload hashes matched (overwritten, repeat and plain). Paired edit/follow-up render latency shifts were +0.21/+1.42 ms and +2.77/+2.01 ms in the overwritten batches; the ranges crossed zero. The ordinary resumed scenario has a restore-ready cost of about 368 KiB, not a retained-memory win. Linux PSS and restore-time peak memory remain unmeasured for this change.
+
 ## Open leads
 
-1. Prototype reclaiming superseded message allocations after log replay. Keep log validation, repair, task metadata and live history byte-for-byte intact; the probe is evidence for a long rewritten log, not a guarantee of savings on a plain append-only history. Separate ownership of replay records and persistent state before trying to release anything.
+1. Attribute the restore-ready cost for a single large record and investigate reclaiming obsolete history during live compaction. The latter must account for pending messages, fork snapshots, asynchronous Runs, and borrowed WebSocket prefix bytes before changing lifetimes.
 2. The full encoded request is still needed to compare the prefix and support a full resend; it is an active-peak target, not a post-Turn saving.
 3. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 4. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.

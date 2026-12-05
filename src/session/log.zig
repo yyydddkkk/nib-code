@@ -53,12 +53,16 @@ pub const Log = struct {
     }
 
     pub fn restore(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, path: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64, expected_parent: ?[]const u8) !Log {
+        return restoreWithHistory(io, gpa, a, null, path, history, tokens, expected_parent);
+    }
+
+    pub fn restoreWithHistory(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, messages: ?*std.heap.ArenaAllocator, path: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64, expected_parent: ?[]const u8) !Log {
         const file = std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write, .lock = .exclusive, .lock_nonblocking = true }) catch |err| return if (err == error.WouldBlock) error.SessionBusy else err;
         errdefer file.close(io);
         var reader = file.reader(io, &.{});
         const data = try reader.interface.allocRemaining(gpa, .unlimited);
         defer gpa.free(data);
-        const restored = try replay(gpa, a, data, history, tokens);
+        const restored = if (messages) |arena| try replay_mod.replayWithHistory(gpa, a, arena, data, history, tokens) else try replay(gpa, a, data, history, tokens);
         if (expected_parent) |parent| {
             if (!std.mem.eql(u8, parent, restored.parent_session_id orelse "")) return error.AgentSessionParentMismatch;
         }
