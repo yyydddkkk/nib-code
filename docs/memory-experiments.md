@@ -425,6 +425,21 @@ Final RSS medians were 14,336 → 12,144 KiB and 14,352 → 11,792 KiB on repeat
 
 The same seven-pair guardrail workloads (short, resumed, wide, plain WSS, overwritten WSS) had paired five-second footprint changes of +144, +48, −80, 0 and −672 KiB respectively; all 42 paired WSS payload hashes matched. The page-backed candidate also reduced overwritten-history restore-ready footprint by 816 KiB, from 10,640 to 9,824 KiB. These are macOS results, not Linux PSS. A later compaction is needed to reclaim storage when background work prevented reclamation at an earlier one.
 
+## Run source lookup (after live compaction)
+
+`Log.findSource` read the entire log and retained both its typed records and the replay index in the caller's history arena every time a Run was repaired. The lookup now uses a temporary page-backed arena and copies only the matched source out of it. It still uses the same replay validation for committed failures and background completions; it does not yet reduce the transient cost of parsing the log.
+
+Same macOS host and build settings, against `6450ecb`. A local full-screen HTTPS Chat Completions probe restores 64 Turns with 32 KiB opaque reasoning per Turn, then runs three Turns, each with a failed JavaScript Run, a successful `rerun` that writes a file, and a final answer. The probe checks all three files and compares conversation inputs (excluding the system message). Seven alternating pairs per batch, KiB:
+
+| Boundary | Reference → candidate footprint | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Restore ready | 7,712 → 7,728 | +16 | +16 |
+| After first repair Turn | 23,185 → 14,513 | −8,688 | −8,640 |
+| After second repair Turn | 35,153 → 17,745 | −17,424 | −17,376 |
+| Five seconds after third repair Turn | 44,353 → 18,033 | −26,272 (−26,528 to −25,808) | −26,304 (−26,656 to −26,080) |
+
+Sampled peak footprint medians were 44,497 → 26,193 and 44,497 → 26,225 KiB. Final RSS medians were 47,952 → 21,632 and 47,984 → 21,632 KiB. All 126 paired conversation-input hashes matched. Paired median render latency shifts for all three Turns were within 2.7 ms in both batches. These savings apply to repeated Run repairs on a long log, not ordinary successful Turns. All 35 replay E2E tests passed, including scoped repairs and delayed background completion.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

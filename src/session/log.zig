@@ -90,23 +90,26 @@ pub const Log = struct {
     pub fn findSource(log: *Log, io: std.Io, a: std.mem.Allocator, reference: []const u8) !?Source {
         log.mutex.lockUncancelable(io);
         defer log.mutex.unlock(io);
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer scratch.deinit();
+        const temporary = scratch.allocator();
         var reader = log.file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(a, .unlimited);
+        const data = try reader.interface.allocRemaining(temporary, .unlimited);
         var found: ?Source = null;
         var lines = std.mem.splitScalar(u8, data, '\n');
         while (lines.next()) |line| {
             if (lines.peek() == null) break;
-            const record = schema.parseRecord(a, line) catch continue;
+            const record = schema.parseRecord(temporary, line) catch continue;
             if (record.source) |value| {
-                const ref = try std.fmt.allocPrint(a, "{d}:{d}", .{ value.step, value.run });
+                const ref = try std.fmt.allocPrint(temporary, "{d}:{d}", .{ value.step, value.run });
                 if (std.mem.eql(u8, reference, ref)) found = value;
             }
         }
         var value = found orelse return null;
-        for (try @import("../replay.zig").loadMain(a, data)) |run| {
+        for (try @import("../replay.zig").loadMain(temporary, data)) |run| {
             if (run.key.step == value.step and run.key.run == value.run and run.expected != null and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;
-                return value;
+                return try @import("history.zig").copyPayload(a, value);
             }
         }
         return null;
@@ -274,6 +277,33 @@ pub fn latest(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []co
     const all = try list(io, a, directory, cwd);
     if (all.len == 0) return error.NoSession;
     return all[0].path;
+}
+
+test "source lookup retains only the matched Run" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/source.jsonl", .{tmp.sub_path});
+    var log = try Log.create(t.io, path);
+    defer log.close(t.io);
+    var history: std.ArrayList(provider.Message) = .empty;
+    defer history.deinit(t.allocator);
+    var tokens: u64 = 0;
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .messages = &.{.{ .role = "system", .content = "base" }} });
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = 1, .messages = &.{.{ .role = "assistant", .content = large }} });
+    const source: Source = .{ .step = 2, .run = 0, .code = "throw Error('bad')", .arguments = "{\"code\":\"throw Error('bad')\"}", .failed = true, .cwd = "/work" };
+    try log.source(t.io, t.allocator, source);
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = 2, .messages = &.{ .{ .role = "assistant", .tool_calls = &.{.{ .id = "c", .function = .{ .name = "run", .arguments = source.arguments } }} }, .{ .role = "tool", .tool_call_id = "c", .content = "failed" } } });
+    var result_arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer result_arena.deinit();
+    try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
+    try t.expect((try log.findSource(t.io, result_arena.allocator(), "99:0")) == null);
+    try t.expect(result_arena.queryCapacity() < large.len);
 }
 
 test "list finds top-level sessions with messages for a directory, newest first" {
