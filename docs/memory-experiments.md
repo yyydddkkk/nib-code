@@ -497,6 +497,26 @@ Three alternating pairs per size with the same retained history and 32 KiB disca
 
 All 81 paired conversation-input hashes matched. At the largest size, paired median latency shifts were +14.73/+19.18/+27.18 ms on roughly 600 ms Turns, a possible 2–5% cost that needs more trials before attributing it to the implementation. At the two smaller sizes paired median shifts were within 4 ms. The candidate grows slightly with log size; it is not constant-memory, and the probe does not measure the restore peak. The seed has no source records for the discarded Runs, so it isolates the retained results rather than the remaining source-key map.
 
+## Responses event scratch (not retained)
+
+A candidate reset a temporary JSON arena after each SSE/WebSocket event and copied only finalized output items into the reply arena. A local variation of the live compaction probe sent 256 reasoning-summary deltas before each large reasoning item. Two seven-pair active-sampling batches against `5edfd03` showed paired peak footprint changes of −160 and −304 KiB, and five-second changes of −144 and −240 KiB. Both peak ranges crossed zero (−432 to +224 and −2,144 to +48 KiB). Conversation inputs matched. This is below the 512 KiB engineering threshold, so the product change was discarded before the cumulative comparison.
+
+## Cumulative 0.32.2 comparison
+
+Direct comparison of `v0.32.2` (`65c8a64`) with `5edfd03`, not a sum of intermediate experiments. Native stripped ReleaseFast, Zig 0.17.0, macOS 27.0 arm64, seven alternating pairs per scenario. Default full-screen TUI and verified loopback HTTPS/WSS. Values below are marginal medians in KiB, except the paired column. The compaction peak is a settled-sample maximum only, as in its original probe; other peaks are sampled during Turns, not kernel-recorded maxima or restore peaks.
+
+| Scenario | Restore-ready footprint | Five-second footprint | Paired five-second delta | Sampled peak agent RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 2,656 → 2,656 | 6,849 → 6,945 | +16 | 15,824 → 15,792 |
+| Resumed (100 Turns) | 4,672 → 4,784 | 7,537 → 7,777 | +224 | 11,248 → 11,504 |
+| Wide | 5,440 → 5,504 | 7,841 → 7,809 | +48 | 11,552 → 11,536 |
+| Plain WSS (64 Turns) | 7,760 → 5,680 | 12,737 → 12,705 | −64 | 16,448 → 16,432 |
+| Overwritten WSS (64+64 Turns) | 12,032 → 5,680 | 19,121 → 12,721 | −6,512 | 22,848 → 16,448 |
+| Live compaction (9 Turns, 2 compactions) | 2,656 → 2,656 | 10,817 → 8,353 | −2,336 | 13,808 → 12,032 (settled) |
+| Repair (19.06 MB log, 512 discarded Runs, 3 repairs) | 43,152 → 6,368 | 291,537 → 18,305 | −273,232 | 295,136 → 22,144 |
+
+Repair sampled peak footprint was 291,649 → 18,513 KiB (paired −273,136, range −273,312 to −272,880). The paired five-second range was −273,408 to −272,960 KiB. The extreme reference growth is specific to repeated lookup on a large log; it does not describe typical 0.32.2 usage. All 182 paired request comparisons matched (42 exact WSS payload hashes, 77 compaction and 63 repair conversation-input hashes). The short probe verified real tool and subagent work. Paired median render latency changes across all seven workloads were within 4.3 ms; repair restore-ready time shifted +1.12 ms. No material improvement is claimed for short working Sessions or idle startup, or for Linux PSS. The main result is that stale history and repeated repair no longer retain entire logs and unrelated Run outputs.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
