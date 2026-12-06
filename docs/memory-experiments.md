@@ -517,6 +517,26 @@ Direct comparison of `v0.32.2` (`65c8a64`) with `5edfd03`, not a sum of intermed
 
 Repair sampled peak footprint was 291,649 → 18,513 KiB (paired −273,136, range −273,312 to −272,880). The paired five-second range was −273,408 to −272,960 KiB. The extreme reference growth is specific to repeated lookup on a large log; it does not describe typical 0.32.2 usage. All 182 paired request comparisons matched (42 exact WSS payload hashes, 77 compaction and 63 repair conversation-input hashes). The short probe verified real tool and subagent work. Paired median render latency changes across all seven workloads were within 4.3 ms; repair restore-ready time shifted +1.12 ms. No material improvement is claimed for short working Sessions or idle startup, or for Linux PSS. The main result is that stale history and repeated repair no longer retain entire logs and unrelated Run outputs.
 
+## Anthropic request storage (0.32.3 reference)
+
+Messages encoding built the request in an arena and duplicated the final body into a separately owned allocation. The first candidate uses an independent allocating writer and transfers ownership of its buffer. The second resets encoding scratch after each historical message (and after each result in a grouped tool-result message). Parsed signed blocks, tool arguments and image data are consumed before reset. The encoder still parses and serializes signed history, with identical JSON and cache breakpoints; a byte-exact unit test covers escaped reasoning and signatures across messages.
+
+Native stripped ReleaseFast, Zig 0.17.0, macOS 27 arm64. A full-screen TUI restores a 2,123,951-byte synthetic committed log with 64 retained user/assistant pairs, each with 32 KiB of signed-thinking text, then sends three further text-only Turns over verified loopback HTTPS. Each request must contain all 64 thinking blocks. The probe checks committed answers and hashes the complete parsed request, including signed history and cache controls. Samples are taken while waiting for each committed answer and during the settle intervals; restore-time peaks are not measured. Seven alternating pairs per batch. Figures are KiB of agent physical footprint (not Linux PSS).
+
+| Candidate vs preceding build | Sampled peak, reference → candidate | Paired peak delta | Repeat paired peak delta | Five-second paired delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Single request buffer vs 0.32.3 | 19,297 → 15,409 | −3,920 | −3,536 | −3,856 / −3,520 |
+| Per-message scratch vs single buffer | 15,537 → 12,945 | −2,624 | −2,768 | −2,624 / −2,768 |
+
+The direct comparison of both changes against 0.32.3:
+
+| Workload | Restore-ready footprint | Five-second footprint | Sampled peak footprint | Sampled peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 64 retained Turns | 5,632 → 5,648 | 19,249 → 12,913 | 19,265 → 12,961 | 22,016 → 15,696 |
+| Short (one seed pair, no thinking history) | 2,640 → 2,640 | 5,409 → 5,345 | 5,425 → 5,361 | 8,160 → 8,080 |
+
+Long-history paired peak and five-second deltas were −6,336 KiB (range −7,616 to −3,856) and −6,352 KiB (−7,616 to −3,824). The peak footprint reduction is 32.7%; short-session differences are within noise. The single-buffer short guardrail also showed no material change. All 147 paired full-request hashes across the seven batches matched. Median paired submission-to-commit latency shifts were within 1.5 ms, but the final batch overlapped local test execution and had individual long-history shifts up to +15.6 ms. These are not render latency measurements or evidence of improved tail latency. The savings apply to Anthropic Messages request construction, not Codex or general startup.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

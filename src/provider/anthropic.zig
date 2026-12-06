@@ -83,6 +83,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
     };
     var i: usize = 0;
     while (i < messages.len) : (i += 1) {
+        defer _ = arena.reset(.retain_capacity);
         const m = messages[i];
         if (std.mem.eql(u8, m.role, "system")) continue;
         if (std.mem.eql(u8, m.role, "assistant")) {
@@ -119,6 +120,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
             if (std.mem.eql(u8, m.role, "tool")) {
                 var block_sep: []const u8 = "";
                 while (true) {
+                    defer _ = arena.reset(.retain_capacity);
                     const result = messages[i];
                     try w.print("{s}{{\"type\":\"tool_result\",\"tool_use_id\":{f},\"content\":", .{ block_sep, std.json.fmt(result.tool_call_id orelse return error.InvalidResponse, .{}) });
                     if (result.images) |images| {
@@ -353,6 +355,21 @@ test "Anthropic request caching paired results adaptive effort and signed contin
     try t.expect(adaptive("claude-fable-5-1"));
     try t.expect(adaptive("claude-opus-5-5-20261106"));
     try t.expect(!adaptive("claude-opus-5-50"));
+}
+
+test "Anthropic request owns encoded history independently of parse scratch" {
+    const t = std.testing;
+    const cfg: p.Config = .{ .provider = .anthropic, .base_url = "", .api_key = "", .model = "claude-sonnet-4-6", .thinking = false };
+    const messages: []const p.Message = &.{
+        .{ .role = "user", .content = "first" },
+        .{ .role = "assistant", .reasoning = .{ .provider = .anthropic, .data = "[ {\"type\":\"thinking\",\"thinking\":\"a\\u0062\",\"signature\":\"one\"} ]", .includes_output = true, .model = cfg.model } },
+        .{ .role = "user", .content = "next" },
+        .{ .role = "assistant", .reasoning = .{ .provider = .anthropic, .data = "[{\"type\":\"thinking\",\"thinking\":\"cd\",\"signature\":\"two\"}]", .includes_output = true, .model = cfg.model } },
+        .{ .role = "user", .content = "last" },
+    };
+    const body = try requestBody(t.allocator, t.io, cfg, messages, "[]", null);
+    defer t.allocator.free(body);
+    try t.expectEqualStrings("{\"model\":\"claude-sonnet-4-6\",\"max_tokens\":128000,\"stream\":true,\"system\":[],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"ab\",\"signature\":\"one\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"next\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"cd\",\"signature\":\"two\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"last\",\"cache_control\":{\"type\":\"ephemeral\"}}]}],\"thinking\":{\"type\":\"disabled\"}}", body);
 }
 
 test "Anthropic stream preserves signature deltas and merges cache usage" {
