@@ -96,16 +96,21 @@ pub const Log = struct {
         var reader = log.file.reader(io, &.{});
         const data = try reader.interface.allocRemaining(temporary, .unlimited);
         var found: ?Source = null;
+        var record_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer record_arena.deinit();
+        const record_scratch = record_arena.allocator();
         var lines = std.mem.splitScalar(u8, data, '\n');
         while (lines.next()) |line| {
             if (lines.peek() == null) break;
-            const record = schema.parseRecord(temporary, line) catch continue;
+            defer _ = record_arena.reset(.retain_capacity);
+            const record = schema.parseRecord(record_scratch, line) catch continue;
             if (record.source) |value| {
-                const ref = try std.fmt.allocPrint(temporary, "{d}:{d}", .{ value.step, value.run });
-                if (std.mem.eql(u8, reference, ref)) found = value;
+                const ref = try std.fmt.allocPrint(record_scratch, "{d}:{d}", .{ value.step, value.run });
+                if (std.mem.eql(u8, reference, ref)) found = try @import("history.zig").copyPayload(temporary, value);
             }
         }
         var value = found orelse return null;
+        _ = record_arena.reset(.free_all);
         for (try @import("../replay.zig").loadMain(temporary, data)) |run| {
             if (run.key.step == value.step and run.key.run == value.run and run.expected != null and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;

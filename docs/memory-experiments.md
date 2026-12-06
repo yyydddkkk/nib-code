@@ -440,6 +440,20 @@ Same macOS host and build settings, against `6450ecb`. A local full-screen HTTPS
 
 Sampled peak footprint medians were 44,497 → 26,193 and 44,497 → 26,225 KiB. Final RSS medians were 47,952 → 21,632 and 47,984 → 21,632 KiB. All 126 paired conversation-input hashes matched. Paired median render latency shifts for all three Turns were within 2.7 ms in both batches. These savings apply to repeated Run repairs on a long log, not ordinary successful Turns. All 35 replay E2E tests passed, including scoped repairs and delayed background completion.
 
+## Run source lookup: bounded record scratch
+
+The source search and shared Run index loader now reuse scratch for one JSONL record at a time. Only source and Run index fields that must survive the record are copied to the output arena, including background completion output and summary. The full input file is still buffered, and the entire log is still validated. This bounds the size of the temporary JSON trees by the largest record, not the number of records.
+
+Same macOS repair workload as above, against `b504ad9`, two batches of seven alternating pairs. Values in KiB:
+
+| Agent metric | Reference → candidate (first batch medians) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak footprint | 25,473 → 20,417 | −5,344 (−5,952 to −4,544) | −5,712 (−6,784 to −5,200) |
+| Sampled peak RSS | 29,056 → 23,968 | −5,376 (−5,968 to −4,560) | −5,760 (−6,816 to −5,216) |
+| Five-second footprint | 18,065 → 18,145 | +224 (−272 to +304) | −144 (−368 to +336) |
+
+All 126 paired conversation-input hashes matched. Paired median latency shifts for the three Turns were within 2.2 ms in both batches. The retained-memory decrease in a single smoke trial did not reproduce. This is an active-peak improvement, not a five-second footprint win. The full input buffer and the index of unrelated Runs remain possible peak targets.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
