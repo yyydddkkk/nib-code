@@ -59,16 +59,17 @@ pub const Log = struct {
     pub fn restoreWithHistory(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, messages: ?*std.heap.ArenaAllocator, path: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64, expected_parent: ?[]const u8) !Log {
         const file = std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write, .lock = .exclusive, .lock_nonblocking = true }) catch |err| return if (err == error.WouldBlock) error.SessionBusy else err;
         errdefer file.close(io);
-        var reader = file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(gpa, .unlimited);
-        defer gpa.free(data);
-        const restored = if (messages) |arena| try replay_mod.replayWithHistory(gpa, a, arena, data, history, tokens) else try replay(gpa, a, data, history, tokens);
+        var buffer: [8192]u8 = undefined;
+        var reader = file.reader(io, &buffer);
+        var lines = @import("log/lines.zig").Lines.init(std.heap.page_allocator, &reader.interface);
+        defer lines.deinit();
+        const restored = try replay_mod.replayLines(gpa, a, messages, &lines, history, tokens);
         if (expected_parent) |parent| {
             if (!std.mem.eql(u8, parent, restored.parent_session_id orelse "")) return error.AgentSessionParentMismatch;
         }
-        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = data.len, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
+        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = lines.offset, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
         if (restored.needs_repair) {
-            if (data[data.len - 1] != '\n') {
+            if (lines.unterminated) {
                 // Do not turn a valid JSON value missing its commit newline into a record.
                 try file.writePositionalAll(io, "!\n", log.offset);
                 log.offset += 2;
@@ -93,25 +94,29 @@ pub const Log = struct {
         var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer scratch.deinit();
         const temporary = scratch.allocator();
-        var reader = log.file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(temporary, .unlimited);
+        var buffer: [8192]u8 = undefined;
+        var reader = log.file.reader(io, &buffer);
         var found: ?Source = null;
         var record_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer record_arena.deinit();
         const record_scratch = record_arena.allocator();
-        var lines = std.mem.splitScalar(u8, data, '\n');
-        while (lines.next()) |line| {
-            if (lines.peek() == null) break;
-            defer _ = record_arena.reset(.retain_capacity);
-            const record = schema.parseRecord(record_scratch, line) catch continue;
-            if (record.source) |value| {
-                const ref = try std.fmt.allocPrint(record_scratch, "{d}:{d}", .{ value.step, value.run });
-                if (std.mem.eql(u8, reference, ref)) found = try @import("history.zig").copyPayload(temporary, value);
+        {
+            var lines = @import("log/lines.zig").Lines.init(std.heap.page_allocator, &reader.interface);
+            defer lines.deinit();
+            while (try lines.next()) |line| {
+                if (line.len == 0) continue;
+                defer _ = record_arena.reset(.retain_capacity);
+                const record = schema.parseRecord(record_scratch, line) catch continue;
+                if (record.source) |value| {
+                    const ref = try std.fmt.allocPrint(record_scratch, "{d}:{d}", .{ value.step, value.run });
+                    if (std.mem.eql(u8, reference, ref)) found = try @import("history.zig").copyPayload(temporary, value);
+                }
             }
         }
         var value = found orelse return null;
         _ = record_arena.reset(.free_all);
-        for (try @import("../replay.zig").loadMain(temporary, data)) |run| {
+        try reader.seekTo(0);
+        for (try @import("../replay.zig").loadRunsFromReader(temporary, &reader.interface, false)) |run| {
             if (run.key.step == value.step and run.key.run == value.run and run.expected != null and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;
                 return try @import("history.zig").copyPayload(a, value);
@@ -308,6 +313,11 @@ test "source lookup retains only the matched Run" {
     defer result_arena.deinit();
     try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
     try t.expect((try log.findSource(t.io, result_arena.allocator(), "99:0")) == null);
+    var uncommitted = source;
+    uncommitted.failed = false;
+    const tail = try std.json.Stringify.valueAlloc(a, Record{ .source = uncommitted }, .{ .emit_null_optional_fields = false });
+    try log.file.writePositionalAll(t.io, tail, log.offset);
+    try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
     try t.expect(result_arena.queryCapacity() < large.len);
 }
 

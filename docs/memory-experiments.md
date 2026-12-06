@@ -454,6 +454,23 @@ Same macOS repair workload as above, against `b504ad9`, two batches of seven alt
 
 All 126 paired conversation-input hashes matched. Paired median latency shifts for the three Turns were within 2.2 ms in both batches. The retained-memory decrease in a single smoke trial did not reproduce. This is an active-peak improvement, not a five-second footprint win. The full input buffer and the index of unrelated Runs remain possible peak targets.
 
+## Stream committed Session log records
+
+Session restore and both passes of Run source lookup now read from an 8 KiB file buffer. A reusable line writer handles records that cross the buffer boundary; complete lines already in the buffer are borrowed directly. The shared replay parser still validates every committed record and retains the same Run index. The reader counts bytes through EOF, including an unterminated tail, but only returns newline-committed records. Restore uses that offset and tail flag for the existing repair protocol. Slice-based replay callers use the same parser. This removes the full file buffer from restore and source lookup, not the active message history or Run index; the offline replay CLI and Lite index callers still have their own full-file reads.
+
+Same macOS repair workload and build settings, against `e2181e1`, with 512 overwritten Turns prepended to the retained 64. The log is 19,000,608 bytes (18.12 MiB); live reasoning and the three new repair Turns are unchanged in size. Seven alternating pairs per batch. The following physical footprint and RSS figures are KiB; peaks are sampled during the three new Turns, not during restore itself.
+
+| Agent metric | Reference → candidate (first batch medians) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Restore-ready footprint | 24,688 → 6,144 | −18,544 (−18,592 to −18,528) | −18,576 (−18,576 to −18,544) |
+| Five-second footprint | 36,641 → 18,113 | −18,528 (−18,848 to −18,160) | −18,592 (−18,736 to −18,288) |
+| Sampled peak footprint | 55,393 → 18,305 | −37,088 (−37,360 to −36,720) | −37,120 (−37,344 to −36,928) |
+| Sampled peak RSS | 58,912 → 21,872 | −37,040 (−37,312 to −36,672) | −37,072 (−37,296 to −36,880) |
+
+Restore-ready latency paired medians shifted +0.79/−0.55 ms (including terminal probing). The three repair Turn latencies shifted +3.08/+4.09/+2.97 ms in the first batch and +1.35/−1.27/−1.56 ms in the repeat. All 126 paired conversation-input hashes matched and every repair file was written. On the original 2,112,441-byte plain log, seven pairs gave −2,064 KiB restore-ready footprint, −2,080 KiB sampled peak footprint and −16 KiB five-second footprint; all 63 paired inputs matched.
+
+Guardrails using the same seven-pair full-screen workloads: ordinary resumed and wide five-second footprint shifted −288 and +80 KiB; plain WSS and overwritten WSS shifted 0 and −4,064 KiB. All 42 paired WSS payload hashes matched. Paired median render latencies shifted by at most 1.2 ms. No claim is made about Linux PSS or a constant total footprint for arbitrarily large logs: live messages, the Run index, and the largest record still determine memory requirements.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

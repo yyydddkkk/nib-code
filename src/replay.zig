@@ -138,6 +138,11 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
 }
 
 pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]Run {
+    var reader = std.Io.Reader.fixed(data);
+    return loadRunsFromReader(a, &reader, include_invalid);
+}
+
+pub fn loadRunsFromReader(a: Allocator, reader: *std.Io.Reader, include_invalid: bool) ![]Run {
     const copy = @import("session/history.zig").copyPayload;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
@@ -150,9 +155,9 @@ pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]
     var records: usize = 0;
     var child = false;
     var fold_legacy_output = false;
-    var lines = std.mem.splitScalar(u8, data, '\n');
-    while (lines.next()) |line| {
-        if (lines.peek() == null) break;
+    var lines = @import("session/log/lines.zig").Lines.init(std.heap.page_allocator, reader);
+    defer lines.deinit();
+    while (try lines.next()) |line| {
         if (line.len == 0) continue;
         defer _ = arena.reset(.retain_capacity);
         const record = parse(scratch, line) catch {

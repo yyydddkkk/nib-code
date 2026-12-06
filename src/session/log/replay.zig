@@ -96,15 +96,30 @@ fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, recor
 }
 
 pub fn replay(gpa: std.mem.Allocator, a: std.mem.Allocator, data: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
+    var reader = std.Io.Reader.fixed(data);
+    var lines = @import("lines.zig").Lines.init(gpa, &reader);
+    defer lines.deinit();
+    return replayLines(gpa, a, null, &lines, history, tokens);
+}
+
+pub fn replayLines(gpa: std.mem.Allocator, a: std.mem.Allocator, owned: ?*std.heap.ArenaAllocator, lines: *@import("lines.zig").Lines, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
+    if (owned) |arena| return replayFromLines(gpa, a, arena, lines, history, tokens);
     var messages: std.heap.ArenaAllocator = .init(gpa);
     defer messages.deinit();
-    const restored = try replayWithHistory(gpa, a, &messages, data, history, tokens);
+    const restored = try replayFromLines(gpa, a, &messages, lines, history, tokens);
     for (history.items) |*message| message.* = try copy(a, message.*);
     return restored;
 }
 
+fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.heap.ArenaAllocator, data: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
+    var reader = std.Io.Reader.fixed(data);
+    var lines = @import("lines.zig").Lines.init(gpa, &reader);
+    defer lines.deinit();
+    return replayFromLines(gpa, a, messages, &lines, history, tokens);
+}
+
 // Replay owns the message arena exclusively until the restored history is published.
-pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.heap.ArenaAllocator, data: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
+fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.heap.ArenaAllocator, lines: *@import("lines.zig").Lines, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
     var resume_adaptation: ResumeAdaptation = .{};
     var parent_session_id: ?[]const u8 = null;
     var mcp_servers: []const @import("../../mcp/config.zig").Server = &.{};
@@ -128,11 +143,9 @@ pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages:
     defer replacements.deinit();
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
-    var lines = std.mem.splitScalar(u8, data, '\n');
     var torn = false;
     var steps: usize = 0;
-    while (lines.next()) |line| {
-        if (lines.peek() == null) break;
+    while (try lines.next()) |line| {
         if (line.len == 0) continue;
         defer _ = scratch.reset(.retain_capacity);
         var r = schema.parseRecord(scratch.allocator(), line) catch |err| {
@@ -254,7 +267,7 @@ pub fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages:
         .plugin_skills = plugin_skills,
         .skills = skills,
         .steps = steps,
-        .needs_repair = torn or data[data.len - 1] != '\n',
+        .needs_repair = torn or lines.unterminated,
         .parent_session_id = parent_session_id,
         .cache_key = cache_key,
         .forked_from = forked_from,
