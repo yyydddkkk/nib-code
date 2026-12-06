@@ -195,8 +195,15 @@ def test_orbital_activity(tmp):
             assert reply.received.wait(5)
 
             def received_frames(start=0):
-                frames = frame_pattern.findall(terminal.read()[start:])
-                return frames if len(frames) >= 3 else None
+                output = terminal.read()
+                frames = list(frame_pattern.finditer(output, start))
+                if len(frames) < 3:
+                    return None
+                # Ignore a partially written final frame.
+                for frame in frames[:-1]:
+                    assert re.search(rb"\x1b\[\?2026h\x1b\[\?25l\x1b7\x1b\[\d+;\d+H$", output[:frame.start()]), "orbit moved a visible cursor"
+                    assert output[frame.end():].startswith(b"\x1b8\x1b[?25h\x1b[?2026l"), "orbit did not restore the input cursor"
+                return [frame.groups() for frame in frames]
 
             frames = wait_for(received_frames, "three orbital frames")
             w, h, image, first = frames[0]
