@@ -91,7 +91,7 @@ pub fn isRun(name: []const u8) bool {
 
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
-    const a = s.arena.allocator();
+    const a = s.history_arena.allocator();
     const rerun = std.mem.eql(u8, call.function.name, "rerun");
     if (!isRun(call.function.name))
         return .{ .ok = false, .output = try a.dupe(u8, "error: expected run or rerun") };
@@ -222,7 +222,7 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
     const count = @min(job.timing.count, timing.entries.len - timing.count);
     @memcpy(timing.entries[timing.count..][0..count], job.timing.entries[0..count]);
     for (timing.entries[timing.count..][0..count]) |*entry| {
-        if (entry.path) |path| entry.path = try s.arena.allocator().dupe(u8, path);
+        if (entry.path) |path| entry.path = try s.history_arena.allocator().dupe(u8, path);
     }
     timing.count += count;
     timing.omitted += job.timing.omitted + job.timing.count - count;
@@ -233,8 +233,8 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
     s.usage.add(s.tools.takeUsage());
     const session_cwd = try std.process.currentPathAlloc(s.io, s.gpa);
     defer s.gpa.free(session_cwd);
-    const changes = try job.scope.changes.take(s.gpa, s.arena.allocator(), session_cwd);
-    return try takeJobResult(job, s.arena.allocator(), changes);
+    const changes = try job.scope.changes.take(s.gpa, s.history_arena.allocator(), session_cwd);
+    return try takeJobResult(job, s.history_arena.allocator(), changes);
 }
 
 fn takeJobResult(job: *@import("run_job.zig").Job, a: std.mem.Allocator, changes: []const Change) !Ran {

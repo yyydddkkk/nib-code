@@ -107,28 +107,28 @@ fn parse(a: Allocator, line: []const u8) !Value {
     return std.json.parseFromSliceLeaky(Value, a, line, .{ .allocate = .alloc_always }) catch return error.InvalidReplayLog;
 }
 
-fn applyCompletion(runs: []Run, id: ?[]const u8, completion: RunCompletion) void {
+fn applyCompletion(a: Allocator, runs: []Run, id: ?[]const u8, completion: RunCompletion) !void {
     const key: Key = .{ .step = completion.step, .run = completion.run_index };
     for (runs) |*item| {
         if (!item.key.eql(key)) continue;
         if (item.background_id) |expected_id| if (id) |actual_id| {
             if (!std.mem.eql(u8, expected_id, actual_id)) return;
         };
-        item.expected = completion.output;
-        item.completion_summary = completion.completion_summary;
+        item.expected = try a.dupe(u8, completion.output);
+        item.completion_summary = if (completion.completion_summary) |summary| try a.dupe(u8, summary) else null;
         item.remaining_steps = null;
         item.source_reference = completion.source_reference orelse item.source_reference;
         return;
     }
 }
 
-fn applyBackground(a: Allocator, runs: []Run, event: Value) !void {
+fn applyBackground(a: Allocator, scratch: Allocator, runs: []Run, event: Value) !void {
     if (try optionalString(event, "state")) |state| {
         if (!std.mem.eql(u8, state, "finished")) return;
     }
     if (event.object.get("completion")) |value| if (value != .null) {
-        const completion = try std.json.parseFromValueLeaky(RunCompletion, a, value, .{ .ignore_unknown_fields = true });
-        applyCompletion(runs, try optionalString(event, "id"), completion);
+        const completion = try std.json.parseFromValueLeaky(RunCompletion, scratch, value, .{ .ignore_unknown_fields = true });
+        try applyCompletion(a, runs, try optionalString(event, "id"), completion);
     };
 }
 
@@ -138,27 +138,52 @@ pub fn loadMain(a: Allocator, data: []const u8) ![]Run {
 }
 
 pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]Run {
+    var reader = std.Io.Reader.fixed(data);
+    return loadRunsFromReader(a, &reader, include_invalid);
+}
+
+pub fn loadRunsFromReader(a: Allocator, reader: *std.Io.Reader, include_invalid: bool) ![]Run {
+    return loadSelectedRuns(a, reader, include_invalid, null);
+}
+
+pub fn findRunFromReader(a: Allocator, reader: *std.Io.Reader, step: usize, index: usize) !?Run {
+    const runs = try loadSelectedRuns(a, reader, false, .{ .step = step, .run = index });
+    return if (runs.len != 0) runs[0] else null;
+}
+
+const SourceState = struct { code: []const u8, failed: bool };
+
+fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool, selected: ?Key) ![]Run {
+    const copy = @import("session/history.zig").copyPayload;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
     var runs: std.ArrayList(Run) = .empty;
-    var sources: std.ArrayList(session_log.Source) = .empty;
+    var sources: std.AutoHashMap(Key, SourceState) = .init(std.heap.page_allocator);
+    defer sources.deinit();
     var length: usize = 0;
     var step: usize = 0;
     var torn = false;
     var records: usize = 0;
     var child = false;
     var fold_legacy_output = false;
-    var lines = std.mem.splitScalar(u8, data, '\n');
-    while (lines.next()) |line| {
-        if (lines.peek() == null) break;
+    var lines = @import("session/log/lines.zig").Lines.init(std.heap.page_allocator, reader);
+    defer lines.deinit();
+    while (try lines.next()) |line| {
         if (line.len == 0) continue;
-        const record = parse(a, line) catch {
+        defer _ = arena.reset(.retain_capacity);
+        const record = parse(scratch, line) catch {
             torn = true;
             continue;
         };
         if (record != .object) return error.InvalidReplayLog;
         if (record.object.get("source")) |source| {
-            const value = try std.json.parseFromValueLeaky(session_log.Source, a, source, .{});
-            try sources.append(a, value);
-            for (runs.items) |*item| if (item.key.step == value.step and item.key.run == value.run) {
+            const value = try std.json.parseFromValueLeaky(session_log.Source, scratch, source, .{});
+            const key: Key = .{ .step = value.step, .run = value.run };
+            const retain = selected == null or selected.?.eql(key);
+            // Unselected source keys still establish whether a later rerun has a source.
+            try sources.put(key, .{ .code = if (retain) try a.dupe(u8, value.code) else "", .failed = value.failed });
+            for (runs.items) |*item| if (item.key.eql(key)) {
                 item.source_reference = value.failed;
             };
             continue;
@@ -173,7 +198,7 @@ pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]
         if (record.object.get("diagnostic")) |d| if (d != .null) continue;
         if (record.object.get("agent_session")) |mapping| if (mapping != .null) continue;
         if (record.object.get("background")) |b| if (b != .null) {
-            try applyBackground(a, runs.items, b);
+            try applyBackground(a, scratch, runs.items, b);
             continue;
         };
         if (record.object.get("bash")) |b| if (b != .null) continue;
@@ -199,8 +224,8 @@ pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]
         for (messages, 0..) |message, m| {
             if (deliveries == null or deliveries.? == .null) {
                 if (message.object.get("background_run")) |value| if (value != .null) {
-                    const completion = try std.json.parseFromValueLeaky(RunCompletion, a, value, .{ .ignore_unknown_fields = true });
-                    applyCompletion(runs.items, try optionalString(message, "background_id"), completion);
+                    const completion = try std.json.parseFromValueLeaky(RunCompletion, scratch, value, .{ .ignore_unknown_fields = true });
+                    try applyCompletion(a, runs.items, try optionalString(message, "background_id"), completion);
                 };
             }
             if (!std.mem.eql(u8, try string(try field(message, "role")), "assistant")) continue;
@@ -211,16 +236,10 @@ pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]
                 const function = try field(call, "function");
                 const name = try string(try field(function, "name"));
                 if (!std.mem.eql(u8, name, "run") and !std.mem.eql(u8, name, "rerun")) continue;
-                const arguments = parse(a, try string(try field(function, "arguments"))) catch if (include_invalid) null else continue;
-                const code = if (arguments == null) null else if (std.mem.eql(u8, name, "rerun")) resolved: {
-                    var source_index = sources.items.len;
-                    while (source_index > 0) {
-                        source_index -= 1;
-                        const source = sources.items[source_index];
-                        if (source.step == step and source.run == index) break :resolved @as(?[]const u8, source.code);
-                    }
-                    break :resolved @as(?[]const u8, null);
-                } else optionalString(arguments.?, "code") catch null;
+                const arguments = parse(scratch, try string(try field(function, "arguments"))) catch if (include_invalid) null else continue;
+                const key: Key = .{ .step = step, .run = index };
+                const source = sources.get(key);
+                const code = if (arguments == null) null else if (std.mem.eql(u8, name, "rerun")) (if (source) |value| value.code else null) else optionalString(arguments.?, "code") catch null;
                 if (code == null and !include_invalid) continue;
                 const id = try string(try field(call, "id"));
                 var expected: ?[]const u8 = null;
@@ -260,18 +279,15 @@ pub fn loadLoggedRuns(a: Allocator, data: []const u8, include_invalid: bool) ![]
                         }
                     };
                 }
-                var source_reference = false;
-                for (sources.items) |source| if (source.step == step and source.run == index) {
-                    source_reference = source.failed;
-                };
-                try runs.append(a, .{ .source_reference = source_reference, .completion_summary = completion_summary, .key = .{ .step = step, .run = index }, .code = code orelse "", .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id });
+                if (selected) |target| if (!target.eql(key)) continue;
+                try runs.append(a, try copy(a, Run{ .source_reference = if (source) |value| value.failed else false, .completion_summary = completion_summary, .key = key, .code = code orelse "", .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id }));
             }
         }
         if (deliveries) |value| if (value != .null) {
-            const committed = try std.json.parseFromValueLeaky([]const session_log.Delivery, a, value, .{ .ignore_unknown_fields = true });
+            const committed = try std.json.parseFromValueLeaky([]const session_log.Delivery, scratch, value, .{ .ignore_unknown_fields = true });
             for (committed) |delivery| {
                 if (delivery.event.state != .finished) continue;
-                if (delivery.event.completion) |completion| applyCompletion(runs.items, delivery.event.id, completion);
+                if (delivery.event.completion) |completion| try applyCompletion(a, runs.items, delivery.event.id, completion);
             }
         };
     }
@@ -585,6 +601,61 @@ test "background lifecycle records do not replace replay history" {
     try t.expectEqual(@as(usize, 1), runs.len);
     try t.expectEqualStrings("42", runs[0].code);
     try t.expectEqualStrings("42", runs[0].expected.?);
+}
+
+test "Run index retains sources and background completion without retaining unrelated message text" {
+    const t = std.testing;
+    var input: std.heap.ArenaAllocator = .init(t.allocator);
+    defer input.deinit();
+    const a = input.allocator();
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    const data = try std.fmt.allocPrint(a, "{s}{f}\n{s}", .{
+        "{\"messages\":[{\"role\":\"system\",\"content\":\"s\"}]}\n" ++
+            "{\"source\":{\"step\":1,\"run\":0,\"code\":\"patched\",\"arguments\":\"{}\",\"failed\":false}}\n" ++
+            "{\"from\":1,\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"rerun\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c\",\"content\":\"registered\"}],\"run_results\":[{\"tool_call_id\":\"c\",\"background_id\":\"r1\"}]}\n",
+        std.json.fmt(session_log.Record{ .from = 3, .messages = &.{.{ .role = "assistant", .content = large }} }, .{ .emit_null_optional_fields = false }),
+        "{\"background\":{\"id\":\"r1\",\"kind\":\"run\",\"state\":\"finished\",\"completion\":{\"step\":1,\"run_index\":0,\"ok\":false,\"source_reference\":true,\"completion_summary\":\"summary\",\"output\":\"failure\",\"run_ms\":1,\"tool_bytes\":0,\"calls\":[],\"calls_omitted\":0,\"changes\":[]}}}\n",
+    });
+    var result: std.heap.ArenaAllocator = .init(t.allocator);
+    defer result.deinit();
+    const runs = try loadMain(result.allocator(), data);
+    try t.expectEqual(@as(usize, 1), runs.len);
+    try t.expectEqualStrings("patched", runs[0].code);
+    try t.expectEqualStrings("failure", runs[0].expected.?);
+    try t.expectEqualStrings("summary", runs[0].completion_summary.?);
+    try t.expect(runs[0].source_reference);
+    try t.expect(result.queryCapacity() < large.len);
+}
+
+test "selected Run preserves index semantics without retaining unrelated outputs" {
+    const t = std.testing;
+    var input: std.heap.ArenaAllocator = .init(t.allocator);
+    defer input.deinit();
+    const a = input.allocator();
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    const data = try std.fmt.allocPrint(a, "{s}{f}\n{s}", .{
+        "{\"messages\":[{\"role\":\"system\",\"content\":\"s\"}]}\n" ++
+            "{\"source\":{\"step\":1,\"run\":0,\"code\":\"old\",\"arguments\":\"{}\",\"failed\":false}}\n",
+        std.json.fmt(session_log.Record{ .from = 1, .messages = &.{ .{ .role = "assistant", .tool_calls = &.{.{ .id = "old", .function = .{ .name = "rerun", .arguments = "{}" } }} }, .{ .role = "tool", .tool_call_id = "old", .content = large } } }, .{ .emit_null_optional_fields = false }),
+        "{\"from\":1,\"messages\":[{\"role\":\"user\",\"content\":\"summary\"}]}\n" ++
+            "{\"source\":{\"step\":2,\"run\":0,\"code\":\"patched\",\"arguments\":\"{}\",\"failed\":false}}\n" ++
+            "{\"from\":2,\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"c\",\"function\":{\"name\":\"rerun\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c\",\"content\":\"registered\"}],\"run_results\":[{\"tool_call_id\":\"c\",\"background_id\":\"r1\"}]}\n" ++
+            "{\"background\":{\"id\":\"r1\",\"kind\":\"run\",\"state\":\"finished\",\"completion\":{\"step\":2,\"run_index\":0,\"ok\":false,\"source_reference\":true,\"completion_summary\":\"summary\",\"output\":\"failure\",\"run_ms\":1,\"tool_bytes\":0,\"calls\":[],\"calls_omitted\":0,\"changes\":[]}}}\n",
+    });
+    const all = try loadMain(a, data);
+    try t.expectEqual(@as(usize, 2), all.len);
+    var result: std.heap.ArenaAllocator = .init(t.allocator);
+    defer result.deinit();
+    var reader = std.Io.Reader.fixed(data);
+    try t.expectEqualDeep(all[1], (try findRunFromReader(result.allocator(), &reader, 2, 0)).?);
+    try t.expect(result.queryCapacity() < large.len);
+    reader = std.Io.Reader.fixed(data);
+    try t.expect((try findRunFromReader(result.allocator(), &reader, 99, 0)) == null);
+    const corrupt = try std.mem.concat(a, u8, &.{ data, "{\"from\":4,\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"name\":\"run\",\"arguments\":\"{\\\"code\\\":\\\"bad\\\"}\"}}]}]}\n" });
+    reader = std.Io.Reader.fixed(corrupt);
+    try t.expectError(error.InvalidReplayLog, findRunFromReader(result.allocator(), &reader, 2, 0));
 }
 
 test "calls resolve session wide same_as and retain zero call metadata" {

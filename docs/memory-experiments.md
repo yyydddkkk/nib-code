@@ -389,9 +389,137 @@ The active history itself contains 2,111,591 reasoning bytes that must be availa
 
 A separate, same-binary test added `--discarded-turns 64`, a synthetic append-only log with 64 older Turns overwritten by the final 64. The two cases had 2,133,882/4,267,547 file bytes but identical live history. In seven interleaved pairs, longer log five-second PSS increased from 10,356 to 12,692 KiB (paired +2,292, range +2,076 to +2,408); restore-ready RSS increased by a paired +2,144 KiB. All 21 paired payload hashes matched and the same connection/delta checks passed. The diagnostic repeat matched another 21 payload hashes and freed 4,280 versus 2,144 KiB of PSS when the Session arena was destroyed. Both diagnostic groups retained the same reasoning, text and prefix byte counts. This isolates superseded replay records in the arena, not live reasoning or transport state.
 
+## Reclaim superseded restore history (0.32.2 reference)
+
+Replay parses each record into reusable scratch, copies persistent metadata separately, and owns restored messages in a history arena. When a record replaces history, replay copies only the preserved prefix into a new arena and releases the old one. Validation still visits every committed record, and task IDs, background recovery, and log repair still follow the original sequence. The history arena remains alive for the Session so existing fork snapshots and continuation references keep their lifetimes. This does not reclaim messages discarded by compaction during a running Session.
+
+Native stripped ReleaseFast, Zig 0.17.0, macOS 27.0 arm64 (16 KiB pages), against `v0.32.2` (`65c8a64`). The local macOS adapter uses the existing verified loopback WSS/HTTPS workloads and samples physical footprint, not Linux PSS. Seven alternating pairs per batch. The overwritten case restores 64 discarded and 64 retained Turns, each with 32 KiB of reasoning, then executes the two healthy WebSocket probe Turns. The identical-binary control had a five-second paired footprint delta of −128 KiB (range −592 to +1,072), and restore-ready delta of 0 KiB (range −16 to +16).
+
+| Scenario | Restore-ready footprint paired delta (KiB) | Five-second footprint paired delta (KiB) | Sampled peak agent RSS paired delta (KiB) |
+| --- | ---: | ---: | ---: |
+| Overwritten | −1,392 | −1,360 (−3,456 to −208) | −1,376 |
+| Overwritten repeat | −1,376 | −1,296 (−2,656 to −1,264) | −1,312 |
+| Plain 64-Turn WSS | +64 | +48 | +32 |
+| Short | 0 | +96 | −96 |
+| Resumed (100 Turns) | +368 | +96 | +96 |
+| Wide | +80 | −80 | −80 |
+
+Overwritten post-Turn footprint medians were 19,265 → 17,729 and 18,833 → 17,521 KiB. All 63 paired WSS payload hashes matched (overwritten, repeat and plain). Paired edit/follow-up render latency shifts were +0.21/+1.42 ms and +2.77/+2.01 ms in the overwritten batches; the ranges crossed zero. The ordinary resumed scenario has a restore-ready cost of about 368 KiB, not a retained-memory win. Linux PSS and restore-time peak memory remain unmeasured for this change.
+
+## Live compaction and page-backed history (after restore reclamation)
+
+New message payloads and Run results use the history arena, separate from Session metadata. After a successful compaction, once the borrowed WebSocket prefix has been cleared, copy the retained history and pending input into a new arena. Skip reclamation while background work may borrow history through a fork snapshot. The transcript and log remain intact. A failed allocation leaves the old arena usable. Compaction's summary request uses temporary storage.
+
+A local macOS full-screen HTTPS Codex SSE probe starts a fresh Session, sends nine Turns (seven replies carry 256 KiB of deterministic opaque reasoning each), and invokes `/compact` twice, before Turns 5 and 9. Both builds must produce each reply, commit both summaries, and send identical conversation inputs. Same host and compiler as above, against `23c78be`, seven alternating pairs per batch. A first prototype using the general allocator reclaimed arena capacity but did not lower process footprint: final paired delta −32 KiB, first post-compaction delta +656 KiB. The general allocator retains freed pages for reuse. The next candidate uses the page allocator for the history arena, allowing the old mappings to be released directly.
+
+| Boundary | Reference → page-backed candidate footprint (KiB) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Fresh ready | 2,656 → 2,656 | 0 | 0 |
+| Before first compaction | 9,697 → 9,297 | −352 | −496 |
+| After first compaction | 9,905 → 8,337 | −1,456 | −1,648 |
+| Before second compaction | 11,185 → 9,713 | −1,424 | −1,488 |
+| After second compaction | 11,249 → 8,961 | −2,256 | −2,320 |
+| Five seconds after final Turn | 11,409 → 9,169 | −2,416 (−3,120 to −2,096) | −2,464 (−3,120 to −2,368) |
+
+Final RSS medians were 14,336 → 12,144 KiB and 14,352 → 11,792 KiB on repeat. Settled samples are not a measurement of the active peak during encoding or compaction. All 154 paired conversation-input hashes matched across the two page-backed batches (excluding system/developer input, which contains per-Session paths). Paired median render latency shifts across all eleven actions were within 2.2 ms in both batches.
+
+The same seven-pair guardrail workloads (short, resumed, wide, plain WSS, overwritten WSS) had paired five-second footprint changes of +144, +48, −80, 0 and −672 KiB respectively; all 42 paired WSS payload hashes matched. The page-backed candidate also reduced overwritten-history restore-ready footprint by 816 KiB, from 10,640 to 9,824 KiB. These are macOS results, not Linux PSS. A later compaction is needed to reclaim storage when background work prevented reclamation at an earlier one.
+
+## Run source lookup (after live compaction)
+
+`Log.findSource` read the entire log and retained both its typed records and the replay index in the caller's history arena every time a Run was repaired. The lookup now uses a temporary page-backed arena and copies only the matched source out of it. It still uses the same replay validation for committed failures and background completions; it does not yet reduce the transient cost of parsing the log.
+
+Same macOS host and build settings, against `6450ecb`. A local full-screen HTTPS Chat Completions probe restores 64 Turns with 32 KiB opaque reasoning per Turn, then runs three Turns, each with a failed JavaScript Run, a successful `rerun` that writes a file, and a final answer. The probe checks all three files and compares conversation inputs (excluding the system message). Seven alternating pairs per batch, KiB:
+
+| Boundary | Reference → candidate footprint | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Restore ready | 7,712 → 7,728 | +16 | +16 |
+| After first repair Turn | 23,185 → 14,513 | −8,688 | −8,640 |
+| After second repair Turn | 35,153 → 17,745 | −17,424 | −17,376 |
+| Five seconds after third repair Turn | 44,353 → 18,033 | −26,272 (−26,528 to −25,808) | −26,304 (−26,656 to −26,080) |
+
+Sampled peak footprint medians were 44,497 → 26,193 and 44,497 → 26,225 KiB. Final RSS medians were 47,952 → 21,632 and 47,984 → 21,632 KiB. All 126 paired conversation-input hashes matched. Paired median render latency shifts for all three Turns were within 2.7 ms in both batches. These savings apply to repeated Run repairs on a long log, not ordinary successful Turns. All 35 replay E2E tests passed, including scoped repairs and delayed background completion.
+
+## Run source lookup: bounded record scratch
+
+The source search and shared Run index loader now reuse scratch for one JSONL record at a time. Only source and Run index fields that must survive the record are copied to the output arena, including background completion output and summary. The full input file is still buffered, and the entire log is still validated. This bounds the size of the temporary JSON trees by the largest record, not the number of records.
+
+Same macOS repair workload as above, against `b504ad9`, two batches of seven alternating pairs. Values in KiB:
+
+| Agent metric | Reference → candidate (first batch medians) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak footprint | 25,473 → 20,417 | −5,344 (−5,952 to −4,544) | −5,712 (−6,784 to −5,200) |
+| Sampled peak RSS | 29,056 → 23,968 | −5,376 (−5,968 to −4,560) | −5,760 (−6,816 to −5,216) |
+| Five-second footprint | 18,065 → 18,145 | +224 (−272 to +304) | −144 (−368 to +336) |
+
+All 126 paired conversation-input hashes matched. Paired median latency shifts for the three Turns were within 2.2 ms in both batches. The retained-memory decrease in a single smoke trial did not reproduce. This is an active-peak improvement, not a five-second footprint win. The full input buffer and the index of unrelated Runs remain possible peak targets.
+
+## Stream committed Session log records
+
+Session restore and both passes of Run source lookup now read from an 8 KiB file buffer. A reusable line writer handles records that cross the buffer boundary; complete lines already in the buffer are borrowed directly. The shared replay parser still validates every committed record and retains the same Run index. The reader counts bytes through EOF, including an unterminated tail, but only returns newline-committed records. Restore uses that offset and tail flag for the existing repair protocol. Slice-based replay callers use the same parser. This removes the full file buffer from restore and source lookup, not the active message history or Run index; the offline replay CLI and Lite index callers still have their own full-file reads.
+
+Same macOS repair workload and build settings, against `e2181e1`, with 512 overwritten Turns prepended to the retained 64. The log is 19,000,608 bytes (18.12 MiB); live reasoning and the three new repair Turns are unchanged in size. Seven alternating pairs per batch. The following physical footprint and RSS figures are KiB; peaks are sampled during the three new Turns, not during restore itself.
+
+| Agent metric | Reference → candidate (first batch medians) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Restore-ready footprint | 24,688 → 6,144 | −18,544 (−18,592 to −18,528) | −18,576 (−18,576 to −18,544) |
+| Five-second footprint | 36,641 → 18,113 | −18,528 (−18,848 to −18,160) | −18,592 (−18,736 to −18,288) |
+| Sampled peak footprint | 55,393 → 18,305 | −37,088 (−37,360 to −36,720) | −37,120 (−37,344 to −36,928) |
+| Sampled peak RSS | 58,912 → 21,872 | −37,040 (−37,312 to −36,672) | −37,072 (−37,296 to −36,880) |
+
+Restore-ready latency paired medians shifted +0.79/−0.55 ms (including terminal probing). The three repair Turn latencies shifted +3.08/+4.09/+2.97 ms in the first batch and +1.35/−1.27/−1.56 ms in the repeat. All 126 paired conversation-input hashes matched and every repair file was written. On the original 2,112,441-byte plain log, seven pairs gave −2,064 KiB restore-ready footprint, −2,080 KiB sampled peak footprint and −16 KiB five-second footprint; all 63 paired inputs matched.
+
+Guardrails using the same seven-pair full-screen workloads: ordinary resumed and wide five-second footprint shifted −288 and +80 KiB; plain WSS and overwritten WSS shifted 0 and −4,064 KiB. All 42 paired WSS payload hashes matched. Paired median render latencies shifted by at most 1.2 ms. No claim is made about Linux PSS or a constant total footprint for arbitrarily large logs: live messages, the Run index, and the largest record still determine memory requirements.
+
+## Retain only the selected Run during source lookup
+
+The shared Run parser now has a selected-key mode. It validates the same records and resolves source existence for other Runs but copies only the requested Run's code, output and completion metadata. Source state uses a map keyed by Step and Run rather than a list of complete source records. In selected mode, non-target entries retain only their key and failure flag, not their source text. Full replay still builds the full Run index. The remaining key map is proportional to the number of distinct source keys, not the total tool output bytes.
+
+Same macOS settings, against `0b876e0`. The 19,064,062-byte log replaces 512 old Runs (each with a 32 KiB tool result) with 64 retained Turns, then executes three repair Turns. Two seven-pair batches:
+
+| Agent metric | Reference → candidate (first batch medians, KiB) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak footprint | 35,217 → 18,545 | −16,704 (−16,928 to −16,256) | −16,656 (−16,752 to −16,320) |
+| Sampled peak RSS | 38,768 → 22,176 | −16,624 (−16,848 to −16,192) | −16,576 (−16,672 to −16,240) |
+| Five-second footprint | 18,305 → 18,321 | −64 (−240 to +400) | 0 (−272 to +384) |
+
+All 126 paired conversation-input hashes matched. Median paired render latency shifts stayed within 1.8 ms. An ordinary 64-Turn repair log had a −64 KiB paired peak footprint change and −16 KiB five-second change, with all 63 hashes matching. This is a peak reduction specific to logs containing large historical Run outputs, not a steady-state improvement.
+
+### Log-size scaling
+
+Three alternating pairs per size with the same retained history and 32 KiB discarded Run results. This is an exploratory scaling check, not a second seven-pair acceptance test. Values are median sampled peak footprint and RSS in KiB:
+
+| Log bytes | Discarded Runs | Peak footprint, reference → candidate | Peak RSS, reference → candidate |
+| ---: | ---: | ---: | ---: |
+| 10,587,979 | 256 | 27,009 → 18,577 | 30,576 → 22,224 |
+| 52,970,310 | 1,536 | 69,729 → 19,713 | 73,264 → 23,344 |
+| 103,831,878 | 3,072 | 121,489 → 21,937 | 124,992 → 25,568 |
+
+All 81 paired conversation-input hashes matched. At the largest size, paired median latency shifts were +14.73/+19.18/+27.18 ms on roughly 600 ms Turns, a possible 2–5% cost that needs more trials before attributing it to the implementation. At the two smaller sizes paired median shifts were within 4 ms. The candidate grows slightly with log size; it is not constant-memory, and the probe does not measure the restore peak. The seed has no source records for the discarded Runs, so it isolates the retained results rather than the remaining source-key map.
+
+## Responses event scratch (not retained)
+
+A candidate reset a temporary JSON arena after each SSE/WebSocket event and copied only finalized output items into the reply arena. A local variation of the live compaction probe sent 256 reasoning-summary deltas before each large reasoning item. Two seven-pair active-sampling batches against `5edfd03` showed paired peak footprint changes of −160 and −304 KiB, and five-second changes of −144 and −240 KiB. Both peak ranges crossed zero (−432 to +224 and −2,144 to +48 KiB). Conversation inputs matched. This is below the 512 KiB engineering threshold, so the product change was discarded before the cumulative comparison.
+
+## Cumulative 0.32.2 comparison
+
+Direct comparison of `v0.32.2` (`65c8a64`) with `5edfd03`, not a sum of intermediate experiments. Native stripped ReleaseFast, Zig 0.17.0, macOS 27.0 arm64, seven alternating pairs per scenario. Default full-screen TUI and verified loopback HTTPS/WSS. Values below are marginal medians in KiB, except the paired column. The compaction peak is a settled-sample maximum only, as in its original probe; other peaks are sampled during Turns, not kernel-recorded maxima or restore peaks.
+
+| Scenario | Restore-ready footprint | Five-second footprint | Paired five-second delta | Sampled peak agent RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 2,656 → 2,656 | 6,849 → 6,945 | +16 | 15,824 → 15,792 |
+| Resumed (100 Turns) | 4,672 → 4,784 | 7,537 → 7,777 | +224 | 11,248 → 11,504 |
+| Wide | 5,440 → 5,504 | 7,841 → 7,809 | +48 | 11,552 → 11,536 |
+| Plain WSS (64 Turns) | 7,760 → 5,680 | 12,737 → 12,705 | −64 | 16,448 → 16,432 |
+| Overwritten WSS (64+64 Turns) | 12,032 → 5,680 | 19,121 → 12,721 | −6,512 | 22,848 → 16,448 |
+| Live compaction (9 Turns, 2 compactions) | 2,656 → 2,656 | 10,817 → 8,353 | −2,336 | 13,808 → 12,032 (settled) |
+| Repair (19.06 MB log, 512 discarded Runs, 3 repairs) | 43,152 → 6,368 | 291,537 → 18,305 | −273,232 | 295,136 → 22,144 |
+
+Repair sampled peak footprint was 291,649 → 18,513 KiB (paired −273,136, range −273,312 to −272,880). The paired five-second range was −273,408 to −272,960 KiB. The extreme reference growth is specific to repeated lookup on a large log; it does not describe typical 0.32.2 usage. All 182 paired request comparisons matched (42 exact WSS payload hashes, 77 compaction and 63 repair conversation-input hashes). The short probe verified real tool and subagent work. Paired median render latency changes across all seven workloads were within 4.3 ms; repair restore-ready time shifted +1.12 ms. No material improvement is claimed for short working Sessions or idle startup, or for Linux PSS. The main result is that stale history and repeated repair no longer retain entire logs and unrelated Run outputs.
+
 ## Open leads
 
-1. Prototype reclaiming superseded message allocations after log replay. Keep log validation, repair, task metadata and live history byte-for-byte intact; the probe is evidence for a long rewritten log, not a guarantee of savings on a plain append-only history. Separate ownership of replay records and persistent state before trying to release anything.
+1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
 2. The full encoded request is still needed to compare the prefix and support a full resend; it is an active-peak target, not a post-Turn saving.
 3. Find the ~200 KiB anonymous gap between the sparse port (812) and the fork (608). `PagedQueue` is one candidate; use `alloc-trace.py` from the archive on both binaries instead of guessing.
 4. If link ordering is ever wanted, first measure it on a current `main` build; only then decide whether the pipeline belongs in `scripts/` with a CI check that fails when the order file goes stale.
