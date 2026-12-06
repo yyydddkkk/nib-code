@@ -471,6 +471,32 @@ Restore-ready latency paired medians shifted +0.79/−0.55 ms (including termina
 
 Guardrails using the same seven-pair full-screen workloads: ordinary resumed and wide five-second footprint shifted −288 and +80 KiB; plain WSS and overwritten WSS shifted 0 and −4,064 KiB. All 42 paired WSS payload hashes matched. Paired median render latencies shifted by at most 1.2 ms. No claim is made about Linux PSS or a constant total footprint for arbitrarily large logs: live messages, the Run index, and the largest record still determine memory requirements.
 
+## Retain only the selected Run during source lookup
+
+The shared Run parser now has a selected-key mode. It validates the same records and resolves source existence for other Runs but copies only the requested Run's code, output and completion metadata. Source state uses a map keyed by Step and Run rather than a list of complete source records. In selected mode, non-target entries retain only their key and failure flag, not their source text. Full replay still builds the full Run index. The remaining key map is proportional to the number of distinct source keys, not the total tool output bytes.
+
+Same macOS settings, against `0b876e0`. The 19,064,062-byte log replaces 512 old Runs (each with a 32 KiB tool result) with 64 retained Turns, then executes three repair Turns. Two seven-pair batches:
+
+| Agent metric | Reference → candidate (first batch medians, KiB) | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak footprint | 35,217 → 18,545 | −16,704 (−16,928 to −16,256) | −16,656 (−16,752 to −16,320) |
+| Sampled peak RSS | 38,768 → 22,176 | −16,624 (−16,848 to −16,192) | −16,576 (−16,672 to −16,240) |
+| Five-second footprint | 18,305 → 18,321 | −64 (−240 to +400) | 0 (−272 to +384) |
+
+All 126 paired conversation-input hashes matched. Median paired render latency shifts stayed within 1.8 ms. An ordinary 64-Turn repair log had a −64 KiB paired peak footprint change and −16 KiB five-second change, with all 63 hashes matching. This is a peak reduction specific to logs containing large historical Run outputs, not a steady-state improvement.
+
+### Log-size scaling
+
+Three alternating pairs per size with the same retained history and 32 KiB discarded Run results. This is an exploratory scaling check, not a second seven-pair acceptance test. Values are median sampled peak footprint and RSS in KiB:
+
+| Log bytes | Discarded Runs | Peak footprint, reference → candidate | Peak RSS, reference → candidate |
+| ---: | ---: | ---: | ---: |
+| 10,587,979 | 256 | 27,009 → 18,577 | 30,576 → 22,224 |
+| 52,970,310 | 1,536 | 69,729 → 19,713 | 73,264 → 23,344 |
+| 103,831,878 | 3,072 | 121,489 → 21,937 | 124,992 → 25,568 |
+
+All 81 paired conversation-input hashes matched. At the largest size, paired median latency shifts were +14.73/+19.18/+27.18 ms on roughly 600 ms Turns, a possible 2–5% cost that needs more trials before attributing it to the implementation. At the two smaller sizes paired median shifts were within 4 ms. The candidate grows slightly with log size; it is not constant-memory, and the probe does not measure the restore peak. The seed has no source records for the discarded Runs, so it isolates the retained results rather than the remaining source-key map.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

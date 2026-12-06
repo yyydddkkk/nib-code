@@ -116,8 +116,8 @@ pub const Log = struct {
         var value = found orelse return null;
         _ = record_arena.reset(.free_all);
         try reader.seekTo(0);
-        for (try @import("../replay.zig").loadRunsFromReader(temporary, &reader.interface, false)) |run| {
-            if (run.key.step == value.step and run.key.run == value.run and run.expected != null and std.mem.eql(u8, run.code, value.code)) {
+        if (try @import("../replay.zig").findRunFromReader(temporary, &reader.interface, value.step, value.run)) |run| {
+            if (run.expected != null and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;
                 return try @import("history.zig").copyPayload(a, value);
             }
