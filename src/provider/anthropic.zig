@@ -59,7 +59,8 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    var body: std.Io.Writer.Allocating = .init(a);
+    var body: std.Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
     const w = &body.writer;
     const level = effort(cfg);
     const managed = managedEffort(cfg.model) and level != null and !std.mem.eql(u8, level.?, "off");
@@ -164,7 +165,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
         } else try w.print(",\"thinking\":{{\"type\":\"enabled\",\"budget_tokens\":{d}}}", .{budget});
     }
     try w.writeByte('}');
-    return gpa.dupe(u8, body.written());
+    return body.toOwnedSlice();
 }
 
 pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor) !p.Reply {
