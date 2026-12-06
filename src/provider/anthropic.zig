@@ -219,6 +219,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
     var parser: sse.Parser = .{};
     defer parser.deinit(gpa);
     var blocks: std.ArrayList(Block) = .empty;
@@ -232,7 +234,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         if (sink.monitor) |m| try m.check();
         const line = try reader.takeDelimiter('\n') orelse break;
         const data = (try parser.feed(gpa, line)) orelse continue;
-        const ev = try std.json.parseFromSliceLeaky(Event, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+        defer _ = scratch.reset(.retain_capacity);
+        const ev = try std.json.parseFromSliceLeaky(Event, scratch.allocator(), data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
         if (std.mem.eql(u8, ev.type, "error")) {
             const kind = if (ev.@"error") |value| value.type else "api_error";
             detail.* = try std.fmt.allocPrint(gpa, "{s}: {s}; the Step was not committed.", .{ cfg.name(), kind });
@@ -249,7 +252,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         }
         if (std.mem.eql(u8, ev.type, "content_block_start")) {
             if (ev.index != blocks.items.len or ev.index > 256) return error.InvalidResponse;
-            const value = ev.content_block orelse return error.InvalidResponse;
+            const retained = try std.json.parseFromSliceLeaky(Event, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+            const value = retained.content_block orelse return error.InvalidResponse;
             if (value != .object) return error.InvalidResponse;
             var block: Block = .{ .value = value };
             if (value.object.get("text")) |_| try block.text.appendSlice(a, try string(value, "text"));
@@ -276,7 +280,7 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             if (ev.index >= blocks.items.len or blocks.items[ev.index].done) return error.InvalidResponse;
             blocks.items[ev.index].done = true;
         } else if (std.mem.eql(u8, ev.type, "message_delta")) {
-            if (ev.delta) |d| reason = d.stop_reason;
+            if (ev.delta) |d| reason = if (d.stop_reason) |value| try a.dupe(u8, value) else null;
         } else if (std.mem.eql(u8, ev.type, "message_stop")) {
             stopped = true;
             break;
@@ -380,7 +384,7 @@ test "Anthropic stream preserves signature deltas and merges cache usage" {
     var reader: std.Io.Reader = .fixed(
         \\data: {"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1,"cache_read_input_tokens":20,"cache_creation_input_tokens":30}}}
         \\
-        \\data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+        \\data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":"","opaque":{"tag":["preserve",17]}}}
         \\
         \\data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"think"}}
         \\
@@ -409,7 +413,7 @@ test "Anthropic stream preserves signature deltas and merges cache usage" {
     const reply = try readStream(a, a, &reader, cfg, .{ .ctx = &cancel, .onDelta = Quiet.delta }, &cancel, &detail);
     try t.expectEqualStrings("hello", reply.text);
     try t.expectEqualDeep(p.Usage{ .prompt_tokens = 62, .completion_tokens = 8, .prompt_cache_hit_tokens = 20, .prompt_cache_write_tokens = 30 }, reply.usage);
-    try t.expect(std.mem.indexOf(u8, reply.reasoning.?.data, "signed") != null);
+    try t.expectEqualStrings("[{\"type\":\"thinking\",\"thinking\":\"think\",\"signature\":\"signed\",\"opaque\":{\"tag\":[\"preserve\",17]}},{\"type\":\"text\",\"text\":\"hello\"}]", reply.reasoning.?.data);
     try t.expect(reply.reasoning.?.includes_output);
 }
 
