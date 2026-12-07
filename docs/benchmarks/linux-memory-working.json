@@ -1,0 +1,5800 @@
+{
+  "schema": 1,
+  "host": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+  "page_bytes": 4096,
+  "sample_interval_ms": 5.0,
+  "post_turn_delay_s": 5.0,
+  "binaries": {
+    "release": {
+      "version": "nib 0.32.4",
+      "sha256": "8c1fbbecc9cb0fa4c8b1ec0c40b1e7caf8551f7e9741674eb5526aa3977b6a54",
+      "bytes_on_disk": 5918240,
+      "scenarios": {
+        "short": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 4412,
+                  "min": 4408,
+                  "max": 4416
+                },
+                "Pss": {
+                  "median": 4404,
+                  "min": 4400,
+                  "max": 4408
+                },
+                "Anonymous": {
+                  "median": 1156,
+                  "min": 1152,
+                  "max": 1160
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 4412,
+                  "min": 4408,
+                  "max": 4416
+                },
+                "Pss": {
+                  "median": 4404,
+                  "min": 4400,
+                  "max": 4408
+                },
+                "Anonymous": {
+                  "median": 1156,
+                  "min": 1152,
+                  "max": 1160
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9064,
+                  "min": 8848,
+                  "max": 9592
+                },
+                "Pss": {
+                  "median": 9056,
+                  "min": 8840,
+                  "max": 9584
+                },
+                "Anonymous": {
+                  "median": 3576,
+                  "min": 3360,
+                  "max": 4104
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9064,
+                  "min": 8848,
+                  "max": 9592
+                },
+                "Pss": {
+                  "median": 9056,
+                  "min": 8840,
+                  "max": 9584
+                },
+                "Anonymous": {
+                  "median": 3576,
+                  "min": 3360,
+                  "max": 4104
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 13816,
+                  "min": 13748,
+                  "max": 14296
+                },
+                "Pss": {
+                  "median": 9960,
+                  "min": 9892,
+                  "max": 10440
+                },
+                "Anonymous": {
+                  "median": 4480,
+                  "min": 4412,
+                  "max": 4960
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 11776,
+                  "min": 11684,
+                  "max": 11936
+                },
+                "Pss": {
+                  "median": 3519,
+                  "min": 3404,
+                  "max": 3963
+                },
+                "Anonymous": {
+                  "median": 1532,
+                  "min": 1528,
+                  "max": 1536
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 25652,
+                  "min": 25492,
+                  "max": 26232
+                },
+                "Pss": {
+                  "median": 13527,
+                  "min": 13363,
+                  "max": 13959
+                },
+                "Anonymous": {
+                  "median": 6012,
+                  "min": 5948,
+                  "max": 6496
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 13.45,
+                "min": 10.88,
+                "max": 14.08
+              },
+              {
+                "median": 13.12,
+                "min": 8.83,
+                "max": 15.14
+              },
+              {
+                "median": 419.65,
+                "min": 419.22,
+                "max": 425.79
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4416,
+                  "Pss": 4408,
+                  "Anonymous": 1160
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4416,
+                  "Pss": 4408,
+                  "Anonymous": 1160
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8848,
+                  "Pss": 8840,
+                  "Anonymous": 3360
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8848,
+                  "Pss": 8840,
+                  "Anonymous": 3360
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13788,
+                  "Pss": 9932,
+                  "Anonymous": 4452
+                },
+                "external": {
+                  "Rss": 11704,
+                  "Pss": 3503,
+                  "Anonymous": 1532
+                },
+                "tree": {
+                  "Rss": 25492,
+                  "Pss": 13435,
+                  "Anonymous": 5984
+                }
+              },
+              "turn_ms": [
+                11.12,
+                12.25,
+                423.0
+              ],
+              "seed_bytes": 0,
+              "samples": 1111,
+              "max_gap_ms": 5.26,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4412,
+                  "Pss": 4404,
+                  "Anonymous": 1156
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4412,
+                  "Pss": 4404,
+                  "Anonymous": 1156
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9592,
+                  "Pss": 9584,
+                  "Anonymous": 4104
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9592,
+                  "Pss": 9584,
+                  "Anonymous": 4104
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 14296,
+                  "Pss": 10440,
+                  "Anonymous": 4960
+                },
+                "external": {
+                  "Rss": 11936,
+                  "Pss": 3519,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 26232,
+                  "Pss": 13959,
+                  "Anonymous": 6496
+                }
+              },
+              "turn_ms": [
+                13.45,
+                13.63,
+                425.79
+              ],
+              "seed_bytes": 0,
+              "samples": 1099,
+              "max_gap_ms": 5.31,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9324,
+                  "Pss": 9316,
+                  "Anonymous": 3836
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9324,
+                  "Pss": 9316,
+                  "Anonymous": 3836
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13816,
+                  "Pss": 9960,
+                  "Anonymous": 4480
+                },
+                "external": {
+                  "Rss": 11684,
+                  "Pss": 3404,
+                  "Anonymous": 1532
+                },
+                "tree": {
+                  "Rss": 25500,
+                  "Pss": 13364,
+                  "Anonymous": 6012
+                }
+              },
+              "turn_ms": [
+                14.08,
+                15.14,
+                419.65
+              ],
+              "seed_bytes": 0,
+              "samples": 1112,
+              "max_gap_ms": 5.25,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4412,
+                  "Pss": 4404,
+                  "Anonymous": 1156
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4412,
+                  "Pss": 4404,
+                  "Anonymous": 1156
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9108,
+                  "Pss": 9100,
+                  "Anonymous": 3620
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9108,
+                  "Pss": 9100,
+                  "Anonymous": 3620
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13812,
+                  "Pss": 9956,
+                  "Anonymous": 4476
+                },
+                "external": {
+                  "Rss": 11868,
+                  "Pss": 3571,
+                  "Anonymous": 1528
+                },
+                "tree": {
+                  "Rss": 25680,
+                  "Pss": 13527,
+                  "Anonymous": 6004
+                }
+              },
+              "turn_ms": [
+                10.88,
+                12.8,
+                419.44
+              ],
+              "seed_bytes": 0,
+              "samples": 1090,
+              "max_gap_ms": 11.47,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9064,
+                  "Pss": 9056,
+                  "Anonymous": 3576
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9064,
+                  "Pss": 9056,
+                  "Anonymous": 3576
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13976,
+                  "Pss": 10120,
+                  "Anonymous": 4640
+                },
+                "external": {
+                  "Rss": 11748,
+                  "Pss": 3537,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 25724,
+                  "Pss": 13657,
+                  "Anonymous": 6176
+                }
+              },
+              "turn_ms": [
+                13.81,
+                13.12,
+                422.61
+              ],
+              "seed_bytes": 0,
+              "samples": 1096,
+              "max_gap_ms": 5.2,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4408,
+                  "Pss": 4400,
+                  "Anonymous": 1152
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8908,
+                  "Pss": 8900,
+                  "Anonymous": 3420
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8908,
+                  "Pss": 8900,
+                  "Anonymous": 3420
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13848,
+                  "Pss": 9992,
+                  "Anonymous": 4512
+                },
+                "external": {
+                  "Rss": 11776,
+                  "Pss": 3963,
+                  "Anonymous": 1532
+                },
+                "tree": {
+                  "Rss": 25624,
+                  "Pss": 13955,
+                  "Anonymous": 6044
+                }
+              },
+              "turn_ms": [
+                10.93,
+                8.83,
+                419.22
+              ],
+              "seed_bytes": 0,
+              "samples": 1093,
+              "max_gap_ms": 5.25,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4416,
+                  "Pss": 4408,
+                  "Anonymous": 1160
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4416,
+                  "Pss": 4408,
+                  "Anonymous": 1160
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9056,
+                  "Pss": 9048,
+                  "Anonymous": 3568
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9056,
+                  "Pss": 9048,
+                  "Anonymous": 3568
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13748,
+                  "Pss": 9892,
+                  "Anonymous": 4412
+                },
+                "external": {
+                  "Rss": 11904,
+                  "Pss": 3471,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 25652,
+                  "Pss": 13363,
+                  "Anonymous": 5948
+                }
+              },
+              "turn_ms": [
+                13.79,
+                13.14,
+                419.5
+              ],
+              "seed_bytes": 0,
+              "samples": 1110,
+              "max_gap_ms": 5.21,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            }
+          ]
+        },
+        "resumed": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 5572,
+                  "min": 5568,
+                  "max": 5576
+                },
+                "Pss": {
+                  "median": 5564,
+                  "min": 5560,
+                  "max": 5568
+                },
+                "Anonymous": {
+                  "median": 2384,
+                  "min": 2380,
+                  "max": 2388
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 5572,
+                  "min": 5568,
+                  "max": 5576
+                },
+                "Pss": {
+                  "median": 5564,
+                  "min": 5560,
+                  "max": 5568
+                },
+                "Anonymous": {
+                  "median": 2384,
+                  "min": 2380,
+                  "max": 2388
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 8976,
+                  "min": 8944,
+                  "max": 9172
+                },
+                "Pss": {
+                  "median": 8968,
+                  "min": 8936,
+                  "max": 9164
+                },
+                "Anonymous": {
+                  "median": 3612,
+                  "min": 3580,
+                  "max": 3808
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 8976,
+                  "min": 8944,
+                  "max": 9172
+                },
+                "Pss": {
+                  "median": 8968,
+                  "min": 8936,
+                  "max": 9164
+                },
+                "Anonymous": {
+                  "median": 3612,
+                  "min": 3580,
+                  "max": 3808
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9356,
+                  "min": 9168,
+                  "max": 9368
+                },
+                "Pss": {
+                  "median": 9348,
+                  "min": 9160,
+                  "max": 9360
+                },
+                "Anonymous": {
+                  "median": 3992,
+                  "min": 3804,
+                  "max": 4004
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9356,
+                  "min": 9168,
+                  "max": 9368
+                },
+                "Pss": {
+                  "median": 9348,
+                  "min": 9160,
+                  "max": 9360
+                },
+                "Anonymous": {
+                  "median": 3992,
+                  "min": 3804,
+                  "max": 4004
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 104.46,
+                "min": 101.64,
+                "max": 110.35
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5576,
+                  "Pss": 5568,
+                  "Anonymous": 2388
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5576,
+                  "Pss": 5568,
+                  "Anonymous": 2388
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9172,
+                  "Pss": 9164,
+                  "Anonymous": 3808
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9172,
+                  "Pss": 9164,
+                  "Anonymous": 3808
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9364,
+                  "Pss": 9356,
+                  "Anonymous": 4000
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9364,
+                  "Pss": 9356,
+                  "Anonymous": 4000
+                }
+              },
+              "turn_ms": [
+                108.65
+              ],
+              "seed_bytes": 266674,
+              "samples": 1021,
+              "max_gap_ms": 7.29,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9144,
+                  "Pss": 9136,
+                  "Anonymous": 3780
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9144,
+                  "Pss": 9136,
+                  "Anonymous": 3780
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3992
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3992
+                }
+              },
+              "turn_ms": [
+                101.64
+              ],
+              "seed_bytes": 266674,
+              "samples": 1022,
+              "max_gap_ms": 5.29,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8972,
+                  "Pss": 8964,
+                  "Anonymous": 3608
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8972,
+                  "Pss": 8964,
+                  "Anonymous": 3608
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9168,
+                  "Pss": 9160,
+                  "Anonymous": 3804
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9168,
+                  "Pss": 9160,
+                  "Anonymous": 3804
+                }
+              },
+              "turn_ms": [
+                110.35
+              ],
+              "seed_bytes": 266674,
+              "samples": 1015,
+              "max_gap_ms": 5.36,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8944,
+                  "Pss": 8936,
+                  "Anonymous": 3580
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8944,
+                  "Pss": 8936,
+                  "Anonymous": 3580
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3992
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3992
+                }
+              },
+              "turn_ms": [
+                103.78
+              ],
+              "seed_bytes": 266674,
+              "samples": 1015,
+              "max_gap_ms": 7.0,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5568,
+                  "Pss": 5560,
+                  "Anonymous": 2380
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5568,
+                  "Pss": 5560,
+                  "Anonymous": 2380
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8944,
+                  "Pss": 8936,
+                  "Anonymous": 3580
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8944,
+                  "Pss": 8936,
+                  "Anonymous": 3580
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9352,
+                  "Pss": 9344,
+                  "Anonymous": 3988
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9352,
+                  "Pss": 9344,
+                  "Anonymous": 3988
+                }
+              },
+              "turn_ms": [
+                103.35
+              ],
+              "seed_bytes": 266674,
+              "samples": 1023,
+              "max_gap_ms": 6.23,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5568,
+                  "Pss": 5560,
+                  "Anonymous": 2380
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5568,
+                  "Pss": 5560,
+                  "Anonymous": 2380
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9160,
+                  "Pss": 9152,
+                  "Anonymous": 3796
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9160,
+                  "Pss": 9152,
+                  "Anonymous": 3796
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9368,
+                  "Pss": 9360,
+                  "Anonymous": 4004
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9368,
+                  "Pss": 9360,
+                  "Anonymous": 4004
+                }
+              },
+              "turn_ms": [
+                107.15
+              ],
+              "seed_bytes": 266674,
+              "samples": 1023,
+              "max_gap_ms": 6.92,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5572,
+                  "Pss": 5564,
+                  "Anonymous": 2384
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8976,
+                  "Pss": 8968,
+                  "Anonymous": 3612
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8976,
+                  "Pss": 8968,
+                  "Anonymous": 3612
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9168,
+                  "Pss": 9160,
+                  "Anonymous": 3804
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9168,
+                  "Pss": 9160,
+                  "Anonymous": 3804
+                }
+              },
+              "turn_ms": [
+                104.46
+              ],
+              "seed_bytes": 266674,
+              "samples": 1016,
+              "max_gap_ms": 5.31,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ]
+        },
+        "wide": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 6648,
+                  "min": 6648,
+                  "max": 6656
+                },
+                "Pss": {
+                  "median": 6640,
+                  "min": 6640,
+                  "max": 6648
+                },
+                "Anonymous": {
+                  "median": 3460,
+                  "min": 3460,
+                  "max": 3468
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 6648,
+                  "min": 6648,
+                  "max": 6656
+                },
+                "Pss": {
+                  "median": 6640,
+                  "min": 6640,
+                  "max": 6648
+                },
+                "Anonymous": {
+                  "median": 3460,
+                  "min": 3460,
+                  "max": 3468
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 10012,
+                  "min": 10008,
+                  "max": 10212
+                },
+                "Pss": {
+                  "median": 10004,
+                  "min": 10000,
+                  "max": 10204
+                },
+                "Anonymous": {
+                  "median": 4648,
+                  "min": 4644,
+                  "max": 4848
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 10012,
+                  "min": 10008,
+                  "max": 10212
+                },
+                "Pss": {
+                  "median": 10004,
+                  "min": 10000,
+                  "max": 10204
+                },
+                "Anonymous": {
+                  "median": 4648,
+                  "min": 4644,
+                  "max": 4848
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 10196,
+                  "min": 10064,
+                  "max": 10484
+                },
+                "Pss": {
+                  "median": 10188,
+                  "min": 10056,
+                  "max": 10476
+                },
+                "Anonymous": {
+                  "median": 4832,
+                  "min": 4700,
+                  "max": 5120
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 10196,
+                  "min": 10064,
+                  "max": 10484
+                },
+                "Pss": {
+                  "median": 10188,
+                  "min": 10056,
+                  "max": 10476
+                },
+                "Anonymous": {
+                  "median": 4832,
+                  "min": 4700,
+                  "max": 5120
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 22.83,
+                "min": 17.01,
+                "max": 28.7
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6652,
+                  "Pss": 6644,
+                  "Anonymous": 3464
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6652,
+                  "Pss": 6644,
+                  "Anonymous": 3464
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10212,
+                  "Pss": 10204,
+                  "Anonymous": 4848
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10212,
+                  "Pss": 10204,
+                  "Anonymous": 4848
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10484,
+                  "Pss": 10476,
+                  "Anonymous": 5120
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10484,
+                  "Pss": 10476,
+                  "Anonymous": 5120
+                }
+              },
+              "turn_ms": [
+                23.57
+              ],
+              "seed_bytes": 23010,
+              "samples": 1008,
+              "max_gap_ms": 5.24,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6656,
+                  "Pss": 6648,
+                  "Anonymous": 3468
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6656,
+                  "Pss": 6648,
+                  "Anonymous": 3468
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10020,
+                  "Pss": 10012,
+                  "Anonymous": 4656
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10020,
+                  "Pss": 10012,
+                  "Anonymous": 4656
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10200,
+                  "Pss": 10192,
+                  "Anonymous": 4836
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10200,
+                  "Pss": 10192,
+                  "Anonymous": 4836
+                }
+              },
+              "turn_ms": [
+                28.7
+              ],
+              "seed_bytes": 23010,
+              "samples": 1009,
+              "max_gap_ms": 5.97,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6656,
+                  "Pss": 6648,
+                  "Anonymous": 3468
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6656,
+                  "Pss": 6648,
+                  "Anonymous": 3468
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10016,
+                  "Pss": 10008,
+                  "Anonymous": 4652
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10016,
+                  "Pss": 10008,
+                  "Anonymous": 4652
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10196,
+                  "Pss": 10188,
+                  "Anonymous": 4832
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10196,
+                  "Pss": 10188,
+                  "Anonymous": 4832
+                }
+              },
+              "turn_ms": [
+                21.12
+              ],
+              "seed_bytes": 23010,
+              "samples": 1005,
+              "max_gap_ms": 5.2,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10220,
+                  "Pss": 10212,
+                  "Anonymous": 4856
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10220,
+                  "Pss": 10212,
+                  "Anonymous": 4856
+                }
+              },
+              "turn_ms": [
+                22.47
+              ],
+              "seed_bytes": 23010,
+              "samples": 1006,
+              "max_gap_ms": 5.52,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10064,
+                  "Pss": 10056,
+                  "Anonymous": 4700
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10064,
+                  "Pss": 10056,
+                  "Anonymous": 4700
+                }
+              },
+              "turn_ms": [
+                22.83
+              ],
+              "seed_bytes": 23010,
+              "samples": 1007,
+              "max_gap_ms": 7.07,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10008,
+                  "Pss": 10000,
+                  "Anonymous": 4644
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10076,
+                  "Pss": 10068,
+                  "Anonymous": 4712
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10076,
+                  "Pss": 10068,
+                  "Anonymous": 4712
+                }
+              },
+              "turn_ms": [
+                22.92
+              ],
+              "seed_bytes": 23010,
+              "samples": 1006,
+              "max_gap_ms": 5.3,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3460
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 10012,
+                  "Pss": 10004,
+                  "Anonymous": 4648
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10012,
+                  "Pss": 10004,
+                  "Anonymous": 4648
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10192,
+                  "Pss": 10184,
+                  "Anonymous": 4828
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 10192,
+                  "Pss": 10184,
+                  "Anonymous": 4828
+                }
+              },
+              "turn_ms": [
+                17.01
+              ],
+              "seed_bytes": 23010,
+              "samples": 1005,
+              "max_gap_ms": 5.73,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "fast": {
+      "version": "nib 0.32.4",
+      "sha256": "78182f5d699f00d2a313a259e8b2b0cdee7f0d1fe48f831d691268a2eb0eb354",
+      "bytes_on_disk": 5919600,
+      "scenarios": {
+        "short": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 4308,
+                  "min": 4300,
+                  "max": 4312
+                },
+                "Pss": {
+                  "median": 4300,
+                  "min": 4292,
+                  "max": 4304
+                },
+                "Anonymous": {
+                  "median": 924,
+                  "min": 916,
+                  "max": 928
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 4308,
+                  "min": 4300,
+                  "max": 4312
+                },
+                "Pss": {
+                  "median": 4300,
+                  "min": 4292,
+                  "max": 4304
+                },
+                "Anonymous": {
+                  "median": 924,
+                  "min": 916,
+                  "max": 928
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9136,
+                  "min": 9032,
+                  "max": 9156
+                },
+                "Pss": {
+                  "median": 9128,
+                  "min": 9024,
+                  "max": 9148
+                },
+                "Anonymous": {
+                  "median": 3580,
+                  "min": 3476,
+                  "max": 3600
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9136,
+                  "min": 9032,
+                  "max": 9156
+                },
+                "Pss": {
+                  "median": 9128,
+                  "min": 9024,
+                  "max": 9148
+                },
+                "Anonymous": {
+                  "median": 3580,
+                  "min": 3476,
+                  "max": 3600
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 13812,
+                  "min": 13724,
+                  "max": 13924
+                },
+                "Pss": {
+                  "median": 9952,
+                  "min": 9880,
+                  "max": 10080
+                },
+                "Anonymous": {
+                  "median": 4404,
+                  "min": 4332,
+                  "max": 4532
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 11820,
+                  "min": 11756,
+                  "max": 11980
+                },
+                "Pss": {
+                  "median": 3486,
+                  "min": 3447,
+                  "max": 3657
+                },
+                "Anonymous": {
+                  "median": 1536,
+                  "min": 1528,
+                  "max": 1540
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 25652,
+                  "min": 25544,
+                  "max": 25840
+                },
+                "Pss": {
+                  "median": 13449,
+                  "min": 13366,
+                  "max": 13603
+                },
+                "Anonymous": {
+                  "median": 5944,
+                  "min": 5872,
+                  "max": 6064
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 13.56,
+                "min": 11.57,
+                "max": 18.14
+              },
+              {
+                "median": 13.25,
+                "min": 11.2,
+                "max": 17.97
+              },
+              {
+                "median": 421.49,
+                "min": 419.36,
+                "max": 434.8
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9128,
+                  "Pss": 9120,
+                  "Anonymous": 3572
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9128,
+                  "Pss": 9120,
+                  "Anonymous": 3572
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13796,
+                  "Pss": 9952,
+                  "Anonymous": 4404
+                },
+                "external": {
+                  "Rss": 11856,
+                  "Pss": 3497,
+                  "Anonymous": 1528
+                },
+                "tree": {
+                  "Rss": 25652,
+                  "Pss": 13449,
+                  "Anonymous": 5932
+                }
+              },
+              "turn_ms": [
+                13.56,
+                11.2,
+                421.89
+              ],
+              "seed_bytes": 0,
+              "samples": 1103,
+              "max_gap_ms": 5.29,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4300,
+                  "Pss": 4292,
+                  "Anonymous": 916
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4300,
+                  "Pss": 4292,
+                  "Anonymous": 916
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9064,
+                  "Pss": 9056,
+                  "Anonymous": 3508
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9064,
+                  "Pss": 9056,
+                  "Anonymous": 3508
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13724,
+                  "Pss": 9880,
+                  "Anonymous": 4332
+                },
+                "external": {
+                  "Rss": 11820,
+                  "Pss": 3486,
+                  "Anonymous": 1540
+                },
+                "tree": {
+                  "Rss": 25544,
+                  "Pss": 13366,
+                  "Anonymous": 5872
+                }
+              },
+              "turn_ms": [
+                11.57,
+                11.86,
+                420.18
+              ],
+              "seed_bytes": 0,
+              "samples": 1087,
+              "max_gap_ms": 5.34,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9136,
+                  "Pss": 9128,
+                  "Anonymous": 3580
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9136,
+                  "Pss": 9128,
+                  "Anonymous": 3580
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13860,
+                  "Pss": 9952,
+                  "Anonymous": 4404
+                },
+                "external": {
+                  "Rss": 11980,
+                  "Pss": 3657,
+                  "Anonymous": 1540
+                },
+                "tree": {
+                  "Rss": 25840,
+                  "Pss": 13603,
+                  "Anonymous": 5944
+                }
+              },
+              "turn_ms": [
+                13.56,
+                11.32,
+                422.29
+              ],
+              "seed_bytes": 0,
+              "samples": 1095,
+              "max_gap_ms": 5.77,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4304,
+                  "Pss": 4296,
+                  "Anonymous": 920
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4304,
+                  "Pss": 4296,
+                  "Anonymous": 920
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9156,
+                  "Pss": 9148,
+                  "Anonymous": 3600
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9156,
+                  "Pss": 9148,
+                  "Anonymous": 3600
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13816,
+                  "Pss": 9972,
+                  "Anonymous": 4424
+                },
+                "external": {
+                  "Rss": 11792,
+                  "Pss": 3455,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 25608,
+                  "Pss": 13427,
+                  "Anonymous": 5960
+                }
+              },
+              "turn_ms": [
+                11.63,
+                13.25,
+                421.49
+              ],
+              "seed_bytes": 0,
+              "samples": 1104,
+              "max_gap_ms": 5.23,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9148,
+                  "Pss": 9140,
+                  "Anonymous": 3592
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9148,
+                  "Pss": 9140,
+                  "Anonymous": 3592
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13784,
+                  "Pss": 9940,
+                  "Anonymous": 4392
+                },
+                "external": {
+                  "Rss": 11956,
+                  "Pss": 3559,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 25740,
+                  "Pss": 13499,
+                  "Anonymous": 5928
+                }
+              },
+              "turn_ms": [
+                15.73,
+                17.97,
+                434.8
+              ],
+              "seed_bytes": 0,
+              "samples": 1090,
+              "max_gap_ms": 6.54,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4312,
+                  "Pss": 4304,
+                  "Anonymous": 928
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4312,
+                  "Pss": 4304,
+                  "Anonymous": 928
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9152,
+                  "Pss": 9144,
+                  "Anonymous": 3596
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9152,
+                  "Pss": 9144,
+                  "Anonymous": 3596
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13812,
+                  "Pss": 9968,
+                  "Anonymous": 4420
+                },
+                "external": {
+                  "Rss": 11760,
+                  "Pss": 3451,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 25572,
+                  "Pss": 13419,
+                  "Anonymous": 5956
+                }
+              },
+              "turn_ms": [
+                18.14,
+                15.29,
+                419.36
+              ],
+              "seed_bytes": 0,
+              "samples": 1090,
+              "max_gap_ms": 6.78,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4308,
+                  "Pss": 4300,
+                  "Anonymous": 924
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9032,
+                  "Pss": 9024,
+                  "Anonymous": 3476
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9032,
+                  "Pss": 9024,
+                  "Anonymous": 3476
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 13924,
+                  "Pss": 10080,
+                  "Anonymous": 4532
+                },
+                "external": {
+                  "Rss": 11756,
+                  "Pss": 3447,
+                  "Anonymous": 1532
+                },
+                "tree": {
+                  "Rss": 25680,
+                  "Pss": 13527,
+                  "Anonymous": 6064
+                }
+              },
+              "turn_ms": [
+                11.77,
+                13.46,
+                421.08
+              ],
+              "seed_bytes": 0,
+              "samples": 1107,
+              "max_gap_ms": 5.29,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": 48,
+              "min": -528,
+              "max": 280
+            }
+          }
+        },
+        "resumed": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 5336,
+                  "min": 5332,
+                  "max": 5340
+                },
+                "Pss": {
+                  "median": 5328,
+                  "min": 5324,
+                  "max": 5332
+                },
+                "Anonymous": {
+                  "median": 2144,
+                  "min": 2140,
+                  "max": 2148
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 5336,
+                  "min": 5332,
+                  "max": 5340
+                },
+                "Pss": {
+                  "median": 5328,
+                  "min": 5324,
+                  "max": 5332
+                },
+                "Anonymous": {
+                  "median": 2144,
+                  "min": 2140,
+                  "max": 2148
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 8752,
+                  "min": 8556,
+                  "max": 8772
+                },
+                "Pss": {
+                  "median": 8744,
+                  "min": 8548,
+                  "max": 8764
+                },
+                "Anonymous": {
+                  "median": 3260,
+                  "min": 3064,
+                  "max": 3280
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 8752,
+                  "min": 8556,
+                  "max": 8772
+                },
+                "Pss": {
+                  "median": 8744,
+                  "min": 8548,
+                  "max": 8764
+                },
+                "Anonymous": {
+                  "median": 3260,
+                  "min": 3064,
+                  "max": 3280
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9140,
+                  "min": 8984,
+                  "max": 9196
+                },
+                "Pss": {
+                  "median": 9132,
+                  "min": 8976,
+                  "max": 9188
+                },
+                "Anonymous": {
+                  "median": 3648,
+                  "min": 3492,
+                  "max": 3704
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9140,
+                  "min": 8984,
+                  "max": 9196
+                },
+                "Pss": {
+                  "median": 9132,
+                  "min": 8976,
+                  "max": 9188
+                },
+                "Anonymous": {
+                  "median": 3648,
+                  "min": 3492,
+                  "max": 3704
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 106.46,
+                "min": 98.23,
+                "max": 110.38
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5336,
+                  "Pss": 5328,
+                  "Anonymous": 2144
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5336,
+                  "Pss": 5328,
+                  "Anonymous": 2144
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8764,
+                  "Pss": 8756,
+                  "Anonymous": 3272
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8764,
+                  "Pss": 8756,
+                  "Anonymous": 3272
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9188,
+                  "Pss": 9180,
+                  "Anonymous": 3696
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9188,
+                  "Pss": 9180,
+                  "Anonymous": 3696
+                }
+              },
+              "turn_ms": [
+                100.25
+              ],
+              "seed_bytes": 266674,
+              "samples": 1011,
+              "max_gap_ms": 5.36,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8560,
+                  "Pss": 8552,
+                  "Anonymous": 3068
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8560,
+                  "Pss": 8552,
+                  "Anonymous": 3068
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 8988,
+                  "Pss": 8980,
+                  "Anonymous": 3496
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8988,
+                  "Pss": 8980,
+                  "Anonymous": 3496
+                }
+              },
+              "turn_ms": [
+                98.23
+              ],
+              "seed_bytes": 266674,
+              "samples": 1022,
+              "max_gap_ms": 6.78,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5332,
+                  "Pss": 5324,
+                  "Anonymous": 2140
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5332,
+                  "Pss": 5324,
+                  "Anonymous": 2140
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8744,
+                  "Pss": 8736,
+                  "Anonymous": 3252
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8744,
+                  "Pss": 8736,
+                  "Anonymous": 3252
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9128,
+                  "Pss": 9120,
+                  "Anonymous": 3636
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9128,
+                  "Pss": 9120,
+                  "Anonymous": 3636
+                }
+              },
+              "turn_ms": [
+                110.38
+              ],
+              "seed_bytes": 266674,
+              "samples": 1024,
+              "max_gap_ms": 5.33,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5336,
+                  "Pss": 5328,
+                  "Anonymous": 2144
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5336,
+                  "Pss": 5328,
+                  "Anonymous": 2144
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8752,
+                  "Pss": 8744,
+                  "Anonymous": 3260
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8752,
+                  "Pss": 8744,
+                  "Anonymous": 3260
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9140,
+                  "Pss": 9132,
+                  "Anonymous": 3648
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9140,
+                  "Pss": 9132,
+                  "Anonymous": 3648
+                }
+              },
+              "turn_ms": [
+                110.31
+              ],
+              "seed_bytes": 266674,
+              "samples": 1023,
+              "max_gap_ms": 5.32,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5332,
+                  "Pss": 5324,
+                  "Anonymous": 2140
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5332,
+                  "Pss": 5324,
+                  "Anonymous": 2140
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8760,
+                  "Pss": 8752,
+                  "Anonymous": 3268
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8760,
+                  "Pss": 8752,
+                  "Anonymous": 3268
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9148,
+                  "Pss": 9140,
+                  "Anonymous": 3656
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9148,
+                  "Pss": 9140,
+                  "Anonymous": 3656
+                }
+              },
+              "turn_ms": [
+                106.46
+              ],
+              "seed_bytes": 266674,
+              "samples": 1018,
+              "max_gap_ms": 6.32,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8556,
+                  "Pss": 8548,
+                  "Anonymous": 3064
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8556,
+                  "Pss": 8548,
+                  "Anonymous": 3064
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 8984,
+                  "Pss": 8976,
+                  "Anonymous": 3492
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8984,
+                  "Pss": 8976,
+                  "Anonymous": 3492
+                }
+              },
+              "turn_ms": [
+                104.73
+              ],
+              "seed_bytes": 266674,
+              "samples": 1017,
+              "max_gap_ms": 5.18,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5340,
+                  "Pss": 5332,
+                  "Anonymous": 2148
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 8772,
+                  "Pss": 8764,
+                  "Anonymous": 3280
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 8772,
+                  "Pss": 8764,
+                  "Anonymous": 3280
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9196,
+                  "Pss": 9188,
+                  "Anonymous": 3704
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9196,
+                  "Pss": 9188,
+                  "Anonymous": 3704
+                }
+              },
+              "turn_ms": [
+                108.33
+              ],
+              "seed_bytes": 266674,
+              "samples": 1013,
+              "max_gap_ms": 5.93,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": -228,
+              "min": -604,
+              "max": -184
+            }
+          }
+        },
+        "wide": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 5888,
+                  "min": 5884,
+                  "max": 5888
+                },
+                "Pss": {
+                  "median": 5880,
+                  "min": 5876,
+                  "max": 5880
+                },
+                "Anonymous": {
+                  "median": 2696,
+                  "min": 2692,
+                  "max": 2696
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 5888,
+                  "min": 5884,
+                  "max": 5888
+                },
+                "Pss": {
+                  "median": 5880,
+                  "min": 5876,
+                  "max": 5880
+                },
+                "Anonymous": {
+                  "median": 2696,
+                  "min": 2692,
+                  "max": 2696
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9360,
+                  "min": 9304,
+                  "max": 9512
+                },
+                "Pss": {
+                  "median": 9352,
+                  "min": 9296,
+                  "max": 9504
+                },
+                "Anonymous": {
+                  "median": 3868,
+                  "min": 3812,
+                  "max": 4020
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9360,
+                  "min": 9304,
+                  "max": 9512
+                },
+                "Pss": {
+                  "median": 9352,
+                  "min": 9296,
+                  "max": 9504
+                },
+                "Anonymous": {
+                  "median": 3868,
+                  "min": 3812,
+                  "max": 4020
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 9644,
+                  "min": 9536,
+                  "max": 9692
+                },
+                "Pss": {
+                  "median": 9636,
+                  "min": 9528,
+                  "max": 9684
+                },
+                "Anonymous": {
+                  "median": 4152,
+                  "min": 4044,
+                  "max": 4200
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 9644,
+                  "min": 9536,
+                  "max": 9692
+                },
+                "Pss": {
+                  "median": 9636,
+                  "min": 9528,
+                  "max": 9684
+                },
+                "Anonymous": {
+                  "median": 4152,
+                  "min": 4044,
+                  "max": 4200
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 19.47,
+                "min": 18.76,
+                "max": 49.33
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9668,
+                  "Pss": 9660,
+                  "Anonymous": 4176
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9668,
+                  "Pss": 9660,
+                  "Anonymous": 4176
+                }
+              },
+              "turn_ms": [
+                49.33
+              ],
+              "seed_bytes": 23010,
+              "samples": 1009,
+              "max_gap_ms": 5.28,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9512,
+                  "Pss": 9504,
+                  "Anonymous": 4020
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9512,
+                  "Pss": 9504,
+                  "Anonymous": 4020
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9692,
+                  "Pss": 9684,
+                  "Anonymous": 4200
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9692,
+                  "Pss": 9684,
+                  "Anonymous": 4200
+                }
+              },
+              "turn_ms": [
+                19.44
+              ],
+              "seed_bytes": 23010,
+              "samples": 1004,
+              "max_gap_ms": 5.3,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9644,
+                  "Pss": 9636,
+                  "Anonymous": 4152
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9644,
+                  "Pss": 9636,
+                  "Anonymous": 4152
+                }
+              },
+              "turn_ms": [
+                37.39
+              ],
+              "seed_bytes": 23010,
+              "samples": 1008,
+              "max_gap_ms": 5.28,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5888,
+                  "Pss": 5880,
+                  "Anonymous": 2696
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9360,
+                  "Pss": 9352,
+                  "Anonymous": 3868
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9652,
+                  "Pss": 9644,
+                  "Anonymous": 4160
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9652,
+                  "Pss": 9644,
+                  "Anonymous": 4160
+                }
+              },
+              "turn_ms": [
+                30.48
+              ],
+              "seed_bytes": 23010,
+              "samples": 1009,
+              "max_gap_ms": 5.22,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9304,
+                  "Pss": 9296,
+                  "Anonymous": 3812
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9304,
+                  "Pss": 9296,
+                  "Anonymous": 3812
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9600,
+                  "Pss": 9592,
+                  "Anonymous": 4108
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9600,
+                  "Pss": 9592,
+                  "Anonymous": 4108
+                }
+              },
+              "turn_ms": [
+                19.47
+              ],
+              "seed_bytes": 23010,
+              "samples": 1005,
+              "max_gap_ms": 5.27,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3864
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3864
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9536,
+                  "Pss": 9528,
+                  "Anonymous": 4044
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9536,
+                  "Pss": 9528,
+                  "Anonymous": 4044
+                }
+              },
+              "turn_ms": [
+                18.78
+              ],
+              "seed_bytes": 23010,
+              "samples": 1006,
+              "max_gap_ms": 5.79,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5884,
+                  "Pss": 5876,
+                  "Anonymous": 2692
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3864
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9356,
+                  "Pss": 9348,
+                  "Anonymous": 3864
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 9536,
+                  "Pss": 9528,
+                  "Anonymous": 4044
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 9536,
+                  "Pss": 9528,
+                  "Anonymous": 4044
+                }
+              },
+              "turn_ms": [
+                18.76
+              ],
+              "seed_bytes": 23010,
+              "samples": 1005,
+              "max_gap_ms": 7.08,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": -656,
+              "min": -852,
+              "max": -508
+            }
+          }
+        }
+      }
+    },
+    "mixed": {
+      "version": "nib 0.32.4",
+      "sha256": "90d4eea50c984a7e047984a644cf24c29edf37bac8f79fda6ebe316f657802cb",
+      "bytes_on_disk": 3823128,
+      "scenarios": {
+        "short": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 3680,
+                  "min": 3676,
+                  "max": 3684
+                },
+                "Pss": {
+                  "median": 3672,
+                  "min": 3668,
+                  "max": 3676
+                },
+                "Anonymous": {
+                  "median": 1032,
+                  "min": 1028,
+                  "max": 1036
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 3680,
+                  "min": 3676,
+                  "max": 3684
+                },
+                "Pss": {
+                  "median": 3672,
+                  "min": 3668,
+                  "max": 3676
+                },
+                "Anonymous": {
+                  "median": 1032,
+                  "min": 1028,
+                  "max": 1036
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 7288,
+                  "min": 7044,
+                  "max": 7536
+                },
+                "Pss": {
+                  "median": 7280,
+                  "min": 7036,
+                  "max": 7528
+                },
+                "Anonymous": {
+                  "median": 3808,
+                  "min": 3564,
+                  "max": 4056
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 7288,
+                  "min": 7044,
+                  "max": 7536
+                },
+                "Pss": {
+                  "median": 7280,
+                  "min": 7036,
+                  "max": 7528
+                },
+                "Anonymous": {
+                  "median": 3808,
+                  "min": 3564,
+                  "max": 4056
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 10504,
+                  "min": 10300,
+                  "max": 10820
+                },
+                "Pss": {
+                  "median": 7976,
+                  "min": 7772,
+                  "max": 8292
+                },
+                "Anonymous": {
+                  "median": 4504,
+                  "min": 4300,
+                  "max": 4820
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 11792,
+                  "min": 11612,
+                  "max": 11956
+                },
+                "Pss": {
+                  "median": 3446,
+                  "min": 3298,
+                  "max": 3669
+                },
+                "Anonymous": {
+                  "median": 1536,
+                  "min": 1528,
+                  "max": 1588
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 22312,
+                  "min": 22108,
+                  "max": 22640
+                },
+                "Pss": {
+                  "median": 11449,
+                  "min": 11327,
+                  "max": 11738
+                },
+                "Anonymous": {
+                  "median": 6036,
+                  "min": 5836,
+                  "max": 6356
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 14.82,
+                "min": 14.47,
+                "max": 18.64
+              },
+              {
+                "median": 13.44,
+                "min": 11.16,
+                "max": 23.25
+              },
+              {
+                "median": 425.53,
+                "min": 420.82,
+                "max": 433.64
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7288,
+                  "Pss": 7280,
+                  "Anonymous": 3808
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7288,
+                  "Pss": 7280,
+                  "Anonymous": 3808
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10820,
+                  "Pss": 8292,
+                  "Anonymous": 4820
+                },
+                "external": {
+                  "Rss": 11820,
+                  "Pss": 3446,
+                  "Anonymous": 1536
+                },
+                "tree": {
+                  "Rss": 22640,
+                  "Pss": 11738,
+                  "Anonymous": 6356
+                }
+              },
+              "turn_ms": [
+                15.94,
+                16.78,
+                433.64
+              ],
+              "seed_bytes": 0,
+              "samples": 1118,
+              "max_gap_ms": 5.29,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7536,
+                  "Pss": 7528,
+                  "Anonymous": 4056
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7536,
+                  "Pss": 7528,
+                  "Anonymous": 4056
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10680,
+                  "Pss": 8152,
+                  "Anonymous": 4680
+                },
+                "external": {
+                  "Rss": 11792,
+                  "Pss": 3420,
+                  "Anonymous": 1540
+                },
+                "tree": {
+                  "Rss": 22472,
+                  "Pss": 11572,
+                  "Anonymous": 6220
+                }
+              },
+              "turn_ms": [
+                14.61,
+                13.44,
+                425.53
+              ],
+              "seed_bytes": 0,
+              "samples": 1128,
+              "max_gap_ms": 5.18,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3684,
+                  "Pss": 3676,
+                  "Anonymous": 1036
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3684,
+                  "Pss": 3676,
+                  "Anonymous": 1036
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7044,
+                  "Pss": 7036,
+                  "Anonymous": 3564
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7044,
+                  "Pss": 7036,
+                  "Anonymous": 3564
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10404,
+                  "Pss": 7876,
+                  "Anonymous": 4404
+                },
+                "external": {
+                  "Rss": 11728,
+                  "Pss": 3573,
+                  "Anonymous": 1528
+                },
+                "tree": {
+                  "Rss": 22132,
+                  "Pss": 11449,
+                  "Anonymous": 5932
+                }
+              },
+              "turn_ms": [
+                14.82,
+                13.36,
+                420.82
+              ],
+              "seed_bytes": 0,
+              "samples": 1115,
+              "max_gap_ms": 5.18,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3676,
+                  "Pss": 3668,
+                  "Anonymous": 1028
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3676,
+                  "Pss": 3668,
+                  "Anonymous": 1028
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7348,
+                  "Pss": 7340,
+                  "Anonymous": 3868
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7348,
+                  "Pss": 7340,
+                  "Anonymous": 3868
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10504,
+                  "Pss": 7976,
+                  "Anonymous": 4504
+                },
+                "external": {
+                  "Rss": 11884,
+                  "Pss": 3452,
+                  "Anonymous": 1532
+                },
+                "tree": {
+                  "Rss": 22388,
+                  "Pss": 11428,
+                  "Anonymous": 6036
+                }
+              },
+              "turn_ms": [
+                17.55,
+                12.6,
+                426.69
+              ],
+              "seed_bytes": 0,
+              "samples": 1132,
+              "max_gap_ms": 5.27,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7084,
+                  "Pss": 7076,
+                  "Anonymous": 3604
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7084,
+                  "Pss": 7076,
+                  "Anonymous": 3604
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10432,
+                  "Pss": 7904,
+                  "Anonymous": 4432
+                },
+                "external": {
+                  "Rss": 11676,
+                  "Pss": 3423,
+                  "Anonymous": 1548
+                },
+                "tree": {
+                  "Rss": 22108,
+                  "Pss": 11327,
+                  "Anonymous": 5964
+                }
+              },
+              "turn_ms": [
+                14.47,
+                23.25,
+                432.4
+              ],
+              "seed_bytes": 0,
+              "samples": 1105,
+              "max_gap_ms": 5.23,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3684,
+                  "Pss": 3676,
+                  "Anonymous": 1036
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3684,
+                  "Pss": 3676,
+                  "Anonymous": 1036
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7336,
+                  "Pss": 7328,
+                  "Anonymous": 3856
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7336,
+                  "Pss": 7328,
+                  "Anonymous": 3856
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10700,
+                  "Pss": 8172,
+                  "Anonymous": 4700
+                },
+                "external": {
+                  "Rss": 11612,
+                  "Pss": 3298,
+                  "Anonymous": 1528
+                },
+                "tree": {
+                  "Rss": 22312,
+                  "Pss": 11470,
+                  "Anonymous": 6228
+                }
+              },
+              "turn_ms": [
+                18.64,
+                19.45,
+                424.3
+              ],
+              "seed_bytes": 0,
+              "samples": 1135,
+              "max_gap_ms": 5.33,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "nib",
+                "sleep"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 3680,
+                  "Pss": 3672,
+                  "Anonymous": 1032
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7144,
+                  "Pss": 7136,
+                  "Anonymous": 3664
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7144,
+                  "Pss": 7136,
+                  "Anonymous": 3664
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 10300,
+                  "Pss": 7772,
+                  "Anonymous": 4300
+                },
+                "external": {
+                  "Rss": 11956,
+                  "Pss": 3669,
+                  "Anonymous": 1588
+                },
+                "tree": {
+                  "Rss": 22256,
+                  "Pss": 11441,
+                  "Anonymous": 5836
+                }
+              },
+              "turn_ms": [
+                14.75,
+                11.16,
+                422.08
+              ],
+              "seed_bytes": 0,
+              "samples": 1101,
+              "max_gap_ms": 5.35,
+              "max_agents": 2,
+              "peak_processes": 4,
+              "executables": [
+                "bash",
+                "cat",
+                "nib",
+                "sleep"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": -1912,
+              "min": -2280,
+              "max": -1560
+            }
+          }
+        },
+        "resumed": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 4828,
+                  "min": 4824,
+                  "max": 4828
+                },
+                "Pss": {
+                  "median": 4820,
+                  "min": 4816,
+                  "max": 4820
+                },
+                "Anonymous": {
+                  "median": 2244,
+                  "min": 2240,
+                  "max": 2244
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 4828,
+                  "min": 4824,
+                  "max": 4828
+                },
+                "Pss": {
+                  "median": 4820,
+                  "min": 4816,
+                  "max": 4820
+                },
+                "Anonymous": {
+                  "median": 2244,
+                  "min": 2240,
+                  "max": 2244
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 6832,
+                  "min": 6644,
+                  "max": 6892
+                },
+                "Pss": {
+                  "median": 6824,
+                  "min": 6636,
+                  "max": 6884
+                },
+                "Anonymous": {
+                  "median": 3352,
+                  "min": 3164,
+                  "max": 3412
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 6832,
+                  "min": 6644,
+                  "max": 6892
+                },
+                "Pss": {
+                  "median": 6824,
+                  "min": 6636,
+                  "max": 6884
+                },
+                "Anonymous": {
+                  "median": 3352,
+                  "min": 3164,
+                  "max": 3412
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 7268,
+                  "min": 7080,
+                  "max": 7300
+                },
+                "Pss": {
+                  "median": 7260,
+                  "min": 7072,
+                  "max": 7292
+                },
+                "Anonymous": {
+                  "median": 3788,
+                  "min": 3600,
+                  "max": 3820
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 7268,
+                  "min": 7080,
+                  "max": 7300
+                },
+                "Pss": {
+                  "median": 7260,
+                  "min": 7072,
+                  "max": 7292
+                },
+                "Anonymous": {
+                  "median": 3788,
+                  "min": 3600,
+                  "max": 3820
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 115.87,
+                "min": 105.11,
+                "max": 122.14
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6848,
+                  "Pss": 6840,
+                  "Anonymous": 3368
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6848,
+                  "Pss": 6840,
+                  "Anonymous": 3368
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7284,
+                  "Pss": 7276,
+                  "Anonymous": 3804
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7284,
+                  "Pss": 7276,
+                  "Anonymous": 3804
+                }
+              },
+              "turn_ms": [
+                105.11
+              ],
+              "seed_bytes": 266674,
+              "samples": 1024,
+              "max_gap_ms": 5.26,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4824,
+                  "Pss": 4816,
+                  "Anonymous": 2240
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4824,
+                  "Pss": 4816,
+                  "Anonymous": 2240
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6832,
+                  "Pss": 6824,
+                  "Anonymous": 3352
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6832,
+                  "Pss": 6824,
+                  "Anonymous": 3352
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7224,
+                  "Pss": 7216,
+                  "Anonymous": 3744
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7224,
+                  "Pss": 7216,
+                  "Anonymous": 3744
+                }
+              },
+              "turn_ms": [
+                110.2
+              ],
+              "seed_bytes": 266674,
+              "samples": 1024,
+              "max_gap_ms": 5.72,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6644,
+                  "Pss": 6636,
+                  "Anonymous": 3164
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6644,
+                  "Pss": 6636,
+                  "Anonymous": 3164
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7080,
+                  "Pss": 7072,
+                  "Anonymous": 3600
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7080,
+                  "Pss": 7072,
+                  "Anonymous": 3600
+                }
+              },
+              "turn_ms": [
+                110.72
+              ],
+              "seed_bytes": 266674,
+              "samples": 1023,
+              "max_gap_ms": 5.35,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6836,
+                  "Pss": 6828,
+                  "Anonymous": 3356
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6836,
+                  "Pss": 6828,
+                  "Anonymous": 3356
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7268,
+                  "Pss": 7260,
+                  "Anonymous": 3788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7268,
+                  "Pss": 7260,
+                  "Anonymous": 3788
+                }
+              },
+              "turn_ms": [
+                115.87
+              ],
+              "seed_bytes": 266674,
+              "samples": 1025,
+              "max_gap_ms": 5.19,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6832,
+                  "Pss": 6824,
+                  "Anonymous": 3352
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6832,
+                  "Pss": 6824,
+                  "Anonymous": 3352
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7268,
+                  "Pss": 7260,
+                  "Anonymous": 3788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7268,
+                  "Pss": 7260,
+                  "Anonymous": 3788
+                }
+              },
+              "turn_ms": [
+                122.14
+              ],
+              "seed_bytes": 266674,
+              "samples": 1027,
+              "max_gap_ms": 5.26,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4828,
+                  "Pss": 4820,
+                  "Anonymous": 2244
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6892,
+                  "Pss": 6884,
+                  "Anonymous": 3412
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6892,
+                  "Pss": 6884,
+                  "Anonymous": 3412
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7300,
+                  "Pss": 7292,
+                  "Anonymous": 3820
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7300,
+                  "Pss": 7292,
+                  "Anonymous": 3820
+                }
+              },
+              "turn_ms": [
+                117.59
+              ],
+              "seed_bytes": 266674,
+              "samples": 1025,
+              "max_gap_ms": 6.12,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 4824,
+                  "Pss": 4816,
+                  "Anonymous": 2240
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 4824,
+                  "Pss": 4816,
+                  "Anonymous": 2240
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3168
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 6648,
+                  "Pss": 6640,
+                  "Anonymous": 3168
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7080,
+                  "Pss": 7072,
+                  "Anonymous": 3600
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7080,
+                  "Pss": 7072,
+                  "Anonymous": 3600
+                }
+              },
+              "turn_ms": [
+                119.09
+              ],
+              "seed_bytes": 266674,
+              "samples": 1025,
+              "max_gap_ms": 7.08,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": -2312,
+              "min": -2328,
+              "max": -2108
+            }
+          }
+        },
+        "wide": {
+          "summary": {
+            "ready_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 5372,
+                  "min": 5372,
+                  "max": 5380
+                },
+                "Pss": {
+                  "median": 5364,
+                  "min": 5364,
+                  "max": 5372
+                },
+                "Anonymous": {
+                  "median": 2788,
+                  "min": 2788,
+                  "max": 2796
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 5372,
+                  "min": 5372,
+                  "max": 5380
+                },
+                "Pss": {
+                  "median": 5364,
+                  "min": 5364,
+                  "max": 5372
+                },
+                "Anonymous": {
+                  "median": 2788,
+                  "min": 2788,
+                  "max": 2796
+                }
+              }
+            },
+            "post_turn_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 7452,
+                  "min": 7440,
+                  "max": 7600
+                },
+                "Pss": {
+                  "median": 7444,
+                  "min": 7432,
+                  "max": 7592
+                },
+                "Anonymous": {
+                  "median": 3972,
+                  "min": 3960,
+                  "max": 4120
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 7452,
+                  "min": 7440,
+                  "max": 7600
+                },
+                "Pss": {
+                  "median": 7444,
+                  "min": 7432,
+                  "max": 7592
+                },
+                "Anonymous": {
+                  "median": 3972,
+                  "min": 3960,
+                  "max": 4120
+                }
+              }
+            },
+            "sampled_peak_kib": {
+              "agent": {
+                "Rss": {
+                  "median": 7708,
+                  "min": 7516,
+                  "max": 7872
+                },
+                "Pss": {
+                  "median": 7700,
+                  "min": 7508,
+                  "max": 7864
+                },
+                "Anonymous": {
+                  "median": 4228,
+                  "min": 4036,
+                  "max": 4392
+                }
+              },
+              "external": {
+                "Rss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Pss": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                },
+                "Anonymous": {
+                  "median": 0,
+                  "min": 0,
+                  "max": 0
+                }
+              },
+              "tree": {
+                "Rss": {
+                  "median": 7708,
+                  "min": 7516,
+                  "max": 7872
+                },
+                "Pss": {
+                  "median": 7700,
+                  "min": 7508,
+                  "max": 7864
+                },
+                "Anonymous": {
+                  "median": 4228,
+                  "min": 4036,
+                  "max": 4392
+                }
+              }
+            },
+            "turn_ms": [
+              {
+                "median": 40.02,
+                "min": 23.19,
+                "max": 58.92
+              }
+            ]
+          },
+          "trials": [
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5376,
+                  "Pss": 5368,
+                  "Anonymous": 2792
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5376,
+                  "Pss": 5368,
+                  "Anonymous": 2792
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7592,
+                  "Pss": 7584,
+                  "Anonymous": 4112
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7592,
+                  "Pss": 7584,
+                  "Anonymous": 4112
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7672,
+                  "Pss": 7664,
+                  "Anonymous": 4192
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7672,
+                  "Pss": 7664,
+                  "Anonymous": 4192
+                }
+              },
+              "turn_ms": [
+                35.77
+              ],
+              "seed_bytes": 23010,
+              "samples": 1005,
+              "max_gap_ms": 5.31,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5376,
+                  "Pss": 5368,
+                  "Anonymous": 2792
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5376,
+                  "Pss": 5368,
+                  "Anonymous": 2792
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7452,
+                  "Pss": 7444,
+                  "Anonymous": 3972
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7452,
+                  "Pss": 7444,
+                  "Anonymous": 3972
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7516,
+                  "Pss": 7508,
+                  "Anonymous": 4036
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7516,
+                  "Pss": 7508,
+                  "Anonymous": 4036
+                }
+              },
+              "turn_ms": [
+                47.58
+              ],
+              "seed_bytes": 23010,
+              "samples": 1009,
+              "max_gap_ms": 5.23,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7444,
+                  "Pss": 7436,
+                  "Anonymous": 3964
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7444,
+                  "Pss": 7436,
+                  "Anonymous": 3964
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7736,
+                  "Pss": 7728,
+                  "Anonymous": 4256
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7736,
+                  "Pss": 7728,
+                  "Anonymous": 4256
+                }
+              },
+              "turn_ms": [
+                36.54
+              ],
+              "seed_bytes": 23010,
+              "samples": 1007,
+              "max_gap_ms": 5.95,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5380,
+                  "Pss": 5372,
+                  "Anonymous": 2796
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5380,
+                  "Pss": 5372,
+                  "Anonymous": 2796
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7600,
+                  "Pss": 7592,
+                  "Anonymous": 4120
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7600,
+                  "Pss": 7592,
+                  "Anonymous": 4120
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7708,
+                  "Pss": 7700,
+                  "Anonymous": 4228
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7708,
+                  "Pss": 7700,
+                  "Anonymous": 4228
+                }
+              },
+              "turn_ms": [
+                58.92
+              ],
+              "seed_bytes": 23010,
+              "samples": 1009,
+              "max_gap_ms": 11.54,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7588,
+                  "Pss": 7580,
+                  "Anonymous": 4108
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7588,
+                  "Pss": 7580,
+                  "Anonymous": 4108
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7872,
+                  "Pss": 7864,
+                  "Anonymous": 4392
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7872,
+                  "Pss": 7864,
+                  "Anonymous": 4392
+                }
+              },
+              "turn_ms": [
+                40.02
+              ],
+              "seed_bytes": 23010,
+              "samples": 1007,
+              "max_gap_ms": 5.43,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7444,
+                  "Pss": 7436,
+                  "Anonymous": 3964
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7444,
+                  "Pss": 7436,
+                  "Anonymous": 3964
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7668,
+                  "Pss": 7660,
+                  "Anonymous": 4188
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7668,
+                  "Pss": 7660,
+                  "Anonymous": 4188
+                }
+              },
+              "turn_ms": [
+                49.01
+              ],
+              "seed_bytes": 23010,
+              "samples": 1008,
+              "max_gap_ms": 5.23,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            },
+            {
+              "ready_kib": {
+                "agent": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 5372,
+                  "Pss": 5364,
+                  "Anonymous": 2788
+                }
+              },
+              "post_turn_kib": {
+                "agent": {
+                  "Rss": 7440,
+                  "Pss": 7432,
+                  "Anonymous": 3960
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7440,
+                  "Pss": 7432,
+                  "Anonymous": 3960
+                }
+              },
+              "sampled_peak_kib": {
+                "agent": {
+                  "Rss": 7748,
+                  "Pss": 7740,
+                  "Anonymous": 4268
+                },
+                "external": {
+                  "Rss": 0,
+                  "Pss": 0,
+                  "Anonymous": 0
+                },
+                "tree": {
+                  "Rss": 7748,
+                  "Pss": 7740,
+                  "Anonymous": 4268
+                }
+              },
+              "turn_ms": [
+                23.19
+              ],
+              "seed_bytes": 23010,
+              "samples": 1003,
+              "max_gap_ms": 5.48,
+              "max_agents": 1,
+              "peak_processes": 1,
+              "executables": [
+                "nib"
+              ]
+            }
+          ],
+          "comparison": {
+            "reference": "release",
+            "post_agent_pss_delta_kib": {
+              "median": -2568,
+              "min": -2620,
+              "max": -2408
+            }
+          }
+        }
+      }
+    }
+  },
+  "scenarios": {
+    "short": {
+      "cols": 140,
+      "rows": 40,
+      "restored_turns": 0,
+      "tool_turns": 3
+    },
+    "resumed": {
+      "cols": 140,
+      "rows": 40,
+      "restored_turns": 100,
+      "tool_turns": 1
+    },
+    "wide": {
+      "cols": 283,
+      "rows": 73,
+      "restored_turns": 60,
+      "tool_turns": 1
+    }
+  }
+}
