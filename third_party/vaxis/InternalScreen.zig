@@ -1,6 +1,6 @@
 const std = @import("std");
 const assert = std.debug.assert;
-const Style = @import("Cell.zig").Style;
+const Style = @import("StoredStyle.zig").StoredStyle;
 const Cell = @import("Cell.zig");
 const MouseShape = @import("Mouse.zig").Shape;
 const CursorShape = Cell.CursorShape;
@@ -58,7 +58,7 @@ pub const InternalCell = struct {
     scale: Cell.Scale = .{},
 
     pub fn eql(self: *const InternalCell, cell: Cell) bool {
-        return self.eqlParts(cell.char.grapheme, cell.style, cell.default, cell.link);
+        return self.eqlParts(cell.char.grapheme, .from(cell.style), cell.default, cell.link);
     }
 
     pub inline fn eqlPlain(self: *const InternalCell, cell: *const @import("Screen.zig").StoredCell) bool {
@@ -150,7 +150,7 @@ pub fn writeCell(
     } else if (cell.link.uri.len != 0 or cell.link.params.len != 0) {
         const link = self.arena.allocator().create(OwnedLink) catch |err| {
             log.warn("couldn't store hyperlink: {t}", .{err});
-            self.buf[i].style = cell.style;
+            self.buf[i].style = .from(cell.style);
             self.buf[i].default = cell.default;
             return;
         };
@@ -158,7 +158,7 @@ pub fn writeCell(
         link.set(self.arena.allocator(), cell.link);
         self.buf[i].link = link;
     }
-    self.buf[i].style = cell.style;
+    self.buf[i].style = .from(cell.style);
     self.buf[i].default = cell.default;
 }
 
@@ -176,7 +176,7 @@ pub fn readCell(self: *InternalScreen, col: u16, row: u16) ?Cell {
     const cell = &self.buf[i];
     return .{
         .char = .{ .grapheme = cell.char.bytes() },
-        .style = cell.style,
+        .style = cell.style.toStyle(),
         .link = cell.hyperlink(),
         .default = cell.default,
     };

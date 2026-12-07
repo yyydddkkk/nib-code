@@ -1123,7 +1123,7 @@ pub const App = struct {
         app.body = view.drawFrame(win, app.transcript.entries.items, visible_input, &app.scroll, menu, selected, s, &app.status_text);
         if (app.link) |l| if (l.row < app.vx.screen.height) for (l.x0..@min(@as(usize, l.x1) + 1, app.vx.screen.width)) |col| {
             const cell = &app.vx.screen.buf[@as(usize, l.row) * app.vx.screen.width + col];
-            cell.style.ul_style = .single;
+            cell.style.flags.ul_style = @backingInt(vaxis.Cell.Style.Underline.single);
             cell.default = false;
         };
         if (app.selection.active and app.selection.history != null) {

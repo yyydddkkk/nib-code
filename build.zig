@@ -161,6 +161,7 @@ fn patchedVaxis(b: *std.Build, dep: *std.Build.Dependency) *std.Build.Module {
         "src/vxfw/ScrollView.zig",
         "src/vxfw/SplitView.zig",
     }) |path| _ = sources.addCopyFile(dep.path(path), path);
+    _ = sources.addCopyFile(b.path("third_party/vaxis/StoredStyle.zig"), "src/StoredStyle.zig");
     _ = sources.addCopyFile(b.path("third_party/vaxis/Screen.zig"), "src/Screen.zig");
     _ = sources.addCopyFile(b.path("third_party/vaxis/InternalScreen.zig"), "src/InternalScreen.zig");
     const module = dep.module("vaxis");

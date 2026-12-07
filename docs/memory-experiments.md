@@ -689,6 +689,14 @@ Linux x86-64 stripped ReleaseFast musl against `c6f58eb`. An inline-only prototy
 
 Five signed-out idle trials: single 140×40 RSS 4,404 → 4,340 KiB; 10-instance PSS 14,173 → 12,965 KiB; 283×73 RSS 6,220 → 5,872 KiB. The populated-screen scroll/paste probe emitted identical 56,910 terminal bytes (hash `afc634e12cb5`) with RSS 6,716 → 6,272 KiB. Short working-memory savings are small; the occupied wide-screen and multi-instance idle reductions justify the layout change, not a general 512 KiB post-Turn win. Unit tests, TUI mouse, TUI streaming and image E2E passed. Local raw data: `zig-out/inline-grapheme.json`, `zig-out/compact-grapheme.json`, `zig-out/compact-grapheme-repeat.json`, `zig-out/compact-grapheme-idle.json`.
 
+## Pack stored cell style flags (Linux)
+
+Both terminal frame caches store the same three full colors but pack underline and SGR flags into 16 bits. The render comparison uses the packed flags directly; the public Cell representation is unchanged. The round-trip test covers all underline types, every SGR flag, indexed colors and exact RGB values.
+
+Linux x86-64 stripped ReleaseFast musl against `4b2ade5`, two seven-pair batches. Paired five-second PSS deltas were −100/+56 KiB short, −84/−100 resumed and −308/−320 wide. Wide peak RSS medians were 9,916 → 9,540 and 9,860 → 9,540 KiB. Wide render medians shifted 19.92 → 17.98 and 21.21 → 19.07 ms; no general speedup is claimed.
+
+Five signed-out idle trials: single 140×40 RSS 4,344 → 4,260 KiB, anonymous 960 → 876 KiB; ten-instance total PSS 12,958 → 12,114 KiB; 283×73 RSS 5,876 → 5,560 KiB. The populated-screen probe again produced 56,910 identical terminal bytes, RSS 6,272 → 5,960 KiB. Combined with the preceding grapheme layout, occupied wide-screen RSS is 756 KiB lower than the original two-step reference (separate batches). This is a fixed screen-size saving, not a material short-workload post-Turn improvement. Unit tests, TUI mouse, TUI streaming and image E2E passed. Local data: `zig-out/packed-style.json`, `zig-out/packed-style-repeat.json`, `zig-out/packed-style-idle.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

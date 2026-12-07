@@ -30,7 +30,7 @@ cursor_shape: Cell.CursorShape = .default,
 
 pub const StoredCell = struct {
     grapheme: []const u8 = " ",
-    style: Cell.Style = .{},
+    style: @import("StoredStyle.zig").StoredStyle = .{},
     width: u8 = 1,
     scale: Cell.Scale = .{},
     default: bool = false,
@@ -41,7 +41,7 @@ pub const StoredCell = struct {
         return .{
             .grapheme = cell.char.grapheme,
             .width = cell.char.width,
-            .style = cell.style,
+            .style = .from(cell.style),
             .scale = cell.scale,
             .default = cell.default,
             .wrapped = cell.wrapped,
@@ -112,7 +112,7 @@ pub fn readAt(self: *const Screen, i: usize) Cell {
     const extras: Extras = if (cell.has_extras) self.extras.get(i).? else .{};
     return .{
         .char = .{ .grapheme = cell.grapheme, .width = cell.width },
-        .style = cell.style,
+        .style = cell.style.toStyle(),
         .scale = cell.scale,
         .default = cell.default,
         .wrapped = cell.wrapped,
