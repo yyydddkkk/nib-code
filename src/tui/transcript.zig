@@ -376,13 +376,14 @@ pub const Transcript = struct {
 
     pub fn failure(t: *Transcript, gpa: std.mem.Allocator, message: []const u8, reason: @import("../tools/changes.zig").Recovery.Reason) !void {
         t.revision +%= 1;
-        var e: Entry = .{ .kind = .failure, .run = if (reason == .timeout) .warning else .failed };
+        var e: Entry = .{ .kind = .failure, .run = if (reason == .timeout) .warning else .failed, .open = reason == .provider };
         errdefer e.deinit(gpa);
         try e.text.appendSlice(gpa, message);
         const sentence = switch (reason) {
             .timeout => "The request timed out.",
             .limit => "The step limit was reached.",
             .tool => "The Run failed.",
+            .provider => "The provider request failed.",
             else => "The model request failed.",
         };
         try e.label.print(gpa, "{s}", .{sentence});
@@ -1939,6 +1940,18 @@ test "display smoothing keeps complete answers and resets at a new attempt" {
     t.beginAttempt();
     try t.smoothDelta(a, "next", now);
     try std.testing.expectEqualStrings("next", t.entries.items[1].displayText());
+}
+
+test "provider failure shows its diagnostic without opening Details manually" {
+    const a = testing.allocator;
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.failure(a, "Request rejected by provider", .provider);
+    const e = &t.entries.items[0];
+    try testing.expect(e.open);
+    try testing.expectEqualStrings("The provider request failed.", e.label.items);
+    var segs: [max_segments]vaxis.Segment = undefined;
+    try testing.expectEqualStrings("Request rejected by provider", e.segments(&segs)[2].text);
 }
 
 test "latest details entry is the newest Run, background or failure" {
