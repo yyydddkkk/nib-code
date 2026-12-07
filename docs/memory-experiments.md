@@ -606,6 +606,22 @@ Linux x86-64, 4 KiB pages, stripped ReleaseFast musl candidate compared with the
 
 All 42 paired conversation-input hashes matched. The repeat confirms the active peak reduction, not a five-second reduction of at least 512 KiB. In the ordinary full-agent short, resumed and wide workload, paired five-second PSS changes were −16, −220 and 0 KiB; paired median render latency changes were within 3.1 ms. Retain this as a long-stream peak improvement, not a general steady-state reduction. Raw local probe and results are in `zig-out/responses_stream_memory.py`, `zig-out/responses-stream-first.json`, `zig-out/responses-stream.json` and `zig-out/responses-guardrail.json` in the Linux memory worktree.
 
+## Linux release signal stack and size-optimized build
+
+A short-workload `smaps` snapshot after `3e26490` showed approximately 5,552 KiB of read-only/executable image pages and 3,756 KiB of anonymous pages. Zig 0.17 reserves a 256 KiB thread-local alternate signal stack even in ReleaseFast, where its default segfault handler is disabled. Linux builds now omit that unused stack only when the default handler is disabled; Debug and ReleaseSafe retain it. The musl ELF TLS segment shrank from 262,212 to 68 bytes. Not all reserved TLS pages are resident.
+
+Two seven-pair full-agent HTTPS batches against `3e26490` gave paired five-second PSS deltas of −192/−252 KiB for short, −44/−60 for resumed and −240/−60 for wide. This is a small cumulative saving, not a 512 KiB standalone improvement.
+
+On the same source, compare stripped x86-64 Linux musl ReleaseFast and ReleaseSmall builds. No features or limits removed. Two seven-pair batches, PSS and peak RSS in KiB:
+
+| Workload | Five-second PSS, first batch | Paired PSS delta / repeat | Sampled peak RSS, first batch |
+| --- | ---: | ---: | ---: |
+| Short | 9,204 → 7,088 | −2,212 / −2,160 | 13,992 → 10,500 |
+| Resumed | 8,972 → 6,528 | −2,436 / −2,248 | 9,396 → 6,968 |
+| Wide | 10,068 → 7,816 | −2,256 / −2,260 | 10,292 → 8,072 |
+
+Binary bytes: 5,921,936 → 3,522,984. Wide render latency increased from 25.66 to 36.72 ms and from 18.94 to 31.82 ms on repeat; short tool Turns also took a few milliseconds longer. This is a build-mode trade-off, not an equivalent-performance source improvement. Five-trial signed-out idle comparison against the original `3e26490` Fast build: single 140×40 RSS 4,436 → 3,772 KiB; ten-instance total RSS 44,356 → 37,744 KiB but PSS 14,493 → 14,721 KiB. Ten Lite instances likewise regressed in RSS (5,184 → 7,780 KiB). Keep ReleaseFast as the default release setting; the local ReleaseSmall build is useful for exploring the working-memory floor. Debug unit tests and ReleaseSmall Lite, TUI streaming and stream idle E2E passed. Local raw results: `zig-out/signal-stack*.json`, `zig-out/release-small*.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

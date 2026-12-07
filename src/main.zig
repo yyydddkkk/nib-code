@@ -14,6 +14,10 @@ const Event = @import("session.zig").Event;
 
 pub const prompt_footprint = @import("session/prompt_footprint.zig");
 
+pub const std_options: std.Options = .{
+    .signal_stack_size = if (os == .linux and !std.debug.default_enable_segfault_handler) null else (std.Options{}).signal_stack_size,
+};
+
 const MainInit = if (lite_supported) std.process.Init.Minimal else std.process.Init;
 
 pub fn main(init: MainInit) void {
