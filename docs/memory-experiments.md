@@ -656,6 +656,19 @@ Linux x86-64, stripped ReleaseFast musl, against the signal-stack build. A 140×
 
 All 84 paired parsed request hashes matched. This is a 46% sampled active-peak improvement for historical image requests, not a steady-state win. Text-only post-Turn RSS increased by about 0.18 MiB in both batches. The unit fixture also verifies multiple tool images in one group followed by another user image. Local raw data: `zig-out/chat_image_memory.py`, `zig-out/chat-images-first.json`, `zig-out/chat-images.json`.
 
+## Run argument and source-record scratch (Linux)
+
+Run argument parsing and patch reconstruction used the long-lived history arena, while source log writes serialized into that same allocator. Scope the argument parser, source lookup and intermediate patch strings to the Run. Retain only the resolved rerun source and existing history fields; source-record serialization uses the general allocator. Background jobs already copy their execution inputs before launch.
+
+Linux x86-64 stripped ReleaseFast musl, against `ad1ac0f`. Restore a short Session and drive three foreground Runs through a verified loopback HTTPS Responses mock; each long Run has 120 KiB of valid JavaScript comment text containing escaped characters and a small verified console output. The short guardrail has the same work with a single comment line. Two seven-pair batches; RSS in KiB:
+
+| Workload | Five-second RSS, first batch | Paired five-second delta (range) | Repeat paired delta (range) | Paired peak delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Large scripts | 11,872 → 10,768 | −1,328 (−1,676 to −900) | −1,004 (−1,436 to −776) | −1,328 / −1,016 |
+| Short scripts | 8,752 → 8,748 | −64 (−384 to +316) | −96 (−308 to +296) | +88 / −148 |
+
+All 168 paired request hashes matched. The mock checks the Run output on every follow-up and the probe checks committed answers. This reduces retained memory from long scripts without a measurable short-script regression. Debug unit tests, replay, background Run and agent fork E2E passed. Local raw data: `zig-out/run_scratch_memory.py`, `zig-out/run-scratch-first.json`, `zig-out/run-scratch.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
