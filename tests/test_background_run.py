@@ -62,6 +62,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error":{"message":"mock refused request"}}')
             return
+        if case == "stream-failure":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            event = {"type": "error", "code": "cyber_policy", "message": "mock request flagged"}
+            self.wfile.write(("event: error\ndata: " + json.dumps(event) + "\n\n").encode())
+            return
         code = None
         if case.startswith("replace-"):
             mode = case.removeprefix("replace-")
@@ -895,10 +902,31 @@ class BackgroundRunTests(unittest.TestCase):
         terminal = Terminal(self.cwd, self.env)
         try:
             terminal.send("initial\r")
-            terminal.until(b"model connection/request failed")
+            terminal.until(b"The provider request failed.")
+            terminal.until(b"mock refused request")
+            terminal.until(b"provider request failed")
+            self.assertNotIn(b"model connection/request failed", terminal.output)
             terminal.until(b"type continue to resume")
             self.assertIn(b"no recorded edit/write changes", terminal.output)
             self.assertNotIn(b"edited:", terminal.output)
+        finally:
+            terminal.close()
+
+    def test_tui_provider_stream_failure_shows_reason_and_recovers(self):
+        self.use_codex()
+        self.server.case = "stream-failure"
+        self.env["NIB_CODEX_TRANSPORT"] = "sse"
+        terminal = Terminal(self.cwd, self.env)
+        try:
+            terminal.send("initial\r")
+            terminal.until(b"cyber_policy: mock request flagged")
+            terminal.until(b"type continue to resume")
+            self.assertNotIn(b"model connection/request failed", terminal.output)
+            self.assertEqual(len(self.server.requests), 1)
+            self.server.case = "stream-recovered"
+            terminal.send("continue\r")
+            terminal.until(b"done")
+            self.assertEqual(len(self.server.requests), 2)
         finally:
             terminal.close()
 
