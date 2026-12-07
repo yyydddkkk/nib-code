@@ -554,6 +554,25 @@ Same macOS setup as the preceding request experiment, starting with a single see
 
 Direct combined comparison five-second footprint was 7,089 → 6,145 KiB; sampled peak RSS 9,856 → 8,912 KiB. All 126 paired requests matched across the six batches. Paired median submission-to-commit latency shifts stayed within 1 ms. The partial-reasoning change has a small short-thinking benefit and a repeatable larger gain for long thinking streams. It does not alter the full reasoning returned by the provider or the cancellation history policy. These are synthetic Anthropic HTTPS measurements, not a claim of equivalent savings on all protocols.
 
+## Stream Session log writes (not retained)
+
+A candidate serialized each new record directly into an 8 KiB positional file writer instead of allocating a complete encoded line. On the 512 KiB thinking-stream workload above, two seven-pair batches against the partial-reasoning candidate gave paired peak footprint deltas of −96 and +48 KiB, and five-second deltas of −96 and +64 KiB. All 42 paired full-request hashes and committed replies matched. The active samples did not show a repeatable process-memory benefit; the change was discarded rather than introduce a different partial-write path.
+
+## Session discovery scratch
+
+`Log.list`, used by `nib -c` and the resume menu, parsed the first records of every candidate Session into the caller's long-lived arena. Even though it kept only an ID, path, timestamp and short preview, all inspected messages remained allocated. Listing now parses each record in a reusable page-backed arena and copies only the preview into the summary allocator. Record selection, ordering and preview truncation are unchanged.
+
+Same native macOS arm64 setup. The local probe creates 256 older Session logs in the current project, each with a 16 KiB system message and 32 KiB thinking text in the first Turn, plus one newer short Session. Total seed bytes: 12,710,363. Start the full-screen TUI with `-c`, require the latest Session's known answer, and execute three text-only Turns over verified loopback HTTPS. Compare against the preceding partial-reasoning candidate, two seven-pair batches. Values are KiB.
+
+| Metric | Reference → candidate (first batch medians) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Restore-ready footprint | 32,848 → 2,800 | −30,048 | −30,064 |
+| Five-second footprint | 35,393 → 5,601 | −29,728 | −29,920 |
+| Sampled peak footprint after restore | 35,457 → 5,601 | −29,744 | −29,936 |
+| Sampled peak RSS after restore | 38,224 → 8,400 | −29,712 | −29,904 |
+
+All 42 paired full-request hashes matched. Paired median restore-ready latency shifted −1.93 and −0.84 ms (including the terminal capability probe); paired median submission-to-commit shifts were within 0.3 ms. This result concerns discovery among many logs, not explicit-ID resume or a fresh Session. Restore-time peak memory is not measured. The retained discovery overhead no longer scales with all inspected record payloads, but summary storage still scales with the number of matching Sessions. A regression test checks that listing eight large logs retains less than one record's payload in the summary arena.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

@@ -228,6 +228,9 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
     };
     defer dir.close(io);
     var found: std.ArrayList(Summary) = .empty;
+    var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const temporary = scratch.allocator();
     var it = dir.iterate();
     while (try it.next(io)) |entry| {
         if (!std.mem.endsWith(u8, entry.name, ".jsonl") or std.mem.endsWith(u8, entry.name, ".calls.jsonl")) continue;
@@ -238,11 +241,12 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
         var reader = file.reader(io, &buffer);
         var line_no: usize = 0;
         while (line_no < 8) {
-            var line: std.Io.Writer.Allocating = .init(a);
+            defer _ = scratch.reset(.retain_capacity);
+            var line: std.Io.Writer.Allocating = .init(temporary);
             defer line.deinit();
             _ = reader.interface.streamDelimiter(&line.writer, '\n') catch break;
             reader.interface.toss(1);
-            const r = std.json.parseFromSliceLeaky(Record, a, line.written(), .{ .allocate = .alloc_always }) catch {
+            const r = std.json.parseFromSliceLeaky(Record, temporary, line.written(), .{ .allocate = .alloc_always }) catch {
                 if (line_no == 0) break;
                 line_no += 1;
                 continue;
@@ -261,7 +265,7 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
                 .id = try a.dupe(u8, std.fs.path.stem(entry.name)),
                 .path = try std.fs.path.join(a, &.{ directory, entry.name }),
                 .modified_ns = stat.mtime.nanoseconds,
-                .preview = firstLine(user, 60),
+                .preview = try a.dupe(u8, firstLine(user, 60)),
             });
             break;
         }
@@ -343,6 +347,34 @@ test "list finds top-level sessions with messages for a directory, newest first"
     try t.expectEqualStrings("aaaa", all[1].id);
     try t.expectEqualStrings("first question", all[1].preview);
     try t.expectEqualStrings(all[0].path, try latest(t.io, a, dir, "/w"));
+}
+
+test "session listing retains only summaries of large records" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    const first = "first question\n";
+    const user = try std.mem.concat(a, u8, &.{ first, large });
+    const record = try std.fmt.allocPrint(a, "{f}\n{f}\n", .{
+        std.json.fmt(Record{ .cwd = "/w", .messages = &.{.{ .role = "system", .content = large }} }, .{ .emit_null_optional_fields = false }),
+        std.json.fmt(Record{ .from = 1, .messages = &.{.{ .role = "user", .content = user }} }, .{ .emit_null_optional_fields = false }),
+    });
+    for (0..8) |i| {
+        const name = try std.fmt.allocPrint(a, "{d}.jsonl", .{i});
+        try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = record });
+    }
+    var summaries: std.heap.ArenaAllocator = .init(t.allocator);
+    defer summaries.deinit();
+    const found = try list(t.io, summaries.allocator(), dir, "/w");
+    try t.expectEqual(@as(usize, 8), found.len);
+    for (found) |item| try t.expectEqualStrings("first question", item.preview);
+    try t.expect(summaries.queryCapacity() < large.len);
 }
 
 test "commit and replay preserve safe history, compaction and torn tail" {
