@@ -155,11 +155,16 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     const remaining_steps = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
     const failed = !o.ok and !cancel.load(.acquire) and !std.mem.eql(u8, o.text, "Error: run timed out");
     try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
-    const save: ?output_format.Save = if (try s.tools.outputsDir(a)) |dir| .{ .io = s.io, .dir = dir } else null;
     const summary = try output_format.completionSummary(a, o, ran.?.changes);
-    const formatted = try output_format.formatCompletion(a, o, s.cfg.limits.run_output_bytes, save, summary);
-    const referenced = if (failed) try std.fmt.allocPrint(a, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, s.log.steps + 1, timing.run_index }) else formatted;
-    const output = try output_format.stepLimitOutput(a, referenced, remaining_steps);
+    const output = formatted: {
+        var scratch: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);
+        defer scratch.deinit();
+        const temporary = scratch.allocator();
+        const save: ?output_format.Save = if (try s.tools.outputsDir(temporary)) |dir| .{ .io = s.io, .dir = dir } else null;
+        const formatted = try output_format.formatCompletion(temporary, o, s.cfg.limits.run_output_bytes, save, summary);
+        const referenced = if (failed) try std.fmt.allocPrint(temporary, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, s.log.steps + 1, timing.run_index }) else formatted;
+        break :formatted try a.dupe(u8, try output_format.stepLimitOutput(temporary, referenced, remaining_steps));
+    };
     const run_ms = timing.elapsed();
     const tool_summary = try ToolSummary.init(a, timing.entries[0..timing.count], timing.run_index, timing.omitted - before_omitted);
     try tool_summary.annotateViews(a, ran.?.images);
@@ -309,6 +314,33 @@ test "execute emits per-Run actual tool summaries including empty and overflow" 
     }
     try t.expectEqual(@as(usize, 3), observed.starts);
     try t.expectEqual(@as(usize, 3), observed.ends);
+}
+
+test "large saved Run output does not remain in history scratch" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
+    defer client.deinit();
+    const cfg: provider.Config = .{ .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
+    var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
+    defer session.deinit();
+    var cancel: std.atomic.Value(bool) = .init(false);
+    const Quiet = struct {
+        fn emit(_: *anyopaque, _: Event) !void {}
+    };
+    var timing: sandbox.RunTiming = .init(t.io, .now(t.io, .awake));
+    const before = session.history_arena.queryCapacity();
+    const args = try std.json.Stringify.valueAlloc(a, .{ .code = "console.log('start' + 'x'.repeat(1024 * 1024) + 'end')" }, .{});
+    const result = try execute(&session, .{ .id = "run", .function = .{ .name = "run", .arguments = args } }, .{ .ctx = &cancel, .emit = Quiet.emit }, &cancel, &timing);
+    try t.expect(result.ok);
+    try t.expect(std.mem.indexOf(u8, result.output, "[full output:") != null);
+    try t.expect(result.output.len <= cfg.limits.run_output_bytes);
+    try t.expect(session.history_arena.queryCapacity() - before < 512 * 1024);
 }
 
 test "custom Run takes cwd only from its first line and scopes view" {

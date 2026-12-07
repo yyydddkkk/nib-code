@@ -573,6 +573,26 @@ Same native macOS arm64 setup. The local probe creates 256 older Session logs in
 
 All 42 paired full-request hashes matched. Paired median restore-ready latency shifted −1.93 and −0.84 ms (including the terminal capability probe); paired median submission-to-commit shifts were within 0.3 ms. This result concerns discovery among many logs, not explicit-ID resume or a fresh Session. Restore-time peak memory is not measured. The retained discovery overhead no longer scales with all inspected record payloads, but summary storage still scales with the number of matching Sessions. A regression test checks that listing eight large logs retains less than one record's payload in the summary arena.
 
+## Transfer TUI Run result ownership (not retained)
+
+A candidate transferred the event queue's owned foreground Run result into the Transcript rather than copying it into another ArrayList. A seven-pair full-screen Chat Completions HTTPS probe sent three Runs with 60 KiB of console output each and verified complete output in each follow-up request. Paired peak footprint changed by −96 KiB (range −416 to +480), five-second footprint by −192 KiB (−480 to +384). All 42 parsed request hashes matched. The measured saving was insufficient to justify another ownership path, so the prototype was discarded.
+
+## Foreground Run output formatting scratch
+
+Foreground Run result formatting previously used the Session history arena for temporary artifact construction, intermediate display strings and reference suffixes. Arena frees do not reclaim most intermediate allocations. Formatting now uses a scoped arena backed by the history arena's child allocator, copies only the final model-visible output into history, and releases scratch before emitting the Run-end event. Artifact contents, output limit and repair reference are unchanged.
+
+Same macOS arm64 setup. Three foreground Runs each log 1 MiB of deterministic text, with the default 16 KiB model-visible output limit. The full-screen HTTPS probe verifies the head and tail, the exact saved artifact contents, and all six conversation requests after normalizing per-Session artifact paths. Two batches of seven alternating pairs against `a05d960`. Values are KiB.
+
+| Metric | Reference → candidate (first batch medians) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| After first Turn | 11,281 → 10,241 | −1,040 | −864 |
+| After second Turn | 14,129 → 12,081 | −2,080 | −2,080 |
+| Five-second footprint | 15,585 → 12,513 | −2,912 | −2,928 |
+| Sampled peak footprint | 15,697 → 13,393 | −2,304 | −2,464 |
+| Sampled peak RSS | 19,184 → 16,880 | −2,304 | −2,464 |
+
+All 84 paired request hashes matched; paired median submission-to-commit latency shifts stayed within 0.5 ms. The seven-pair short, resumed and wide guardrail workloads had five-second paired footprint shifts of +64, 0 and −16 KiB, and sampled peak shifts of +160, 0 and −16 KiB respectively. Paired median render latency shifts stayed within 0.6 ms. This is primarily a saving for artifact-sized Run output, not ordinary short Turns. A regression test verifies that rendering a 1 MiB console artifact adds less than 512 KiB of retained history arena capacity. The background completion formatter has its own lifetime and was not changed.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
