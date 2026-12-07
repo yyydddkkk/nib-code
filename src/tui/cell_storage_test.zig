@@ -92,3 +92,22 @@ test "compact frames still emit OSC 8 and Kitty placement and diff copied graphe
     try t.expectEqualStrings("", vx.screen_last.readCell(0, 0).?.link.uri);
     try t.expectEqualStrings("", vx.screen_last.readCell(0, 0).?.link.params);
 }
+
+test "previous frame owns short and long graphemes across replacements" {
+    const t = std.testing;
+    var env: std.process.Environ.Map = .init(t.allocator);
+    defer env.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var vx = try vaxis.init(t.io, t.allocator, &env, .{});
+    defer vx.deinit(t.allocator, &out.writer);
+    try vx.resize(t.allocator, &out.writer, .{ .cols = 8, .rows = 2, .x_pixel = 80, .y_pixel = 40 });
+    var glyph = "👩🏽‍💻".*;
+    vx.screen_last.writeCell(0, 0, .{ .char = .{ .grapheme = &glyph } });
+    @memset(&glyph, 'x');
+    try t.expectEqualStrings("👩🏽‍💻", vx.screen_last.readCell(0, 0).?.char.grapheme);
+    for ([_][]const u8{ "👨‍👩‍👧‍👦", "👩🏽‍💻", "👨🏽‍💻", "é", "", "👩🏽‍💻", " " }) |text| {
+        vx.screen_last.writeCell(0, 0, .{ .char = .{ .grapheme = text } });
+        try t.expectEqualStrings(text, vx.screen_last.readCell(0, 0).?.char.grapheme);
+    }
+}

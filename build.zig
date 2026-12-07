@@ -175,8 +175,8 @@ fn patchVaxisRenderer(b: *std.Build, source: []const u8) []const u8 {
     const second = std.mem.lastIndexOf(u8, source, loops).?;
     const diff_loop = source[first..second];
     const compact = replacePinned(b, diff_loop, loops, "const stored = &self.screen.buf[i];", 1);
-    const width = replacePinned(b, compact, "if (cell.char.width != 0) break :blk cell.char.width;", "if (stored.char.width != 0) break :blk stored.char.width;", 1);
-    const glyph = replacePinned(b, width, "gwidth.gwidth(cell.char.grapheme, method)", "gwidth.gwidth(stored.char.grapheme, method)", 1);
+    const width = replacePinned(b, compact, "if (cell.char.width != 0) break :blk cell.char.width;", "if (stored.width != 0) break :blk stored.width;", 1);
+    const glyph = replacePinned(b, width, "gwidth.gwidth(cell.char.grapheme, method)", "gwidth.gwidth(stored.grapheme, method)", 1);
     const wrap = replacePinned(b, glyph, "if (!cell.wrapped)", "if (!stored.wrapped)", 1);
     const skip = replacePinned(b, wrap,
         \\        const last = self.screen_last.buf[i];

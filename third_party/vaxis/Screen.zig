@@ -29,8 +29,9 @@ mouse_shape: Shape = .default,
 cursor_shape: Cell.CursorShape = .default,
 
 pub const StoredCell = struct {
-    char: Cell.Character = .{},
+    grapheme: []const u8 = " ",
     style: Cell.Style = .{},
+    width: u8 = 1,
     scale: Cell.Scale = .{},
     default: bool = false,
     wrapped: bool = false,
@@ -38,7 +39,8 @@ pub const StoredCell = struct {
 
     fn from(cell: Cell, has_extras: bool) StoredCell {
         return .{
-            .char = cell.char,
+            .grapheme = cell.char.grapheme,
+            .width = cell.char.width,
             .style = cell.style,
             .scale = cell.scale,
             .default = cell.default,
@@ -109,7 +111,7 @@ pub fn readAt(self: *const Screen, i: usize) Cell {
     const cell = self.buf[i];
     const extras: Extras = if (cell.has_extras) self.extras.get(i).? else .{};
     return .{
-        .char = cell.char,
+        .char = .{ .grapheme = cell.grapheme, .width = cell.width },
         .style = cell.style,
         .scale = cell.scale,
         .default = cell.default,

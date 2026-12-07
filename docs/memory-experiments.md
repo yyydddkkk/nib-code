@@ -675,6 +675,20 @@ Chat Completions and Anthropic Messages release the encoded request immediately 
 
 Linux x86-64 stripped ReleaseFast musl, against `0abc8c7`. Extend the six-image Chat Completions workload above with 128 reasoning deltas of 498 bytes per reply. The first seven-pair batch holds each reply for 80 ms; the second holds it for 120 ms and records RSS while waiting after the mock has received and parsed the complete request. In the second batch median waiting-phase RSS was 11,248 → 7,064 KiB (paired −4,180 KiB), versus 7,060 → 6,980 KiB for text-only. Overall peak paired changes in the two batches were −264/+468 KiB for images and 0/−68 KiB for text. Five-second paired changes were −104/−16 and −208/−16 KiB. This reduces the memory held during model wait/response, not the peak of request encoding or settled memory. All 84 paired request hashes matched. Unit tests, provider E2E, Codex SSE including credential refresh, and stream idle E2E passed. Local data: `zig-out/upload-lifetime-first.json`, `zig-out/upload-lifetime.json`, `zig-out/upload_lifetime.py`.
 
+## Compact current and previous-frame graphemes (Linux)
+
+The previous-frame cache now stores graphemes up to one pointer width inline; longer graphemes use individually owned allocations, released when replaced. The current screen flattens the borrowed grapheme slice and width into the cell so the width shares existing tail padding. No text or style fields are removed. A regression test exercises long emoji clusters, same/different length replacements, empty cells and ownership.
+
+Linux x86-64 stripped ReleaseFast musl against `c6f58eb`. An inline-only prototype gave paired short/resumed/wide five-second PSS changes of −12/+104/−264 KiB. The combined layout produced the following seven-pair batches (KiB):
+
+| Workload | Five-second PSS, first batch | Paired delta / repeat | Ready RSS, first batch |
+| --- | ---: | ---: | ---: |
+| Short | 9,296 → 9,000 | −316 / −56 | 4,516 → 4,388 |
+| Resumed | 8,968 → 8,840 | −136 / −132 | 5,552 → 5,424 |
+| Wide | 10,120 → 9,668 | −596 / −448 | 6,632 → 6,204 |
+
+Five signed-out idle trials: single 140×40 RSS 4,404 → 4,340 KiB; 10-instance PSS 14,173 → 12,965 KiB; 283×73 RSS 6,220 → 5,872 KiB. The populated-screen scroll/paste probe emitted identical 56,910 terminal bytes (hash `afc634e12cb5`) with RSS 6,716 → 6,272 KiB. Short working-memory savings are small; the occupied wide-screen and multi-instance idle reductions justify the layout change, not a general 512 KiB post-Turn win. Unit tests, TUI mouse, TUI streaming and image E2E passed. Local raw data: `zig-out/inline-grapheme.json`, `zig-out/compact-grapheme.json`, `zig-out/compact-grapheme-repeat.json`, `zig-out/compact-grapheme-idle.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
