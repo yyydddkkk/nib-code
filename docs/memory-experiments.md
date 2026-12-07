@@ -643,6 +643,19 @@ zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSmall -Dqjs-optimize=Rele
 
 Local raw data: `zig-out/mixed-builds.json`, `zig-out/mixed-qjs-fast.json`, `zig-out/build-cpu.json`.
 
+## Chat Completions request image scratch (Linux)
+
+The Chat Completions encoder accumulated all historical wire messages and their image bytes, base64 strings and data URLs before serializing the request. Encode each message into the final writer instead, resetting the temporary arena after every message or contiguous tool-result group. Tool images still appear in one synthetic user message after the group, in the original order.
+
+Linux x86-64, stripped ReleaseFast musl, against the signal-stack build. A 140×40 TUI restores six historical user/assistant pairs with one 512 KiB synthetic PNG-header attachment per user, then sends three text-only Turns to a verified loopback Chat Completions HTTPS mock. The text guardrail restores one pair without images. The probe checks the six encoded attachments on each request, committed answers and complete parsed request hashes. Samples target 5 ms from submission through the committed reply and final five-second settle. Two seven-pair batches; RSS in KiB:
+
+| Workload | Sampled peak, first batch | Paired peak delta (range) | Repeat paired peak delta (range) | Paired five-second delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Image history | 21,028 → 11,276 | −9,752 (−10,568 to −8,356) | −9,356 (−10,060 to −8,120) | +188 / −196 |
+| Text | 7,168 → 7,208 | −12 (−260 to +168) | +160 (−224 to +216) | +188 / +184 |
+
+All 84 paired parsed request hashes matched. This is a 46% sampled active-peak improvement for historical image requests, not a steady-state win. Text-only post-Turn RSS increased by about 0.18 MiB in both batches. The unit fixture also verifies multiple tool images in one group followed by another user image. Local raw data: `zig-out/chat_image_memory.py`, `zig-out/chat-images-first.json`, `zig-out/chat-images.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

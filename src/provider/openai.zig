@@ -245,10 +245,19 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: Config, messages: []
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    var wire: std.ArrayList(WireMessage) = .empty;
+    var body: std.Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
+    const w = &body.writer;
+    const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+    try w.print("{{\"model\":{f},\"messages\":[", .{std.json.fmt(cfg.model, opts)});
+    var sep: []const u8 = "";
     // A tool message cannot carry images; they follow the last tool message of its group.
     var tool_images: std.ArrayList(WirePart) = .empty;
     for (messages, 0..) |m, index| {
+        defer if (tool_images.items.len == 0) {
+            tool_images = .empty;
+            _ = arena.reset(.retain_capacity);
+        };
         var content: ?WireContent = if (m.content) |text| .{ .text = text } else null;
         if (m.images) |images| if (std.mem.eql(u8, m.role, "tool")) {
             const parts = try image.parts(a, io, images, cfg.vision());
@@ -262,19 +271,23 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: Config, messages: []
             try imageParts(a, &list, try image.parts(a, io, images, cfg.vision()));
             content = .{ .parts = list.items };
         };
-        try wire.append(a, .{
+        const wire: WireMessage = .{
             .role = m.role,
             .content = content,
             .tool_calls = m.tool_calls,
             .tool_call_id = m.tool_call_id,
             .reasoning_content = if (m.reasoning) |r| if (r.provider == cfg.provider) r.data else null else null,
-        });
+        };
+        try w.print("{s}{f}", .{ sep, std.json.fmt(wire, opts) });
+        sep = ",";
         const next_is_tool = index + 1 < messages.len and std.mem.eql(u8, messages[index + 1].role, "tool");
         if (tool_images.items.len > 0 and !next_is_tool) {
-            try wire.append(a, .{ .role = "user", .content = .{ .parts = try tool_images.toOwnedSlice(a) }, .tool_calls = null, .tool_call_id = null, .reasoning_content = null });
+            const image_message: WireMessage = .{ .role = "user", .content = .{ .parts = tool_images.items }, .tool_calls = null, .tool_call_id = null, .reasoning_content = null };
+            try w.print(",{f}", .{std.json.fmt(image_message, opts)});
+            tool_images = .empty;
         }
     }
-    const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+    try w.writeByte(']');
     const limit = if (max_tokens) |n| try std.fmt.allocPrint(gpa, ",\"max_tokens\":{d}", .{n}) else try gpa.dupe(u8, "");
     defer gpa.free(limit);
     const tool_field = if (std.mem.eql(u8, tools_json, "[]")) try gpa.dupe(u8, "") else try std.fmt.allocPrint(gpa, ",\"tools\":{s}", .{tools_json});
@@ -294,9 +307,8 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: Config, messages: []
     const format: []const u8 = if (cfg.output_schema != null) ",\"response_format\":{\"type\":\"json_object\"}" else "";
     const cache = if (cfg.prompt_cache_key) |key| try std.fmt.allocPrint(gpa, ",\"prompt_cache_key\":{f}", .{std.json.fmt(key, opts)}) else try gpa.dupe(u8, "");
     defer gpa.free(cache);
-    return std.fmt.allocPrint(gpa,
-        \\{{"model":{f},"messages":{f}{s}{s}{s}{s}{s}{s},"stream":true,"stream_options":{{"include_usage":true}}}}
-    , .{ std.json.fmt(cfg.model, opts), std.json.fmt(wire.items, opts), tool_field, limit, thinking, effort, format, cache });
+    try w.print("{s}{s}{s}{s}{s}{s},\"stream\":true,\"stream_options\":{{\"include_usage\":true}}}}", .{ tool_field, limit, thinking, effort, format, cache });
+    return body.toOwnedSlice();
 }
 
 test "chunk decodes deepseek deltas, tool call fragments and usage" {
@@ -429,11 +441,12 @@ test "Chat Completions images use image_url parts and follow tool results in a u
         .{ .role = "user", .content = "look", .images = &.{shot} },
         .{ .role = "assistant", .content = "", .tool_calls = &calls },
         .{ .role = "tool", .content = "viewed", .tool_call_id = "one", .images = &.{shot} },
-        .{ .role = "tool", .content = "plain", .tool_call_id = "two" },
+        .{ .role = "tool", .content = "plain", .tool_call_id = "two", .images = &.{shot} },
+        .{ .role = "user", .content = "next", .images = &.{shot} },
     };
     const body = try requestBody(a, t.io, .{ .provider = .custom, .custom_provider = "site", .custom_vision = true, .base_url = "", .api_key = "", .model = "m" }, &messages, "[]", null);
     const wire = (try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{})).object.get("messages").?.array.items;
-    try t.expectEqual(@as(usize, 5), wire.len);
+    try t.expectEqual(@as(usize, 6), wire.len);
     const parts = wire[0].object.get("content").?.array.items;
     try t.expectEqualStrings("look", parts[0].object.get("text").?.string);
     try t.expect(std.mem.startsWith(u8, parts[1].object.get("image_url").?.object.get("url").?.string, "data:image/png;base64,iVBOR"));
@@ -443,4 +456,9 @@ test "Chat Completions images use image_url parts and follow tool results in a u
     const follow = wire[4].object.get("content").?.array.items;
     try t.expectEqualStrings("[tool result image: shot.png]", follow[0].object.get("text").?.string);
     try t.expectEqualStrings("image_url", follow[1].object.get("type").?.string);
+    try t.expectEqual(@as(usize, 4), follow.len);
+    try t.expectEqualStrings(follow[1].object.get("image_url").?.object.get("url").?.string, follow[3].object.get("image_url").?.object.get("url").?.string);
+    const next = wire[5].object.get("content").?.array.items;
+    try t.expectEqualStrings("next", next[0].object.get("text").?.string);
+    try t.expectEqualStrings(follow[1].object.get("image_url").?.object.get("url").?.string, next[1].object.get("image_url").?.object.get("url").?.string);
 }
