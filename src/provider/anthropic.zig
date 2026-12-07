@@ -59,7 +59,8 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    var body: std.Io.Writer.Allocating = .init(a);
+    var body: std.Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
     const w = &body.writer;
     const level = effort(cfg);
     const managed = managedEffort(cfg.model) and level != null and !std.mem.eql(u8, level.?, "off");
@@ -82,6 +83,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
     };
     var i: usize = 0;
     while (i < messages.len) : (i += 1) {
+        defer _ = arena.reset(.retain_capacity);
         const m = messages[i];
         if (std.mem.eql(u8, m.role, "system")) continue;
         if (std.mem.eql(u8, m.role, "assistant")) {
@@ -118,6 +120,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
             if (std.mem.eql(u8, m.role, "tool")) {
                 var block_sep: []const u8 = "";
                 while (true) {
+                    defer _ = arena.reset(.retain_capacity);
                     const result = messages[i];
                     try w.print("{s}{{\"type\":\"tool_result\",\"tool_use_id\":{f},\"content\":", .{ block_sep, std.json.fmt(result.tool_call_id orelse return error.InvalidResponse, .{}) });
                     if (result.images) |images| {
@@ -164,7 +167,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
         } else try w.print(",\"thinking\":{{\"type\":\"enabled\",\"budget_tokens\":{d}}}", .{budget});
     }
     try w.writeByte('}');
-    return gpa.dupe(u8, body.written());
+    return body.toOwnedSlice();
 }
 
 pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor) !p.Reply {
@@ -216,6 +219,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
     var parser: sse.Parser = .{};
     defer parser.deinit(gpa);
     var blocks: std.ArrayList(Block) = .empty;
@@ -229,7 +234,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         if (sink.monitor) |m| try m.check();
         const line = try reader.takeDelimiter('\n') orelse break;
         const data = (try parser.feed(gpa, line)) orelse continue;
-        const ev = try std.json.parseFromSliceLeaky(Event, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+        defer _ = scratch.reset(.retain_capacity);
+        const ev = try std.json.parseFromSliceLeaky(Event, scratch.allocator(), data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
         if (std.mem.eql(u8, ev.type, "error")) {
             const kind = if (ev.@"error") |value| value.type else "api_error";
             detail.* = try std.fmt.allocPrint(gpa, "{s}: {s}; the Step was not committed.", .{ cfg.name(), kind });
@@ -246,7 +252,8 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         }
         if (std.mem.eql(u8, ev.type, "content_block_start")) {
             if (ev.index != blocks.items.len or ev.index > 256) return error.InvalidResponse;
-            const value = ev.content_block orelse return error.InvalidResponse;
+            const retained = try std.json.parseFromSliceLeaky(Event, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+            const value = retained.content_block orelse return error.InvalidResponse;
             if (value != .object) return error.InvalidResponse;
             var block: Block = .{ .value = value };
             if (value.object.get("text")) |_| try block.text.appendSlice(a, try string(value, "text"));
@@ -273,7 +280,7 @@ fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             if (ev.index >= blocks.items.len or blocks.items[ev.index].done) return error.InvalidResponse;
             blocks.items[ev.index].done = true;
         } else if (std.mem.eql(u8, ev.type, "message_delta")) {
-            if (ev.delta) |d| reason = d.stop_reason;
+            if (ev.delta) |d| reason = if (d.stop_reason) |value| try a.dupe(u8, value) else null;
         } else if (std.mem.eql(u8, ev.type, "message_stop")) {
             stopped = true;
             break;
@@ -354,6 +361,21 @@ test "Anthropic request caching paired results adaptive effort and signed contin
     try t.expect(!adaptive("claude-opus-5-50"));
 }
 
+test "Anthropic request owns encoded history independently of parse scratch" {
+    const t = std.testing;
+    const cfg: p.Config = .{ .provider = .anthropic, .base_url = "", .api_key = "", .model = "claude-sonnet-4-6", .thinking = false };
+    const messages: []const p.Message = &.{
+        .{ .role = "user", .content = "first" },
+        .{ .role = "assistant", .reasoning = .{ .provider = .anthropic, .data = "[ {\"type\":\"thinking\",\"thinking\":\"a\\u0062\",\"signature\":\"one\"} ]", .includes_output = true, .model = cfg.model } },
+        .{ .role = "user", .content = "next" },
+        .{ .role = "assistant", .reasoning = .{ .provider = .anthropic, .data = "[{\"type\":\"thinking\",\"thinking\":\"cd\",\"signature\":\"two\"}]", .includes_output = true, .model = cfg.model } },
+        .{ .role = "user", .content = "last" },
+    };
+    const body = try requestBody(t.allocator, t.io, cfg, messages, "[]", null);
+    defer t.allocator.free(body);
+    try t.expectEqualStrings("{\"model\":\"claude-sonnet-4-6\",\"max_tokens\":128000,\"stream\":true,\"system\":[],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"ab\",\"signature\":\"one\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"next\"}]},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"cd\",\"signature\":\"two\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"last\",\"cache_control\":{\"type\":\"ephemeral\"}}]}],\"thinking\":{\"type\":\"disabled\"}}", body);
+}
+
 test "Anthropic stream preserves signature deltas and merges cache usage" {
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
@@ -362,7 +384,7 @@ test "Anthropic stream preserves signature deltas and merges cache usage" {
     var reader: std.Io.Reader = .fixed(
         \\data: {"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1,"cache_read_input_tokens":20,"cache_creation_input_tokens":30}}}
         \\
-        \\data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+        \\data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":"","opaque":{"tag":["preserve",17]}}}
         \\
         \\data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"think"}}
         \\
@@ -391,7 +413,7 @@ test "Anthropic stream preserves signature deltas and merges cache usage" {
     const reply = try readStream(a, a, &reader, cfg, .{ .ctx = &cancel, .onDelta = Quiet.delta }, &cancel, &detail);
     try t.expectEqualStrings("hello", reply.text);
     try t.expectEqualDeep(p.Usage{ .prompt_tokens = 62, .completion_tokens = 8, .prompt_cache_hit_tokens = 20, .prompt_cache_write_tokens = 30 }, reply.usage);
-    try t.expect(std.mem.indexOf(u8, reply.reasoning.?.data, "signed") != null);
+    try t.expectEqualStrings("[{\"type\":\"thinking\",\"thinking\":\"think\",\"signature\":\"signed\",\"opaque\":{\"tag\":[\"preserve\",17]}},{\"type\":\"text\",\"text\":\"hello\"}]", reply.reasoning.?.data);
     try t.expect(reply.reasoning.?.includes_output);
 }
 

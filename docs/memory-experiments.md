@@ -517,6 +517,82 @@ Direct comparison of `v0.32.2` (`65c8a64`) with `5edfd03`, not a sum of intermed
 
 Repair sampled peak footprint was 291,649 → 18,513 KiB (paired −273,136, range −273,312 to −272,880). The paired five-second range was −273,408 to −272,960 KiB. The extreme reference growth is specific to repeated lookup on a large log; it does not describe typical 0.32.2 usage. All 182 paired request comparisons matched (42 exact WSS payload hashes, 77 compaction and 63 repair conversation-input hashes). The short probe verified real tool and subagent work. Paired median render latency changes across all seven workloads were within 4.3 ms; repair restore-ready time shifted +1.12 ms. No material improvement is claimed for short working Sessions or idle startup, or for Linux PSS. The main result is that stale history and repeated repair no longer retain entire logs and unrelated Run outputs.
 
+## Anthropic request storage (0.32.3 reference)
+
+Messages encoding built the request in an arena and duplicated the final body into a separately owned allocation. The first candidate uses an independent allocating writer and transfers ownership of its buffer. The second resets encoding scratch after each historical message (and after each result in a grouped tool-result message). Parsed signed blocks, tool arguments and image data are consumed before reset. The encoder still parses and serializes signed history, with identical JSON and cache breakpoints; a byte-exact unit test covers escaped reasoning and signatures across messages.
+
+Native stripped ReleaseFast, Zig 0.17.0, macOS 27 arm64. A full-screen TUI restores a 2,123,951-byte synthetic committed log with 64 retained user/assistant pairs, each with 32 KiB of signed-thinking text, then sends three further text-only Turns over verified loopback HTTPS. Each request must contain all 64 thinking blocks. The probe checks committed answers and hashes the complete parsed request, including signed history and cache controls. Samples are taken while waiting for each committed answer and during the settle intervals; restore-time peaks are not measured. Seven alternating pairs per batch. Figures are KiB of agent physical footprint (not Linux PSS).
+
+| Candidate vs preceding build | Sampled peak, reference → candidate | Paired peak delta | Repeat paired peak delta | Five-second paired delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Single request buffer vs 0.32.3 | 19,297 → 15,409 | −3,920 | −3,536 | −3,856 / −3,520 |
+| Per-message scratch vs single buffer | 15,537 → 12,945 | −2,624 | −2,768 | −2,624 / −2,768 |
+
+The direct comparison of both changes against 0.32.3:
+
+| Workload | Restore-ready footprint | Five-second footprint | Sampled peak footprint | Sampled peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 64 retained Turns | 5,632 → 5,648 | 19,249 → 12,913 | 19,265 → 12,961 | 22,016 → 15,696 |
+| Short (one seed pair, no thinking history) | 2,640 → 2,640 | 5,409 → 5,345 | 5,425 → 5,361 | 8,160 → 8,080 |
+
+Long-history paired peak and five-second deltas were −6,336 KiB (range −7,616 to −3,856) and −6,352 KiB (−7,616 to −3,824). The peak footprint reduction is 32.7%; short-session differences are within noise. The single-buffer short guardrail also showed no material change. All 147 paired full-request hashes across the seven batches matched. Median paired submission-to-commit latency shifts were within 1.5 ms, but the final batch overlapped local test execution and had individual long-history shifts up to +15.6 ms. These are not render latency measurements or evidence of improved tail latency. The savings apply to Anthropic Messages request construction, not Codex or general startup.
+
+## Anthropic response scratch and interruption buffers
+
+Anthropic stream parsing now resets JSON scratch after each event. Only content-block start events are parsed into reply-lifetime storage; stop reasons are copied before resetting scratch. The original block objects, including unknown fields and signed thinking, are retained. Session partial-response capture now accumulates reasoning only for Chat Completions with reasoning enabled, the only protocol that commits partial reasoning on interruption. Text capture and emitted reasoning deltas are unchanged for every protocol.
+
+Same macOS setup as the preceding request experiment, starting with a single seed pair without reasoning. Three Turns each stream 256 (128 KiB) or 1,024 (512 KiB) thinking deltas of 512 bytes plus a signature and a short final answer. The local probe checks every committed thinking block, signature and answer and hashes each subsequent full parsed request. Seven alternating pairs per batch. Values are KiB of agent footprint.
+
+| Candidate vs preceding build | Thinking per Turn | Sampled peak, reference → candidate | Paired peak delta | Five-second paired delta |
+| --- | ---: | ---: | ---: | ---: |
+| Event scratch | 128 KiB | 7,137 → 6,417 | −656 | −656 |
+| Event scratch repeat | 128 KiB | 7,153 → 6,449 | −592 | −512 |
+| Skip unused partial reasoning | 128 KiB | 6,385 → 6,017 | −496 | −496 |
+| Skip unused partial reasoning | 512 KiB | 11,697 → 9,425 | −2,272 | −2,208 |
+| Skip unused partial reasoning repeat | 512 KiB | 11,649 → 9,585 | −2,064 | −2,064 |
+| Both changes vs request-only candidate | 128 KiB | 7,137 → 6,193 | −976 | −912 |
+
+Direct combined comparison five-second footprint was 7,089 → 6,145 KiB; sampled peak RSS 9,856 → 8,912 KiB. All 126 paired requests matched across the six batches. Paired median submission-to-commit latency shifts stayed within 1 ms. The partial-reasoning change has a small short-thinking benefit and a repeatable larger gain for long thinking streams. It does not alter the full reasoning returned by the provider or the cancellation history policy. These are synthetic Anthropic HTTPS measurements, not a claim of equivalent savings on all protocols.
+
+## Stream Session log writes (not retained)
+
+A candidate serialized each new record directly into an 8 KiB positional file writer instead of allocating a complete encoded line. On the 512 KiB thinking-stream workload above, two seven-pair batches against the partial-reasoning candidate gave paired peak footprint deltas of −96 and +48 KiB, and five-second deltas of −96 and +64 KiB. All 42 paired full-request hashes and committed replies matched. The active samples did not show a repeatable process-memory benefit; the change was discarded rather than introduce a different partial-write path.
+
+## Session discovery scratch
+
+`Log.list`, used by `nib -c` and the resume menu, parsed the first records of every candidate Session into the caller's long-lived arena. Even though it kept only an ID, path, timestamp and short preview, all inspected messages remained allocated. Listing now parses each record in a reusable page-backed arena and copies only the preview into the summary allocator. Record selection, ordering and preview truncation are unchanged.
+
+Same native macOS arm64 setup. The local probe creates 256 older Session logs in the current project, each with a 16 KiB system message and 32 KiB thinking text in the first Turn, plus one newer short Session. Total seed bytes: 12,710,363. Start the full-screen TUI with `-c`, require the latest Session's known answer, and execute three text-only Turns over verified loopback HTTPS. Compare against the preceding partial-reasoning candidate, two seven-pair batches. Values are KiB.
+
+| Metric | Reference → candidate (first batch medians) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| Restore-ready footprint | 32,848 → 2,800 | −30,048 | −30,064 |
+| Five-second footprint | 35,393 → 5,601 | −29,728 | −29,920 |
+| Sampled peak footprint after restore | 35,457 → 5,601 | −29,744 | −29,936 |
+| Sampled peak RSS after restore | 38,224 → 8,400 | −29,712 | −29,904 |
+
+All 42 paired full-request hashes matched. Paired median restore-ready latency shifted −1.93 and −0.84 ms (including the terminal capability probe); paired median submission-to-commit shifts were within 0.3 ms. This result concerns discovery among many logs, not explicit-ID resume or a fresh Session. Restore-time peak memory is not measured. The retained discovery overhead no longer scales with all inspected record payloads, but summary storage still scales with the number of matching Sessions. A regression test checks that listing eight large logs retains less than one record's payload in the summary arena.
+
+## Transfer TUI Run result ownership (not retained)
+
+A candidate transferred the event queue's owned foreground Run result into the Transcript rather than copying it into another ArrayList. A seven-pair full-screen Chat Completions HTTPS probe sent three Runs with 60 KiB of console output each and verified complete output in each follow-up request. Paired peak footprint changed by −96 KiB (range −416 to +480), five-second footprint by −192 KiB (−480 to +384). All 42 parsed request hashes matched. The measured saving was insufficient to justify another ownership path, so the prototype was discarded.
+
+## Foreground Run output formatting scratch
+
+Foreground Run result formatting previously used the Session history arena for temporary artifact construction, intermediate display strings and reference suffixes. Arena frees do not reclaim most intermediate allocations. Formatting now uses a scoped arena backed by the history arena's child allocator, copies only the final model-visible output into history, and releases scratch before emitting the Run-end event. Artifact contents, output limit and repair reference are unchanged.
+
+Same macOS arm64 setup. Three foreground Runs each log 1 MiB of deterministic text, with the default 16 KiB model-visible output limit. The full-screen HTTPS probe verifies the head and tail, the exact saved artifact contents, and all six conversation requests after normalizing per-Session artifact paths. Two batches of seven alternating pairs against `a05d960`. Values are KiB.
+
+| Metric | Reference → candidate (first batch medians) | Paired delta | Repeat paired delta |
+| --- | ---: | ---: | ---: |
+| After first Turn | 11,281 → 10,241 | −1,040 | −864 |
+| After second Turn | 14,129 → 12,081 | −2,080 | −2,080 |
+| Five-second footprint | 15,585 → 12,513 | −2,912 | −2,928 |
+| Sampled peak footprint | 15,697 → 13,393 | −2,304 | −2,464 |
+| Sampled peak RSS | 19,184 → 16,880 | −2,304 | −2,464 |
+
+All 84 paired request hashes matched; paired median submission-to-commit latency shifts stayed within 0.5 ms. The seven-pair short, resumed and wide guardrail workloads had five-second paired footprint shifts of +64, 0 and −16 KiB, and sampled peak shifts of +160, 0 and −16 KiB respectively. Paired median render latency shifts stayed within 0.6 ms. This is primarily a saving for artifact-sized Run output, not ordinary short Turns. A regression test verifies that rendering a 1 MiB console artifact adds less than 512 KiB of retained history arena capacity. The background completion formatter has its own lifetime and was not changed.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.
