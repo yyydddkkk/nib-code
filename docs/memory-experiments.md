@@ -669,6 +669,12 @@ Linux x86-64 stripped ReleaseFast musl, against `ad1ac0f`. Restore a short Sessi
 
 All 168 paired request hashes matched. The mock checks the Run output on every follow-up and the probe checks committed answers. This reduces retained memory from long scripts without a measurable short-script regression. Debug unit tests, replay, background Run and agent fork E2E passed. Local raw data: `zig-out/run_scratch_memory.py`, `zig-out/run-scratch-first.json`, `zig-out/run-scratch.json`.
 
+## HTTP upload body lifetime (Linux)
+
+Chat Completions and Anthropic Messages release the encoded request immediately after upload, including the Chat Completions early-response error path. Responses SSE releases it after upload except for Codex, which retains it until a successful response head to preserve the 401 credential-refresh resend. WebSocket continuation is unchanged.
+
+Linux x86-64 stripped ReleaseFast musl, against `0abc8c7`. Extend the six-image Chat Completions workload above with 128 reasoning deltas of 498 bytes per reply. The first seven-pair batch holds each reply for 80 ms; the second holds it for 120 ms and records RSS while waiting after the mock has received and parsed the complete request. In the second batch median waiting-phase RSS was 11,248 → 7,064 KiB (paired −4,180 KiB), versus 7,060 → 6,980 KiB for text-only. Overall peak paired changes in the two batches were −264/+468 KiB for images and 0/−68 KiB for text. Five-second paired changes were −104/−16 and −208/−16 KiB. This reduces the memory held during model wait/response, not the peak of request encoding or settled memory. All 84 paired request hashes matched. Unit tests, provider E2E, Codex SSE including credential refresh, and stream idle E2E passed. Local data: `zig-out/upload-lifetime-first.json`, `zig-out/upload-lifetime.json`, `zig-out/upload_lifetime.py`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

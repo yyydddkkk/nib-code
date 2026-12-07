@@ -171,8 +171,8 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, messages: 
 }
 
 pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor) !p.Reply {
-    const body = try requestBody(gpa, client.io, cfg, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    var body: ?[]u8 = try requestBody(gpa, client.io, cfg, messages, tools_json, max_tokens);
+    defer if (body) |bytes| gpa.free(bytes);
     const url = try std.fmt.allocPrint(gpa, "{s}/v1/messages", .{std.mem.trimEnd(u8, cfg.base_url, "/")});
     defer gpa.free(url);
     const headers = [_]std.http.Header{ .{ .name = "x-api-key", .value = cfg.api_key }, .{ .name = "anthropic-version", .value = "2023-06-01" }, .{ .name = "accept", .value = "text/event-stream" } };
@@ -182,11 +182,13 @@ pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.
         .extra_headers = headers[@as(usize, if (cfg.api_key.len == 0) 1 else 0)..],
     });
     defer req.deinit();
-    req.transfer_encoding = .{ .content_length = body.len };
+    req.transfer_encoding = .{ .content_length = body.?.len };
     var writer = try req.sendBodyUnflushed(&.{});
-    try writer.writer.writeAll(body);
+    try writer.writer.writeAll(body.?);
     try writer.end();
     try req.connection.?.flush();
+    gpa.free(body.?);
+    body = null;
     monitor.attach(req.connection.?);
     defer monitor.detach(req.connection.?);
     var response = try req.receiveHead(&.{});

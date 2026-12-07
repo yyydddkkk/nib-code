@@ -66,8 +66,8 @@ pub fn stream(
     defer gpa.free(url);
     const auth = try std.fmt.allocPrint(gpa, "Bearer {s}", .{cfg.api_key});
     defer gpa.free(auth);
-    const body = try requestBody(gpa, client.io, cfg, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    var body: ?[]u8 = try requestBody(gpa, client.io, cfg, messages, tools_json, max_tokens);
+    defer if (body) |bytes| gpa.free(bytes);
 
     var req = try client.request(.POST, try std.Uri.parse(url), .{
         .redirect_behavior = .not_allowed,
@@ -80,7 +80,9 @@ pub fn stream(
     });
     defer req.deinit();
 
-    const upload_error: ?std.Io.Writer.Error = if (upload(&req, body)) |_| null else |err| err;
+    const upload_error: ?std.Io.Writer.Error = if (upload(&req, body.?)) |_| null else |err| err;
+    gpa.free(body.?);
+    body = null;
     const connection = req.connection.?;
     defer if (upload_error != null) {
         connection.closing = true;

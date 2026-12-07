@@ -220,8 +220,8 @@ fn routingHint(gpa: std.mem.Allocator, model: []const u8, tier: ?[]const u8) ![]
 }
 
 fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor) !p.Reply {
-    const body = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    var body: ?[]u8 = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
+    defer if (body) |bytes| gpa.free(bytes);
     const url = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ std.mem.trimEnd(u8, cfg.base_url, "/"), if (cfg.provider == .codex) "codex/responses" else "responses" });
     defer gpa.free(url);
     var rejected: ?[]u8 = null;
@@ -249,11 +249,15 @@ fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.C
             .extra_headers = codex_headers[0..header_count],
         });
         defer req.deinit();
-        req.transfer_encoding = .{ .content_length = body.len };
+        req.transfer_encoding = .{ .content_length = body.?.len };
         var writer = try req.sendBodyUnflushed(&.{});
-        try writer.writer.writeAll(body);
+        try writer.writer.writeAll(body.?);
         try writer.end();
         try req.connection.?.flush();
+        if (cfg.provider != .codex) {
+            gpa.free(body.?);
+            body = null;
+        }
         monitor.attach(req.connection.?);
         defer monitor.detach(req.connection.?);
         var response = try req.receiveHead(&.{});
@@ -277,6 +281,8 @@ fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.C
             detail.* = try std.fmt.allocPrint(gpa, "Codex request failed (HTTP {d})", .{status});
             return if (status == 429 or status >= 500) error.HttpTransient else error.HttpStatus;
         }
+        if (body) |bytes| gpa.free(bytes);
+        body = null;
         var observed = try body_reader.Reader.init(gpa, reader, monitor, sink);
         defer observed.deinit(gpa);
         return readStream(gpa, out, &observed.reader, sink, cancel, detail);
