@@ -40,7 +40,7 @@ Raw trials: [idle](benchmarks/linux-memory-idle.json), [working](benchmarks/linu
 | --- | ---: | ---: | ---: |
 | nib 0.30.1 (Linux x86-64, static) | 6.9 MB | 4.9 MB | 49.5 MB |
 
-The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The [full-screen memory chart](assets/bench-memory-light.svg) uses this nib measurement and the historical values for the other agents below.
+The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The [full-screen memory chart](assets/bench-memory-light.svg) instead uses the development ReleaseFast ten-instance RSS from the Linux iteration above (43.6 MB), alongside the historical values for the other agents below.
 
 ## Lite startup memory
 
@@ -138,4 +138,4 @@ zig build prompt-footprint | uv run --no-project --with tiktoken==0.14.0 python 
 - Record wall time, API cost, model requests, input tokens, and tasks passed.
 - Measure installed size and idle RSS locally; measure total RSS of 10 instances separately.
 - Fixed prompts count system and tool definitions carried by each request.
-- Source: [benchmarks/data.json](benchmarks/data.json); run `python3 scripts/charts.py` to regenerate eight light/dark SVGs.
+- Source: [benchmarks/data.json](benchmarks/data.json); run `python3 scripts/charts.py` to regenerate the full-screen, Linux memory, prompt and same-model light/dark SVGs. The Linux charts also read the cumulative raw samples linked above.

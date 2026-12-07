@@ -86,6 +86,11 @@ nib runs model-written code with your permissions, like you would. bash refuses 
 
 ## Memory: from idle to real work
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-linux-memory-dark.svg">
+  <img src="docs/assets/bench-linux-memory-light.svg" alt="Full-agent Linux memory in MiB: 0.32.4 release, development Fast, and mixed. Idle RSS 4.33, 4.16, 3.56; working PSS 8.84, 8.91, 7.11." width="880">
+</picture>
+
 | Linux x86-64, MiB | 0.32.4 release | Development Fast | Development mixed |
 | --- | ---: | ---: | ---: |
 | Binary size | 5.64 | 5.65 | 3.65 |
@@ -108,8 +113,16 @@ We measure idle and working Sessions, long history, reconnects and large outputs
 
 [Memory experiments →](docs/memory-experiments.md) · [Full-agent measurement protocol →](docs/full-agent-memory.md)
 
-<details>
-<summary>Historical benchmarks: Lite, prompt footprint, same-model comparison</summary>
+### Ten idle full-screen TUIs
+
+Development Fast uses **43.6 MB** total RSS for ten instances (not Lite). Other agents retain their historical measurements; they were not re-tested. Decimal MB preserves the historical chart's units.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
+  <img src="docs/assets/bench-memory-light.svg" alt="Ten idle full-screen instances: nib development Fast 43.6 MB total RSS; other agents are historical measurements." width="880">
+</picture>
+
+## Historical benchmarks
 
 ### Experimental Lite: ten idle instances
 
@@ -148,7 +161,6 @@ We measure idle and working Sessions, long history, reconnects and large outputs
 
 *Task benchmark: Nov 2026 · gpt-6.1-terra, medium · 20 runs vs Codex CLI 0.166.0 at API prices.*
 
-</details>
 
 ## More
 

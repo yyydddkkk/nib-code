@@ -86,6 +86,11 @@ nib 像你自己一样，以你的权限运行模型写的代码。bash 拒绝�
 
 ## 内存：从空闲到实际工作
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-linux-memory-dark.svg">
+  <img src="docs/assets/bench-linux-memory-light.svg" alt="Linux 全功能 Agent 内存对比（MiB）：正式版 0.32.4、开发版 Fast、混合构建。空闲 RSS 4.33、4.16、3.56；三轮工作后 PSS 8.84、8.91、7.11。" width="880">
+</picture>
+
 | Linux x86-64，MiB | 正式版 0.32.4 | 当前开发版 Fast | 当前开发版混合构建 |
 | --- | ---: | ---: | ---: |
 | 二进制大小 | 5.64 | 5.65 | 3.65 |
@@ -108,8 +113,16 @@ nib 像你自己一样，以你的权限运行模型写的代码。bash 拒绝�
 
 [内存实验记录 →](docs/memory-experiments.md) · [完整 Agent 测量方法 →](docs/full-agent-memory.md)
 
-<details>
-<summary>历史基准：Lite、提示词、同模型对比</summary>
+### 十个空闲全屏 TUI 对比
+
+开发版 Fast 的十实例 RSS 合计 **43.6 MB**（非 Lite）；其他 agent 保留历史测量值，未重新测试。这里使用十进制 MB，以保持历史图表口径。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
+  <img src="docs/assets/bench-memory-light.svg" alt="十个空闲全屏实例 RSS：nib 开发版 Fast 43.6 MB；其他 agent 为历史数据。" width="880">
+</picture>
+
+## 历史基准
 
 ### 实验性 Lite：十个空闲实例
 
@@ -148,7 +161,6 @@ nib 像你自己一样，以你的权限运行模型写的代码。bash 拒绝�
 
 *任务基准：2026 年 11 月 · gpt-6.1-terra、medium · 对比 Codex CLI 0.166.0 共 20 次运行，按 API 价格计费。*
 
-</details>
 
 ## 更多
 
