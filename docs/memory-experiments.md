@@ -537,6 +537,23 @@ The direct comparison of both changes against 0.32.3:
 
 Long-history paired peak and five-second deltas were −6,336 KiB (range −7,616 to −3,856) and −6,352 KiB (−7,616 to −3,824). The peak footprint reduction is 32.7%; short-session differences are within noise. The single-buffer short guardrail also showed no material change. All 147 paired full-request hashes across the seven batches matched. Median paired submission-to-commit latency shifts were within 1.5 ms, but the final batch overlapped local test execution and had individual long-history shifts up to +15.6 ms. These are not render latency measurements or evidence of improved tail latency. The savings apply to Anthropic Messages request construction, not Codex or general startup.
 
+## Anthropic response scratch and interruption buffers
+
+Anthropic stream parsing now resets JSON scratch after each event. Only content-block start events are parsed into reply-lifetime storage; stop reasons are copied before resetting scratch. The original block objects, including unknown fields and signed thinking, are retained. Session partial-response capture now accumulates reasoning only for Chat Completions with reasoning enabled, the only protocol that commits partial reasoning on interruption. Text capture and emitted reasoning deltas are unchanged for every protocol.
+
+Same macOS setup as the preceding request experiment, starting with a single seed pair without reasoning. Three Turns each stream 256 (128 KiB) or 1,024 (512 KiB) thinking deltas of 512 bytes plus a signature and a short final answer. The local probe checks every committed thinking block, signature and answer and hashes each subsequent full parsed request. Seven alternating pairs per batch. Values are KiB of agent footprint.
+
+| Candidate vs preceding build | Thinking per Turn | Sampled peak, reference → candidate | Paired peak delta | Five-second paired delta |
+| --- | ---: | ---: | ---: | ---: |
+| Event scratch | 128 KiB | 7,137 → 6,417 | −656 | −656 |
+| Event scratch repeat | 128 KiB | 7,153 → 6,449 | −592 | −512 |
+| Skip unused partial reasoning | 128 KiB | 6,385 → 6,017 | −496 | −496 |
+| Skip unused partial reasoning | 512 KiB | 11,697 → 9,425 | −2,272 | −2,208 |
+| Skip unused partial reasoning repeat | 512 KiB | 11,649 → 9,585 | −2,064 | −2,064 |
+| Both changes vs request-only candidate | 128 KiB | 7,137 → 6,193 | −976 | −912 |
+
+Direct combined comparison five-second footprint was 7,089 → 6,145 KiB; sampled peak RSS 9,856 → 8,912 KiB. All 126 paired requests matched across the six batches. Paired median submission-to-commit latency shifts stayed within 1 ms. The partial-reasoning change has a small short-thinking benefit and a repeatable larger gain for long thinking streams. It does not alter the full reasoning returned by the provider or the cancellation history policy. These are synthetic Anthropic HTTPS measurements, not a claim of equivalent savings on all protocols.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

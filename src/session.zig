@@ -490,6 +490,18 @@ pub const Session = struct {
         text: std.ArrayList(u8) = .empty,
         reasoning: std.ArrayList(u8) = .empty,
 
+        fn keepsReasoning(cfg: provider.Config) bool {
+            return cfg.protocol() == .chat_completions and cfg.thinking != false;
+        }
+
+        fn capture(p: *Partial, gpa: std.mem.Allocator, cfg: provider.Config, kind: provider.Kind, text: []const u8) !void {
+            if (kind == .text) {
+                try p.text.appendSlice(gpa, text);
+            } else if (keepsReasoning(cfg)) {
+                try p.reasoning.appendSlice(gpa, text);
+            }
+        }
+
         fn clear(p: *Partial) void {
             p.text.clearRetainingCapacity();
             p.reasoning.clearRetainingCapacity();
@@ -508,7 +520,7 @@ pub const Session = struct {
         const marker = if (terminated) "[interrupted: process terminated]" else "[interrupted by user]";
         const text = if (partial.text.items.len == 0) marker else try std.fmt.allocPrint(a, "{s}\n\n{s}", .{ partial.text.items, marker });
         var reasoning: ?provider.Reasoning = null;
-        if (s.cfg.protocol() == .chat_completions and s.cfg.thinking != false) {
+        if (Partial.keepsReasoning(s.cfg)) {
             // DeepSeek thinking mode rejects later requests whose assistant messages lack reasoning_content; other gateways may reject an invented one.
             if (partial.reasoning.items.len > 0) {
                 reasoning = .{ .provider = s.cfg.provider, .data = try a.dupe(u8, partial.reasoning.items) };
@@ -759,7 +771,7 @@ pub const Session = struct {
                 f.mutex.lockUncancelable(f.io);
                 defer f.mutex.unlock(f.io);
                 if (text.len > 0) try f.sink.modelActivity(.data);
-                try (if (kind == .text) &f.partial.text else &f.partial.reasoning).appendSlice(f.gpa, text);
+                try f.partial.capture(f.gpa, f.session.cfg, kind, text);
                 if (!f.buffer_text or kind != .text) try f.sink.emit(f.sink.ctx, .{ .delta = .{ .kind = kind, .text = text } });
             }
             fn onFallback(ctx: *anyopaque, info: @import("provider/codex_ws.zig").Info) !void {
@@ -878,6 +890,32 @@ test "failed Turn leaves replay equal to in-memory safe history" {
         ctx.activities.clearRetainingCapacity();
         try t.expectError(if (canceled) error.Canceled else error.UnsupportedUriScheme, session.compact(.{ .ctx = &ctx, .emit = Quiet.emit, .onModelActivity = Quiet.activity }, &cancel, &detail));
         try t.expectEqualSlices(ModelActivity, &.{ .started, .finished }, ctx.activities.items);
+    }
+}
+
+test "partial reply captures text and only resumable Chat Completions reasoning" {
+    const t = std.testing;
+    const Case = struct { kind: provider.Id, thinking: ?bool = null, keep: bool = false };
+    const cases = [_]Case{
+        .{ .kind = .codex },
+        .{ .kind = .anthropic },
+        .{ .kind = .openai },
+        .{ .kind = .deepseek, .keep = true },
+        .{ .kind = .deepseek, .thinking = false },
+    };
+    for (cases) |case| {
+        const cfg: provider.Config = .{ .base_url = "", .api_key = "", .model = "mock", .provider = case.kind, .thinking = case.thinking };
+        var partial: Session.Partial = .{};
+        defer partial.deinit(t.allocator);
+        try partial.capture(t.allocator, cfg, .reasoning, "first");
+        try partial.capture(t.allocator, cfg, .text, "answer");
+        try partial.capture(t.allocator, cfg, .reasoning, "second");
+        try t.expectEqualStrings("answer", partial.text.items);
+        try t.expectEqualStrings(if (case.keep) "firstsecond" else "", partial.reasoning.items);
+        if (!case.keep) try t.expectEqual(@as(usize, 0), partial.reasoning.capacity);
+        partial.clear();
+        try t.expectEqual(@as(usize, 0), partial.text.items.len);
+        try t.expectEqual(@as(usize, 0), partial.reasoning.items.len);
     }
 }
 
