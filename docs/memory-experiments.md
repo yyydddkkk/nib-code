@@ -593,6 +593,19 @@ Same macOS arm64 setup. Three foreground Runs each log 1 MiB of deterministic te
 
 All 84 paired request hashes matched; paired median submission-to-commit latency shifts stayed within 0.5 ms. The seven-pair short, resumed and wide guardrail workloads had five-second paired footprint shifts of +64, 0 and −16 KiB, and sampled peak shifts of +160, 0 and −16 KiB respectively. Paired median render latency shifts stayed within 0.6 ms. This is primarily a saving for artifact-sized Run output, not ordinary short Turns. A regression test verifies that rendering a 1 MiB console artifact adds less than 512 KiB of retained history arena capacity. The background completion formatter has its own lifetime and was not changed.
 
+## Responses stream event scratch (Linux 0.32.4 reference)
+
+Responses SSE and WebSocket events previously shared a reply-lifetime JSON arena. Transient deltas, metadata and completion events now use reusable scratch; only completed output items are decoded into reply-lifetime storage. The last event type has its own reusable buffer so errors can still identify the preceding event after scratch is reset.
+
+Linux x86-64, 4 KiB pages, stripped ReleaseFast musl candidate compared with the installed 0.32.4 release. Three new text-only Turns in a 140×40 TUI over verified loopback HTTPS, each streaming 1,024 reasoning-summary deltas of 498 bytes followed by the complete reasoning item and a final answer. The probe checks every prior reasoning item in each subsequent request, committed answers and identical conversation-input hashes. Two batches of seven alternating pairs; values in KiB of agent PSS.
+
+| Metric | First batch medians | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak | 12,640 → 11,356 | −1,192 (−1,776 to −76) | −744 (−2,104 to −104) |
+| Five-second post-Turn | 9,884 → 9,368 | −516 (−1,132 to −96) | −256 (−952 to +108) |
+
+All 42 paired conversation-input hashes matched. The repeat confirms the active peak reduction, not a five-second reduction of at least 512 KiB. In the ordinary full-agent short, resumed and wide workload, paired five-second PSS changes were −16, −220 and 0 KiB; paired median render latency changes were within 3.1 ms. Retain this as a long-stream peak improvement, not a general steady-state reduction. Raw local probe and results are in `zig-out/responses_stream_memory.py`, `zig-out/responses-stream-first.json`, `zig-out/responses-stream.json` and `zig-out/responses-guardrail.json` in the Linux memory worktree.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

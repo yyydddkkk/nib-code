@@ -618,6 +618,8 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     var items: std.ArrayList(?std.json.Value) = .empty;
@@ -626,11 +628,13 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     var usage: p.Usage = .{};
     var line: std.Io.Writer.Allocating = .init(gpa);
     defer line.deinit();
-    var event_type: []const u8 = "before_event";
+    var event_type: std.ArrayList(u8) = .empty;
+    defer event_type.deinit(gpa);
+    try event_type.appendSlice(gpa, "before_event");
     var event_index: usize = 0;
     var stage: []const u8 = "parse";
     errdefer if (detail.* == null) {
-        detail.* = std.fmt.allocPrint(gpa, "Codex stream context: stage={s}, event={s}, output_index={d}, items={d}, pending={d}", .{ stage, event_type, event_index, items.items.len, pending }) catch null;
+        detail.* = std.fmt.allocPrint(gpa, "Codex stream context: stage={s}, event={s}, output_index={d}, items={d}, pending={d}", .{ stage, event_type.items, event_index, items.items.len, pending }) catch null;
     };
     while (true) {
         if (cancel.load(.acquire)) return error.Canceled;
@@ -638,10 +642,10 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         stage = "parse";
         const data = if (socket) |ws| ws.message(reader, &line) catch |err| {
             if (sink.codex_state) |state| {
-                state.stale_socket = state.reused and std.mem.eql(u8, event_type, "before_event") and
+                state.stale_socket = state.reused and std.mem.eql(u8, event_type.items, "before_event") and
                     (err == error.WebSocketClosed or err == error.EndOfStream);
             }
-            detail.* = try std.fmt.allocPrint(gpa, "Codex WebSocket read failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type, event_index });
+            detail.* = try std.fmt.allocPrint(gpa, "Codex WebSocket read failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type.items, event_index });
             return err;
         } else data: {
             line.clearRetainingCapacity();
@@ -653,11 +657,13 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             reader.toss(1);
             break :data (try parser.feed(gpa, line.written())) orelse continue;
         };
-        const ev = std.json.parseFromSliceLeaky(ResponseEvent, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| {
-            detail.* = try std.fmt.allocPrint(gpa, "Codex event decode failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type, event_index });
+        defer _ = scratch.reset(.retain_capacity);
+        const ev = std.json.parseFromSliceLeaky(ResponseEvent, scratch.allocator(), data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| {
+            detail.* = try std.fmt.allocPrint(gpa, "Codex event decode failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type.items, event_index });
             return error.InvalidResponse;
         };
-        event_type = ev.type;
+        event_type.clearRetainingCapacity();
+        try event_type.appendSlice(gpa, ev.type);
         event_index = ev.output_index;
         stage = "event";
         if (sink.monitor) |monitor| {
@@ -696,7 +702,9 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             if (ev.output_index > 256) return error.InvalidResponse;
             while (items.items.len <= ev.output_index) try items.append(gpa, null);
             if (items.items[ev.output_index] != null) return error.InvalidResponse;
-            items.items[ev.output_index] = ev.item orelse return error.InvalidResponse;
+            _ = scratch.reset(.free_all);
+            const retained = try std.json.parseFromSliceLeaky(ResponseEvent, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+            items.items[event_index] = retained.item orelse return error.InvalidResponse;
             pending -|= 1;
         } else if (std.mem.eql(u8, ev.type, "response.failed") or std.mem.eql(u8, ev.type, "error") or std.mem.eql(u8, ev.type, "response.incomplete")) {
             return streamFailure(gpa, ev, detail);
@@ -1063,12 +1071,14 @@ test "Codex malformed events report the decoder failure without event contents" 
     const Sink = struct {
         fn delta(_: *anyopaque, _: p.Kind, _: []const u8) !void {}
     };
-    var reader: std.Io.Reader = .fixed("data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":42,\"private\":\"hidden\"}\n\n");
+    var reader: std.Io.Reader = .fixed("data: {\"type\":\"response.created\",\"output_index\":2}\n\n" ++
+        "data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":42,\"private\":\"hidden\"}\n\n");
     var cancel: std.atomic.Value(bool) = .init(false);
     var detail: ?[]u8 = null;
     defer if (detail) |value| t.allocator.free(value);
     try t.expectError(error.InvalidResponse, readStream(t.allocator, t.allocator, &reader, .{ .ctx = &cancel, .onDelta = Sink.delta }, &cancel, &detail));
     try t.expect(std.mem.indexOf(u8, detail.?, "Codex event decode failed: UnexpectedToken") != null);
+    try t.expect(std.mem.indexOf(u8, detail.?, "last event=response.created, output_index=2") != null);
     try t.expect(std.mem.indexOf(u8, detail.?, "hidden") == null);
 }
 
