@@ -622,6 +622,27 @@ On the same source, compare stripped x86-64 Linux musl ReleaseFast and ReleaseSm
 
 Binary bytes: 5,921,936 → 3,522,984. Wide render latency increased from 25.66 to 36.72 ms and from 18.94 to 31.82 ms on repeat; short tool Turns also took a few milliseconds longer. This is a build-mode trade-off, not an equivalent-performance source improvement. Five-trial signed-out idle comparison against the original `3e26490` Fast build: single 140×40 RSS 4,436 → 3,772 KiB; ten-instance total RSS 44,356 → 37,744 KiB but PSS 14,493 → 14,721 KiB. Ten Lite instances likewise regressed in RSS (5,184 → 7,780 KiB). Keep ReleaseFast as the default release setting; the local ReleaseSmall build is useful for exploring the working-memory floor. Debug unit tests and ReleaseSmall Lite, TUI streaming and stream idle E2E passed. Local raw results: `zig-out/signal-stack*.json`, `zig-out/release-small*.json`.
 
+## Mixed optimization (Linux)
+
+The largest remaining short-workload resident mapping is executable code. `-Dqjs-optimize` permits compiling the C QuickJS library independently of the Zig application without changing the default build. Compare stripped x86-64 Linux musl binaries from the signal-stack change, alternating seven trials each in the same full-agent HTTPS workload. PSS and sampled peak RSS medians in KiB:
+
+| App / QuickJS / vaxis | Binary bytes | Short PSS / peak RSS | Resumed PSS | Wide PSS | Wide render ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fast / Fast / Fast | 5,921,936 | 9,280 / 13,988 | 8,968 | 10,064 | 20.16 |
+| Small / Small / Small | 3,522,984 | 7,068 / 10,464 | 6,708 | 7,812 | 29.99 |
+| Small / Fast / Fast | 3,828,920 | 7,260 / 10,512 | 7,056 | 8,160 | 42.75 |
+| Fast / Small / Fast | 5,622,000 | 8,784 / 13,620 | 8,696 | 9,788 | 19.29 |
+
+The vaxis-only override was exploratory and is not retained: it did not recover wide rendering latency. A second seven-pair batch comparing Fast, Small and Small with only QuickJS Fast gave short PSS medians 9,232 / 7,016 / 7,200; resumed 8,980 / 6,728 / 7,056; wide 10,068 / 7,816 / 8,148. The paired Small-with-QuickJS-Fast delta against Fast was −1,984 KiB short, −1,928 resumed and −1,920 wide. Wide render latency was 18.34 / 23.13 / 26.17 ms, respectively.
+
+A separate ten-sample warm CLI JS comparison (same outputs, alternating binaries, includes process startup) gave arithmetic loop medians of 154.26 / 189.24 / 140.63 ms and JSON parse loop medians of 86.53 / 121.95 / 100.88 ms for Fast, Small and Small with QuickJS Fast. The mixed build retains interpreter arithmetic speed in this sample but does not recover all parser or application throughput. Thus it is a local build option, not a replacement default or an equivalent-performance memory win.
+
+```sh
+zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSmall -Dqjs-optimize=ReleaseFast -Dstrip=true
+```
+
+Local raw data: `zig-out/mixed-builds.json`, `zig-out/mixed-qjs-fast.json`, `zig-out/build-cpu.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

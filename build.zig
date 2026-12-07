@@ -3,6 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const qjs_optimize = b.option(std.builtin.OptimizeMode, "qjs-optimize", "Override QuickJS optimization") orelse optimize;
 
     // No quickjs-libc: it would give scripts fs/net/process access.
     const qjs_dep = b.dependency("quickjs", .{});
@@ -11,7 +12,7 @@ pub fn build(b: *std.Build) void {
         .linkage = .static,
         .root_module = b.createModule(.{
             .target = target,
-            .optimize = optimize,
+            .optimize = qjs_optimize,
             .link_libc = true,
         }),
     });
