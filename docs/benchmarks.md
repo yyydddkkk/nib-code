@@ -1,12 +1,46 @@
 # Data
 
-## Current nib resource usage
+## Linux memory iteration
+
+Final cumulative comparison against the installed 0.32.4 release, using the source at `68f0c1b`. Linux x86-64, Zig 0.17.0, 4 KiB pages, stripped static musl builds. The candidate is not a published release. All data below are medians in KiB unless labeled otherwise.
+
+| Measurement | 0.32.4 release | Development ReleaseFast | Development mixed |
+| --- | ---: | ---: | ---: |
+| Binary bytes | 5,918,240 | 5,919,600 | 3,823,128 |
+| Idle 140×40 RSS | 4,432 | 4,260 | 3,644 |
+| Idle anonymous memory | 1,112 | 876 | 996 |
+| Ten idle TUI RSS | 44,304 | 42,584 | 36,404 |
+| Ten idle TUI PSS | 14,418 | 12,114 | 12,573 |
+| Idle 283×73 RSS | 6,248 | 5,556 | 4,940 |
+| Short post-Turn PSS | 9,056 | 9,128 | 7,280 |
+| Short sampled peak agent RSS | 13,816 | 13,812 | 10,504 |
+| Short sampled peak whole-tree RSS | 25,652 | 25,652 | 22,312 |
+| Resumed post-Turn PSS | 8,968 | 8,744 | 6,824 |
+| Wide post-Turn PSS | 10,004 | 9,352 | 7,444 |
+| Ten idle Lite RSS (default link layout) | 5,224 | 5,148 | 8,008 |
+
+Single and ten-instance idle metrics use five alternating trials in clean signed-out PTYs, sampled two seconds after readiness. Working metrics use seven alternating trials and verified loopback HTTPS, running the real UI and tools with deterministic mock replies. The short workload includes shell and concurrent subagent processes; the resumed and wide workloads restore 100 and 60 Turns respectively. PSS apportions shared resident pages; RSS sums can double-count them. Post-Turn values are taken after five seconds, and active peaks are samples at approximately 5 ms, not kernel-recorded maxima. See [full-agent memory](full-agent-memory.md).
+
+The default Fast build reduced idle anonymous memory by 21%, and ten-instance idle PSS by 16%. Short working PSS was essentially unchanged. Mixed uses ReleaseSmall for the Zig application and ReleaseFast for QuickJS; it reduces working memory but increases CPU costs in some paths (wide render median 19.47 → 40.02 ms in this batch). Mixed also has higher ten-instance idle PSS and Lite RSS than Fast. It is an optional build, not a replacement for the default. No feature or limit was removed.
+
+Reproduce with a retained release binary and builds from the measured source:
+
+```sh
+zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseFast -Dstrip=true --prefix zig-out/fast
+zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSmall -Dqjs-optimize=ReleaseFast -Dstrip=true --prefix zig-out/mixed
+python3 scripts/idle_memory.py release=/path/to/nib-0.32.4 fast=zig-out/fast/bin/nib mixed=zig-out/mixed/bin/nib --json-out zig-out/idle.json
+python3 scripts/full_agent_memory.py release=/path/to/nib-0.32.4 fast=zig-out/fast/bin/nib mixed=zig-out/mixed/bin/nib --json-out zig-out/work.json
+```
+
+Raw trials: [idle](benchmarks/linux-memory-idle.json), [working](benchmarks/linux-memory-working.json). See [memory experiments](memory-experiments.md) for independent per-change comparisons, including unsuccessful prototypes. The comparisons have different workloads and baselines; their savings cannot be added together.
+
+## Historical full-screen resource usage
 
 | Release | Installed size | Idle RSS | Total RSS of 10 idle instances |
 | --- | ---: | ---: | ---: |
 | nib 0.30.1 (Linux x86-64, static) | 6.9 MB | 4.9 MB | 49.5 MB |
 
-The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The [full-screen memory chart](assets/bench-memory-light.svg) uses this nib measurement and the historical values for the other agents below.
+The installed size is for the extracted, stripped binary from the checksum-verified release archive. Single-instance and ten-instance idle RSS are medians from five trials each, sampled two seconds after launch with clean, signed-out TUIs in 140×40 PTYs and no model requests. The ten-instance measurement sums each trial's RSS from Linux `/proc/<pid>/smaps_rollup`; shared resident pages can be counted in more than one process. Values use decimal MB. Terminal size matters: the same 0.30.1 binary measured 8.6 MB per idle instance at 283×73. The [full-screen memory chart](assets/bench-memory-light.svg) instead uses the development ReleaseFast ten-instance RSS from the Linux iteration above (43.6 MB), alongside the historical values for the other agents below.
 
 ## Lite startup memory
 
@@ -104,4 +138,4 @@ zig build prompt-footprint | uv run --no-project --with tiktoken==0.14.0 python 
 - Record wall time, API cost, model requests, input tokens, and tasks passed.
 - Measure installed size and idle RSS locally; measure total RSS of 10 instances separately.
 - Fixed prompts count system and tool definitions carried by each request.
-- Source: [benchmarks/data.json](benchmarks/data.json); run `python3 scripts/charts.py` to regenerate eight light/dark SVGs.
+- Source: [benchmarks/data.json](benchmarks/data.json); run `python3 scripts/charts.py` to regenerate the full-screen, Linux memory, prompt and same-model light/dark SVGs. The Linux charts also read the cumulative raw samples linked above.

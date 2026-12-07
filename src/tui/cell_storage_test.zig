@@ -92,3 +92,55 @@ test "compact frames still emit OSC 8 and Kitty placement and diff copied graphe
     try t.expectEqualStrings("", vx.screen_last.readCell(0, 0).?.link.uri);
     try t.expectEqualStrings("", vx.screen_last.readCell(0, 0).?.link.params);
 }
+
+test "previous frame owns short and long graphemes across replacements" {
+    const t = std.testing;
+    var env: std.process.Environ.Map = .init(t.allocator);
+    defer env.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var vx = try vaxis.init(t.io, t.allocator, &env, .{});
+    defer vx.deinit(t.allocator, &out.writer);
+    try vx.resize(t.allocator, &out.writer, .{ .cols = 8, .rows = 2, .x_pixel = 80, .y_pixel = 40 });
+    var glyph = "👩🏽‍💻".*;
+    vx.screen_last.writeCell(0, 0, .{ .char = .{ .grapheme = &glyph } });
+    @memset(&glyph, 'x');
+    try t.expectEqualStrings("👩🏽‍💻", vx.screen_last.readCell(0, 0).?.char.grapheme);
+    for ([_][]const u8{ "👨‍👩‍👧‍👦", "👩🏽‍💻", "👨🏽‍💻", "é", "", "👩🏽‍💻", " " }) |text| {
+        vx.screen_last.writeCell(0, 0, .{ .char = .{ .grapheme = text } });
+        try t.expectEqualStrings(text, vx.screen_last.readCell(0, 0).?.char.grapheme);
+    }
+}
+
+test "compact styles preserve all flags and exact colors in both frames" {
+    const t = std.testing;
+    var env: std.process.Environ.Map = .init(t.allocator);
+    defer env.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    var vx = try vaxis.init(t.io, t.allocator, &env, .{});
+    defer vx.deinit(t.allocator, &out.writer);
+    try vx.resize(t.allocator, &out.writer, .{ .cols = 8, .rows = 2, .x_pixel = 80, .y_pixel = 40 });
+    for (std.enums.values(vaxis.Cell.Style.Underline)) |underline| {
+        const cell: vaxis.Cell = .{ .char = .{ .grapheme = "x" }, .style = .{
+            .fg = .{ .rgb = .{ 255, 127, 3 } },
+            .bg = .{ .index = 255 },
+            .ul = .{ .rgb = .{ 0, 1, 254 } },
+            .ul_style = underline,
+            .bold = true,
+            .dim = true,
+            .italic = true,
+            .blink = true,
+            .reverse = true,
+            .invisible = true,
+            .strikethrough = true,
+        } };
+        vx.screen.writeCell(0, 0, cell);
+        vx.screen_last.writeCell(0, 0, cell);
+        try t.expectEqualDeep(cell.style, vx.screen.readCell(0, 0).?.style);
+        try t.expectEqualDeep(cell.style, vx.screen_last.readCell(0, 0).?.style);
+        try t.expect(vx.screen_last.buf[0].eqlPlain(&vx.screen.buf[0]));
+        vx.screen.buf[0].style.flags.reverse = false;
+        try t.expect(!vx.screen_last.buf[0].eqlPlain(&vx.screen.buf[0]));
+    }
+}

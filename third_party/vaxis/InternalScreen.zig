@@ -1,6 +1,6 @@
 const std = @import("std");
 const assert = std.debug.assert;
-const Style = @import("Cell.zig").Style;
+const Style = @import("StoredStyle.zig").StoredStyle;
 const Cell = @import("Cell.zig");
 const MouseShape = @import("Mouse.zig").Shape;
 const CursorShape = Cell.CursorShape;
@@ -9,8 +9,42 @@ const log = std.log.scoped(.vaxis);
 
 const InternalScreen = @This();
 
+const Grapheme = struct {
+    const inline_size = @sizeOf([*]u8);
+    storage: union { small: [inline_size]u8, large: [*]u8 } = .{ .small = [_]u8{' '} ++ @as([inline_size - 1]u8, @splat(0)) },
+    len: usize = 1,
+
+    fn bytes(g: *const Grapheme) []const u8 {
+        return if (g.len <= inline_size) g.storage.small[0..g.len] else g.storage.large[0..g.len];
+    }
+
+    fn set(g: *Grapheme, alloc: std.mem.Allocator, text: []const u8) !void {
+        if (text.len <= inline_size) {
+            var small: [inline_size]u8 = undefined;
+            @memcpy(small[0..text.len], text);
+            g.deinit(alloc);
+            g.storage = .{ .small = small };
+        } else if (g.len > inline_size) {
+            if (g.len == text.len) {
+                @memcpy(g.storage.large[0..g.len], text);
+            } else {
+                const replacement = try alloc.dupe(u8, text);
+                g.deinit(alloc);
+                g.storage = .{ .large = replacement.ptr };
+            }
+        } else {
+            g.storage = .{ .large = (try alloc.dupe(u8, text)).ptr };
+        }
+        g.len = text.len;
+    }
+
+    fn deinit(g: *Grapheme, alloc: std.mem.Allocator) void {
+        if (g.len > inline_size) alloc.free(g.storage.large[0..g.len]);
+    }
+};
+
 pub const InternalCell = struct {
-    char: std.ArrayList(u8) = .empty,
+    char: Grapheme = .{},
     style: Style = .{},
     link: ?*OwnedLink = null,
     // if we got skipped because of a wide character
@@ -24,17 +58,17 @@ pub const InternalCell = struct {
     scale: Cell.Scale = .{},
 
     pub fn eql(self: *const InternalCell, cell: Cell) bool {
-        return self.eqlParts(cell.char.grapheme, cell.style, cell.default, cell.link);
+        return self.eqlParts(cell.char.grapheme, .from(cell.style), cell.default, cell.link);
     }
 
     pub inline fn eqlPlain(self: *const InternalCell, cell: *const @import("Screen.zig").StoredCell) bool {
-        return self.eqlParts(cell.char.grapheme, cell.style, cell.default, .{});
+        return self.eqlParts(cell.grapheme, cell.style, cell.default, .{});
     }
 
     inline fn eqlParts(self: *const InternalCell, grapheme: []const u8, style: Style, is_default: bool, current_link: Cell.Hyperlink) bool {
         if (self.default and is_default) return true;
         const link = self.hyperlink();
-        return std.mem.eql(u8, self.char.items, grapheme) and
+        return std.mem.eql(u8, self.char.bytes(), grapheme) and
             Style.eql(self.style, style) and
             std.mem.eql(u8, link.uri, current_link.uri) and
             std.mem.eql(u8, link.params, current_link.params);
@@ -78,18 +112,14 @@ pub fn init(gpa: std.mem.Allocator, w: u16, h: u16) !InternalScreen {
         .arena = arena,
         .buf = try arena.allocator().alloc(InternalCell, @as(usize, @intCast(w)) * h),
     };
-    for (screen.buf, 0..) |_, i| {
-        screen.buf[i] = .{
-            .char = try .initCapacity(arena.allocator(), 1),
-        };
-        screen.buf[i].char.appendAssumeCapacity(' ');
-    }
+    @memset(screen.buf, .{});
     screen.width = w;
     screen.height = h;
     return screen;
 }
 
 pub fn deinit(self: *InternalScreen, alloc: std.mem.Allocator) void {
+    for (self.buf) |*cell| cell.char.deinit(alloc);
     self.arena.deinit();
     alloc.destroy(self.arena);
     self.* = undefined;
@@ -112,8 +142,7 @@ pub fn writeCell(
     }
     const i = (@as(usize, @intCast(row)) * self.width) + col;
     assert(i < self.buf.len);
-    self.buf[i].char.clearRetainingCapacity();
-    self.buf[i].char.appendSlice(self.arena.allocator(), cell.char.grapheme) catch |err| {
+    self.buf[i].char.set(self.arena.child_allocator, cell.char.grapheme) catch |err| {
         log.warn("couldn't write grapheme: {t}", .{err});
     };
     if (self.buf[i].link) |link| {
@@ -121,7 +150,7 @@ pub fn writeCell(
     } else if (cell.link.uri.len != 0 or cell.link.params.len != 0) {
         const link = self.arena.allocator().create(OwnedLink) catch |err| {
             log.warn("couldn't store hyperlink: {t}", .{err});
-            self.buf[i].style = cell.style;
+            self.buf[i].style = .from(cell.style);
             self.buf[i].default = cell.default;
             return;
         };
@@ -129,7 +158,7 @@ pub fn writeCell(
         link.set(self.arena.allocator(), cell.link);
         self.buf[i].link = link;
     }
-    self.buf[i].style = cell.style;
+    self.buf[i].style = .from(cell.style);
     self.buf[i].default = cell.default;
 }
 
@@ -144,10 +173,10 @@ pub fn readCell(self: *InternalScreen, col: u16, row: u16) ?Cell {
     }
     const i = (@as(usize, row) * self.width) + col;
     assert(i < self.buf.len);
-    const cell = self.buf[i];
+    const cell = &self.buf[i];
     return .{
-        .char = .{ .grapheme = cell.char.items },
-        .style = cell.style,
+        .char = .{ .grapheme = cell.char.bytes() },
+        .style = cell.style.toStyle(),
         .link = cell.hyperlink(),
         .default = cell.default,
     };

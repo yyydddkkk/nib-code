@@ -593,6 +593,110 @@ Same macOS arm64 setup. Three foreground Runs each log 1 MiB of deterministic te
 
 All 84 paired request hashes matched; paired median submission-to-commit latency shifts stayed within 0.5 ms. The seven-pair short, resumed and wide guardrail workloads had five-second paired footprint shifts of +64, 0 and −16 KiB, and sampled peak shifts of +160, 0 and −16 KiB respectively. Paired median render latency shifts stayed within 0.6 ms. This is primarily a saving for artifact-sized Run output, not ordinary short Turns. A regression test verifies that rendering a 1 MiB console artifact adds less than 512 KiB of retained history arena capacity. The background completion formatter has its own lifetime and was not changed.
 
+## Responses stream event scratch (Linux 0.32.4 reference)
+
+Responses SSE and WebSocket events previously shared a reply-lifetime JSON arena. Transient deltas, metadata and completion events now use reusable scratch; only completed output items are decoded into reply-lifetime storage. The last event type has its own reusable buffer so errors can still identify the preceding event after scratch is reset.
+
+Linux x86-64, 4 KiB pages, stripped ReleaseFast musl candidate compared with the installed 0.32.4 release. Three new text-only Turns in a 140×40 TUI over verified loopback HTTPS, each streaming 1,024 reasoning-summary deltas of 498 bytes followed by the complete reasoning item and a final answer. The probe checks every prior reasoning item in each subsequent request, committed answers and identical conversation-input hashes. Two batches of seven alternating pairs; values in KiB of agent PSS.
+
+| Metric | First batch medians | Paired delta (range) | Repeat paired delta (range) |
+| --- | ---: | ---: | ---: |
+| Sampled peak | 12,640 → 11,356 | −1,192 (−1,776 to −76) | −744 (−2,104 to −104) |
+| Five-second post-Turn | 9,884 → 9,368 | −516 (−1,132 to −96) | −256 (−952 to +108) |
+
+All 42 paired conversation-input hashes matched. The repeat confirms the active peak reduction, not a five-second reduction of at least 512 KiB. In the ordinary full-agent short, resumed and wide workload, paired five-second PSS changes were −16, −220 and 0 KiB; paired median render latency changes were within 3.1 ms. Retain this as a long-stream peak improvement, not a general steady-state reduction. Raw local probe and results are in `zig-out/responses_stream_memory.py`, `zig-out/responses-stream-first.json`, `zig-out/responses-stream.json` and `zig-out/responses-guardrail.json` in the Linux memory worktree.
+
+## Linux release signal stack and size-optimized build
+
+A short-workload `smaps` snapshot after `3e26490` showed approximately 5,552 KiB of read-only/executable image pages and 3,756 KiB of anonymous pages. Zig 0.17 reserves a 256 KiB thread-local alternate signal stack even in ReleaseFast, where its default segfault handler is disabled. Linux builds now omit that unused stack only when the default handler is disabled; Debug and ReleaseSafe retain it. The musl ELF TLS segment shrank from 262,212 to 68 bytes. Not all reserved TLS pages are resident.
+
+Two seven-pair full-agent HTTPS batches against `3e26490` gave paired five-second PSS deltas of −192/−252 KiB for short, −44/−60 for resumed and −240/−60 for wide. This is a small cumulative saving, not a 512 KiB standalone improvement.
+
+On the same source, compare stripped x86-64 Linux musl ReleaseFast and ReleaseSmall builds. No features or limits removed. Two seven-pair batches, PSS and peak RSS in KiB:
+
+| Workload | Five-second PSS, first batch | Paired PSS delta / repeat | Sampled peak RSS, first batch |
+| --- | ---: | ---: | ---: |
+| Short | 9,204 → 7,088 | −2,212 / −2,160 | 13,992 → 10,500 |
+| Resumed | 8,972 → 6,528 | −2,436 / −2,248 | 9,396 → 6,968 |
+| Wide | 10,068 → 7,816 | −2,256 / −2,260 | 10,292 → 8,072 |
+
+Binary bytes: 5,921,936 → 3,522,984. Wide render latency increased from 25.66 to 36.72 ms and from 18.94 to 31.82 ms on repeat; short tool Turns also took a few milliseconds longer. This is a build-mode trade-off, not an equivalent-performance source improvement. Five-trial signed-out idle comparison against the original `3e26490` Fast build: single 140×40 RSS 4,436 → 3,772 KiB; ten-instance total RSS 44,356 → 37,744 KiB but PSS 14,493 → 14,721 KiB. Ten Lite instances likewise regressed in RSS (5,184 → 7,780 KiB). Keep ReleaseFast as the default release setting; the local ReleaseSmall build is useful for exploring the working-memory floor. Debug unit tests and ReleaseSmall Lite, TUI streaming and stream idle E2E passed. Local raw results: `zig-out/signal-stack*.json`, `zig-out/release-small*.json`.
+
+## Mixed optimization (Linux)
+
+The largest remaining short-workload resident mapping is executable code. `-Dqjs-optimize` permits compiling the C QuickJS library independently of the Zig application without changing the default build. Compare stripped x86-64 Linux musl binaries from the signal-stack change, alternating seven trials each in the same full-agent HTTPS workload. PSS and sampled peak RSS medians in KiB:
+
+| App / QuickJS / vaxis | Binary bytes | Short PSS / peak RSS | Resumed PSS | Wide PSS | Wide render ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fast / Fast / Fast | 5,921,936 | 9,280 / 13,988 | 8,968 | 10,064 | 20.16 |
+| Small / Small / Small | 3,522,984 | 7,068 / 10,464 | 6,708 | 7,812 | 29.99 |
+| Small / Fast / Fast | 3,828,920 | 7,260 / 10,512 | 7,056 | 8,160 | 42.75 |
+| Fast / Small / Fast | 5,622,000 | 8,784 / 13,620 | 8,696 | 9,788 | 19.29 |
+
+The vaxis-only override was exploratory and is not retained: it did not recover wide rendering latency. A second seven-pair batch comparing Fast, Small and Small with only QuickJS Fast gave short PSS medians 9,232 / 7,016 / 7,200; resumed 8,980 / 6,728 / 7,056; wide 10,068 / 7,816 / 8,148. The paired Small-with-QuickJS-Fast delta against Fast was −1,984 KiB short, −1,928 resumed and −1,920 wide. Wide render latency was 18.34 / 23.13 / 26.17 ms, respectively.
+
+A separate ten-sample warm CLI JS comparison (same outputs, alternating binaries, includes process startup) gave arithmetic loop medians of 154.26 / 189.24 / 140.63 ms and JSON parse loop medians of 86.53 / 121.95 / 100.88 ms for Fast, Small and Small with QuickJS Fast. The mixed build retains interpreter arithmetic speed in this sample but does not recover all parser or application throughput. Thus it is a local build option, not a replacement default or an equivalent-performance memory win.
+
+```sh
+zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSmall -Dqjs-optimize=ReleaseFast -Dstrip=true
+```
+
+Local raw data: `zig-out/mixed-builds.json`, `zig-out/mixed-qjs-fast.json`, `zig-out/build-cpu.json`.
+
+## Chat Completions request image scratch (Linux)
+
+The Chat Completions encoder accumulated all historical wire messages and their image bytes, base64 strings and data URLs before serializing the request. Encode each message into the final writer instead, resetting the temporary arena after every message or contiguous tool-result group. Tool images still appear in one synthetic user message after the group, in the original order.
+
+Linux x86-64, stripped ReleaseFast musl, against the signal-stack build. A 140×40 TUI restores six historical user/assistant pairs with one 512 KiB synthetic PNG-header attachment per user, then sends three text-only Turns to a verified loopback Chat Completions HTTPS mock. The text guardrail restores one pair without images. The probe checks the six encoded attachments on each request, committed answers and complete parsed request hashes. Samples target 5 ms from submission through the committed reply and final five-second settle. Two seven-pair batches; RSS in KiB:
+
+| Workload | Sampled peak, first batch | Paired peak delta (range) | Repeat paired peak delta (range) | Paired five-second delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Image history | 21,028 → 11,276 | −9,752 (−10,568 to −8,356) | −9,356 (−10,060 to −8,120) | +188 / −196 |
+| Text | 7,168 → 7,208 | −12 (−260 to +168) | +160 (−224 to +216) | +188 / +184 |
+
+All 84 paired parsed request hashes matched. This is a 46% sampled active-peak improvement for historical image requests, not a steady-state win. Text-only post-Turn RSS increased by about 0.18 MiB in both batches. The unit fixture also verifies multiple tool images in one group followed by another user image. Local raw data: `zig-out/chat_image_memory.py`, `zig-out/chat-images-first.json`, `zig-out/chat-images.json`.
+
+## Run argument and source-record scratch (Linux)
+
+Run argument parsing and patch reconstruction used the long-lived history arena, while source log writes serialized into that same allocator. Scope the argument parser, source lookup and intermediate patch strings to the Run. Retain only the resolved rerun source and existing history fields; source-record serialization uses the general allocator. Background jobs already copy their execution inputs before launch.
+
+Linux x86-64 stripped ReleaseFast musl, against `ad1ac0f`. Restore a short Session and drive three foreground Runs through a verified loopback HTTPS Responses mock; each long Run has 120 KiB of valid JavaScript comment text containing escaped characters and a small verified console output. The short guardrail has the same work with a single comment line. Two seven-pair batches; RSS in KiB:
+
+| Workload | Five-second RSS, first batch | Paired five-second delta (range) | Repeat paired delta (range) | Paired peak delta / repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Large scripts | 11,872 → 10,768 | −1,328 (−1,676 to −900) | −1,004 (−1,436 to −776) | −1,328 / −1,016 |
+| Short scripts | 8,752 → 8,748 | −64 (−384 to +316) | −96 (−308 to +296) | +88 / −148 |
+
+All 168 paired request hashes matched. The mock checks the Run output on every follow-up and the probe checks committed answers. This reduces retained memory from long scripts without a measurable short-script regression. Debug unit tests, replay, background Run and agent fork E2E passed. Local raw data: `zig-out/run_scratch_memory.py`, `zig-out/run-scratch-first.json`, `zig-out/run-scratch.json`.
+
+## HTTP upload body lifetime (Linux)
+
+Chat Completions and Anthropic Messages release the encoded request immediately after upload, including the Chat Completions early-response error path. Responses SSE releases it after upload except for Codex, which retains it until a successful response head to preserve the 401 credential-refresh resend. WebSocket continuation is unchanged.
+
+Linux x86-64 stripped ReleaseFast musl, against `0abc8c7`. Extend the six-image Chat Completions workload above with 128 reasoning deltas of 498 bytes per reply. The first seven-pair batch holds each reply for 80 ms; the second holds it for 120 ms and records RSS while waiting after the mock has received and parsed the complete request. In the second batch median waiting-phase RSS was 11,248 → 7,064 KiB (paired −4,180 KiB), versus 7,060 → 6,980 KiB for text-only. Overall peak paired changes in the two batches were −264/+468 KiB for images and 0/−68 KiB for text. Five-second paired changes were −104/−16 and −208/−16 KiB. This reduces the memory held during model wait/response, not the peak of request encoding or settled memory. All 84 paired request hashes matched. Unit tests, provider E2E, Codex SSE including credential refresh, and stream idle E2E passed. Local data: `zig-out/upload-lifetime-first.json`, `zig-out/upload-lifetime.json`, `zig-out/upload_lifetime.py`.
+
+## Compact current and previous-frame graphemes (Linux)
+
+The previous-frame cache now stores graphemes up to one pointer width inline; longer graphemes use individually owned allocations, released when replaced. The current screen flattens the borrowed grapheme slice and width into the cell so the width shares existing tail padding. No text or style fields are removed. A regression test exercises long emoji clusters, same/different length replacements, empty cells and ownership.
+
+Linux x86-64 stripped ReleaseFast musl against `c6f58eb`. An inline-only prototype gave paired short/resumed/wide five-second PSS changes of −12/+104/−264 KiB. The combined layout produced the following seven-pair batches (KiB):
+
+| Workload | Five-second PSS, first batch | Paired delta / repeat | Ready RSS, first batch |
+| --- | ---: | ---: | ---: |
+| Short | 9,296 → 9,000 | −316 / −56 | 4,516 → 4,388 |
+| Resumed | 8,968 → 8,840 | −136 / −132 | 5,552 → 5,424 |
+| Wide | 10,120 → 9,668 | −596 / −448 | 6,632 → 6,204 |
+
+Five signed-out idle trials: single 140×40 RSS 4,404 → 4,340 KiB; 10-instance PSS 14,173 → 12,965 KiB; 283×73 RSS 6,220 → 5,872 KiB. The populated-screen scroll/paste probe emitted identical 56,910 terminal bytes (hash `afc634e12cb5`) with RSS 6,716 → 6,272 KiB. Short working-memory savings are small; the occupied wide-screen and multi-instance idle reductions justify the layout change, not a general 512 KiB post-Turn win. Unit tests, TUI mouse, TUI streaming and image E2E passed. Local raw data: `zig-out/inline-grapheme.json`, `zig-out/compact-grapheme.json`, `zig-out/compact-grapheme-repeat.json`, `zig-out/compact-grapheme-idle.json`.
+
+## Pack stored cell style flags (Linux)
+
+Both terminal frame caches store the same three full colors but pack underline and SGR flags into 16 bits. The render comparison uses the packed flags directly; the public Cell representation is unchanged. The round-trip test covers all underline types, every SGR flag, indexed colors and exact RGB values.
+
+Linux x86-64 stripped ReleaseFast musl against `4b2ade5`, two seven-pair batches. Paired five-second PSS deltas were −100/+56 KiB short, −84/−100 resumed and −308/−320 wide. Wide peak RSS medians were 9,916 → 9,540 and 9,860 → 9,540 KiB. Wide render medians shifted 19.92 → 17.98 and 21.21 → 19.07 ms; no general speedup is claimed.
+
+Five signed-out idle trials: single 140×40 RSS 4,344 → 4,260 KiB, anonymous 960 → 876 KiB; ten-instance total PSS 12,958 → 12,114 KiB; 283×73 RSS 5,876 → 5,560 KiB. The populated-screen probe again produced 56,910 identical terminal bytes, RSS 6,272 → 5,960 KiB. Combined with the preceding grapheme layout, occupied wide-screen RSS is 756 KiB lower than the original two-step reference (separate batches). This is a fixed screen-size saving, not a material short-workload post-Turn improvement. Unit tests, TUI mouse, TUI streaming and image E2E passed. Local data: `zig-out/packed-style.json`, `zig-out/packed-style-repeat.json`, `zig-out/packed-style-idle.json`.
+
 ## Open leads
 
 1. Measure sustained compaction with background Runs that borrow history, and reclaim when the last borrower is finished rather than waiting for another compaction. Attribute remaining steady-state memory after compaction (especially allocator retention outside the history arena) and measure active peaks separately.

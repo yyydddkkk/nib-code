@@ -175,7 +175,7 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
         }
         if (chosen) for (0..row.width) |col| {
             const cell = &win.screen.buf[@as(usize, menu_y) * win.screen.width + col + 2];
-            if (s.hover_bg == .default) cell.style.reverse = true else cell.style.bg = s.hover_bg;
+            if (s.hover_bg == .default) cell.style.flags.reverse = true else cell.style.bg = s.hover_bg;
             cell.default = false;
         };
         menu_y += 1;

@@ -1,0 +1,578 @@
+{
+  "host": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+  "units": "KiB",
+  "trials": 5,
+  "settle_s": 2,
+  "binaries": {
+    "release": {
+      "bytes": 5918240,
+      "sha256": "8c1fbbecc9cb0fa4c8b1ec0c40b1e7caf8551f7e9741674eb5526aa3977b6a54",
+      "scenarios": {
+        "tui-140x40": {
+          "trials": [
+            {
+              "Rss": 4428,
+              "Pss": 4420,
+              "Anonymous": 1108
+            },
+            {
+              "Rss": 4428,
+              "Pss": 4420,
+              "Anonymous": 1108
+            },
+            {
+              "Rss": 4432,
+              "Pss": 4424,
+              "Anonymous": 1112
+            },
+            {
+              "Rss": 4432,
+              "Pss": 4424,
+              "Anonymous": 1112
+            },
+            {
+              "Rss": 4432,
+              "Pss": 4424,
+              "Anonymous": 1112
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 4432,
+              "min": 4428,
+              "max": 4432
+            },
+            "Pss": {
+              "median": 4424,
+              "min": 4420,
+              "max": 4424
+            },
+            "Anonymous": {
+              "median": 1112,
+              "min": 1108,
+              "max": 1112
+            }
+          }
+        },
+        "tui-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 44308,
+              "Pss": 14418,
+              "Anonymous": 11108
+            },
+            {
+              "Rss": 44168,
+              "Pss": 14424,
+              "Anonymous": 11104
+            },
+            {
+              "Rss": 44304,
+              "Pss": 14417,
+              "Anonymous": 11108
+            },
+            {
+              "Rss": 44320,
+              "Pss": 14440,
+              "Anonymous": 11116
+            },
+            {
+              "Rss": 44260,
+              "Pss": 14414,
+              "Anonymous": 11108
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 44304,
+              "min": 44168,
+              "max": 44320
+            },
+            "Pss": {
+              "median": 14418,
+              "min": 14414,
+              "max": 14440
+            },
+            "Anonymous": {
+              "median": 11108,
+              "min": 11104,
+              "max": 11116
+            }
+          }
+        },
+        "tui-283x73": {
+          "trials": [
+            {
+              "Rss": 6248,
+              "Pss": 6240,
+              "Anonymous": 2928
+            },
+            {
+              "Rss": 6244,
+              "Pss": 6236,
+              "Anonymous": 2924
+            },
+            {
+              "Rss": 6248,
+              "Pss": 6240,
+              "Anonymous": 2928
+            },
+            {
+              "Rss": 6248,
+              "Pss": 6240,
+              "Anonymous": 2928
+            },
+            {
+              "Rss": 6248,
+              "Pss": 6240,
+              "Anonymous": 2928
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 6248,
+              "min": 6244,
+              "max": 6248
+            },
+            "Pss": {
+              "median": 6240,
+              "min": 6236,
+              "max": 6240
+            },
+            "Anonymous": {
+              "median": 2928,
+              "min": 2924,
+              "max": 2928
+            }
+          }
+        },
+        "lite-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 5340,
+              "Pss": 790,
+              "Anonymous": 284
+            },
+            {
+              "Rss": 5360,
+              "Pss": 780,
+              "Anonymous": 280
+            },
+            {
+              "Rss": 5224,
+              "Pss": 788,
+              "Anonymous": 284
+            },
+            {
+              "Rss": 5068,
+              "Pss": 764,
+              "Anonymous": 264
+            },
+            {
+              "Rss": 4920,
+              "Pss": 790,
+              "Anonymous": 284
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 5224,
+              "min": 4920,
+              "max": 5360
+            },
+            "Pss": {
+              "median": 788,
+              "min": 764,
+              "max": 790
+            },
+            "Anonymous": {
+              "median": 284,
+              "min": 264,
+              "max": 284
+            }
+          }
+        }
+      }
+    },
+    "fast": {
+      "bytes": 5919600,
+      "sha256": "78182f5d699f00d2a313a259e8b2b0cdee7f0d1fe48f831d691268a2eb0eb354",
+      "scenarios": {
+        "tui-140x40": {
+          "trials": [
+            {
+              "Rss": 4256,
+              "Pss": 4248,
+              "Anonymous": 872
+            },
+            {
+              "Rss": 4260,
+              "Pss": 4252,
+              "Anonymous": 876
+            },
+            {
+              "Rss": 4264,
+              "Pss": 4256,
+              "Anonymous": 880
+            },
+            {
+              "Rss": 4256,
+              "Pss": 4248,
+              "Anonymous": 872
+            },
+            {
+              "Rss": 4260,
+              "Pss": 4252,
+              "Anonymous": 876
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 4260,
+              "min": 4256,
+              "max": 4264
+            },
+            "Pss": {
+              "median": 4252,
+              "min": 4248,
+              "max": 4256
+            },
+            "Anonymous": {
+              "median": 876,
+              "min": 872,
+              "max": 880
+            }
+          }
+        },
+        "tui-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 42580,
+              "Pss": 12110,
+              "Anonymous": 8740
+            },
+            {
+              "Rss": 42580,
+              "Pss": 12177,
+              "Anonymous": 8740
+            },
+            {
+              "Rss": 42584,
+              "Pss": 12114,
+              "Anonymous": 8744
+            },
+            {
+              "Rss": 42592,
+              "Pss": 12122,
+              "Anonymous": 8752
+            },
+            {
+              "Rss": 42584,
+              "Pss": 12114,
+              "Anonymous": 8744
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 42584,
+              "min": 42580,
+              "max": 42592
+            },
+            "Pss": {
+              "median": 12114,
+              "min": 12110,
+              "max": 12177
+            },
+            "Anonymous": {
+              "median": 8744,
+              "min": 8740,
+              "max": 8752
+            }
+          }
+        },
+        "tui-283x73": {
+          "trials": [
+            {
+              "Rss": 5556,
+              "Pss": 5548,
+              "Anonymous": 2172
+            },
+            {
+              "Rss": 5552,
+              "Pss": 5544,
+              "Anonymous": 2168
+            },
+            {
+              "Rss": 5556,
+              "Pss": 5548,
+              "Anonymous": 2172
+            },
+            {
+              "Rss": 5556,
+              "Pss": 5548,
+              "Anonymous": 2172
+            },
+            {
+              "Rss": 5556,
+              "Pss": 5548,
+              "Anonymous": 2172
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 5556,
+              "min": 5552,
+              "max": 5556
+            },
+            "Pss": {
+              "median": 5548,
+              "min": 5544,
+              "max": 5548
+            },
+            "Anonymous": {
+              "median": 2172,
+              "min": 2168,
+              "max": 2172
+            }
+          }
+        },
+        "lite-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 5164,
+              "Pss": 734,
+              "Anonymous": 244
+            },
+            {
+              "Rss": 5156,
+              "Pss": 726,
+              "Anonymous": 236
+            },
+            {
+              "Rss": 5148,
+              "Pss": 718,
+              "Anonymous": 228
+            },
+            {
+              "Rss": 5036,
+              "Pss": 730,
+              "Anonymous": 244
+            },
+            {
+              "Rss": 5080,
+              "Pss": 711,
+              "Anonymous": 228
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 5148,
+              "min": 5036,
+              "max": 5164
+            },
+            "Pss": {
+              "median": 726,
+              "min": 711,
+              "max": 734
+            },
+            "Anonymous": {
+              "median": 236,
+              "min": 228,
+              "max": 244
+            }
+          }
+        }
+      }
+    },
+    "mixed": {
+      "bytes": 3823128,
+      "sha256": "90d4eea50c984a7e047984a644cf24c29edf37bac8f79fda6ebe316f657802cb",
+      "scenarios": {
+        "tui-140x40": {
+          "trials": [
+            {
+              "Rss": 3640,
+              "Pss": 3632,
+              "Anonymous": 992
+            },
+            {
+              "Rss": 3644,
+              "Pss": 3636,
+              "Anonymous": 996
+            },
+            {
+              "Rss": 3648,
+              "Pss": 3640,
+              "Anonymous": 1000
+            },
+            {
+              "Rss": 3640,
+              "Pss": 3632,
+              "Anonymous": 992
+            },
+            {
+              "Rss": 3644,
+              "Pss": 3636,
+              "Anonymous": 996
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 3644,
+              "min": 3640,
+              "max": 3648
+            },
+            "Pss": {
+              "median": 3636,
+              "min": 3632,
+              "max": 3640
+            },
+            "Anonymous": {
+              "median": 996,
+              "min": 992,
+              "max": 1000
+            }
+          }
+        },
+        "tui-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 36420,
+              "Pss": 12580,
+              "Anonymous": 9940
+            },
+            {
+              "Rss": 36404,
+              "Pss": 12564,
+              "Anonymous": 9924
+            },
+            {
+              "Rss": 36400,
+              "Pss": 12560,
+              "Anonymous": 9920
+            },
+            {
+              "Rss": 36416,
+              "Pss": 12576,
+              "Anonymous": 9936
+            },
+            {
+              "Rss": 36228,
+              "Pss": 12573,
+              "Anonymous": 9940
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 36404,
+              "min": 36228,
+              "max": 36420
+            },
+            "Pss": {
+              "median": 12573,
+              "min": 12560,
+              "max": 12580
+            },
+            "Anonymous": {
+              "median": 9936,
+              "min": 9920,
+              "max": 9940
+            }
+          }
+        },
+        "tui-283x73": {
+          "trials": [
+            {
+              "Rss": 4940,
+              "Pss": 4932,
+              "Anonymous": 2292
+            },
+            {
+              "Rss": 4940,
+              "Pss": 4932,
+              "Anonymous": 2292
+            },
+            {
+              "Rss": 4936,
+              "Pss": 4928,
+              "Anonymous": 2288
+            },
+            {
+              "Rss": 4940,
+              "Pss": 4932,
+              "Anonymous": 2292
+            },
+            {
+              "Rss": 4944,
+              "Pss": 4936,
+              "Anonymous": 2296
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 4940,
+              "min": 4936,
+              "max": 4944
+            },
+            "Pss": {
+              "median": 4932,
+              "min": 4928,
+              "max": 4936
+            },
+            "Anonymous": {
+              "median": 2292,
+              "min": 2288,
+              "max": 2296
+            }
+          }
+        },
+        "lite-140x40-x10": {
+          "trials": [
+            {
+              "Rss": 8008,
+              "Pss": 978,
+              "Anonymous": 208
+            },
+            {
+              "Rss": 8004,
+              "Pss": 974,
+              "Anonymous": 204
+            },
+            {
+              "Rss": 8012,
+              "Pss": 982,
+              "Anonymous": 212
+            },
+            {
+              "Rss": 8012,
+              "Pss": 982,
+              "Anonymous": 212
+            },
+            {
+              "Rss": 8004,
+              "Pss": 974,
+              "Anonymous": 204
+            }
+          ],
+          "summary": {
+            "Rss": {
+              "median": 8008,
+              "min": 8004,
+              "max": 8012
+            },
+            "Pss": {
+              "median": 978,
+              "min": 974,
+              "max": 982
+            },
+            "Anonymous": {
+              "median": 208,
+              "min": 204,
+              "max": 212
+            }
+          }
+        }
+      }
+    }
+  }
+}

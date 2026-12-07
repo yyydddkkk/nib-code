@@ -92,33 +92,36 @@ pub fn isRun(name: []const u8) bool {
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
     const a = s.history_arena.allocator();
+    var arguments_arena: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);
+    defer arguments_arena.deinit();
+    const args_allocator = arguments_arena.allocator();
     const rerun = std.mem.eql(u8, call.function.name, "rerun");
     if (!isRun(call.function.name))
         return .{ .ok = false, .output = try a.dupe(u8, "error: expected run or rerun") };
     var base: ?[]const u8 = null;
     var requested_cwd: ?[]const u8 = null;
     const code: []const u8 = if (rerun) resolve: {
-        const args = std.json.parseFromSlice(Rerun, a, call.function.arguments, .{}) catch
+        const args = std.json.parseFromSliceLeaky(Rerun, args_allocator, call.function.arguments, .{}) catch
             return .{ .ok = false, .output = "error: expected {base: string, edits: [{old_text: string, new_text: string}]}" };
-        base = args.value.base;
-        const source = try s.log.findSource(s.io, a, args.value.base) orelse
+        base = args.base;
+        const source = try s.log.findSource(s.io, args_allocator, args.base) orelse
             return .{ .ok = false, .output = "error: base source unavailable in this Session" };
         requested_cwd = source.cwd;
         if (!source.failed) return .{ .ok = false, .output = "error: base must be a completed failed script" };
-        if (args.value.edits.len == 0) return .{ .ok = false, .output = "error: at least one edit is required" };
-        switch (try patch(a, source.code, args.value.edits)) {
-            .source => |patched| break :resolve patched,
+        if (args.edits.len == 0) return .{ .ok = false, .output = "error: at least one edit is required" };
+        switch (try patch(args_allocator, source.code, args.edits)) {
+            .source => |patched| break :resolve try a.dupe(u8, patched),
             .invalid => |invalid| return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: edit {d} of {d}: {s}; each edit searches the source after earlier edits", .{
-                invalid.index + 1, args.value.edits.len, invalid.reason,
+                invalid.index + 1, args.edits.len, invalid.reason,
             }) },
         }
     } else resolve: {
         const Args = struct { code: []const u8, cwd: ?[]const u8 = null };
-        const args = std.json.parseFromSlice(Args, a, call.function.arguments, .{ .ignore_unknown_fields = true }) catch
+        const args = std.json.parseFromSliceLeaky(Args, args_allocator, call.function.arguments, .{ .ignore_unknown_fields = true }) catch
             return .{ .ok = false, .output = "error: expected Run arguments {code: string, cwd?: string}" };
-        requested_cwd = if (std.mem.eql(u8, call.type, "custom")) customCwd(a, args.value.code) catch
-            return .{ .ok = false, .output = "error: expected a JSON string after // @cwd:" } else args.value.cwd;
-        break :resolve args.value.code;
+        requested_cwd = if (std.mem.eql(u8, call.type, "custom")) customCwd(args_allocator, args.code) catch
+            return .{ .ok = false, .output = "error: expected a JSON string after // @cwd:" } else args.cwd;
+        break :resolve args.code;
     };
     const cwd = if (requested_cwd) |requested| resolved: {
         const dir = @import("../tools/working_dir.zig").WorkingDir.open(&s.tools, s.gpa, requested, null) catch |err|
@@ -128,7 +131,7 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
             return .{ .ok = false, .output = "error: original Run cwd no longer resolves to the same directory" };
         break :resolved try a.dupe(u8, dir.path);
     } else null;
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = false });
+    try s.log.source(s.io, s.gpa, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = false });
     try sink.emit(sink.ctx, .{ .run_start = .{ .code = code, .cwd = cwd } });
     const before_omitted = timing.omitted;
     const started: std.Io.Clock.Timestamp = .now(s.io, .awake);
@@ -154,7 +157,7 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     if (o.hook_notice.len > 0) try sink.emit(sink.ctx, .{ .notice = o.hook_notice });
     const remaining_steps = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
     const failed = !o.ok and !cancel.load(.acquire) and !std.mem.eql(u8, o.text, "Error: run timed out");
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
+    try s.log.source(s.io, s.gpa, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
     const summary = try output_format.completionSummary(a, o, ran.?.changes);
     const output = formatted: {
         var scratch: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);

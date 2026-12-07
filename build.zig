@@ -3,6 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const qjs_optimize = b.option(std.builtin.OptimizeMode, "qjs-optimize", "Override QuickJS optimization") orelse optimize;
 
     // No quickjs-libc: it would give scripts fs/net/process access.
     const qjs_dep = b.dependency("quickjs", .{});
@@ -11,7 +12,7 @@ pub fn build(b: *std.Build) void {
         .linkage = .static,
         .root_module = b.createModule(.{
             .target = target,
-            .optimize = optimize,
+            .optimize = qjs_optimize,
             .link_libc = true,
         }),
     });
@@ -160,6 +161,7 @@ fn patchedVaxis(b: *std.Build, dep: *std.Build.Dependency) *std.Build.Module {
         "src/vxfw/ScrollView.zig",
         "src/vxfw/SplitView.zig",
     }) |path| _ = sources.addCopyFile(dep.path(path), path);
+    _ = sources.addCopyFile(b.path("third_party/vaxis/StoredStyle.zig"), "src/StoredStyle.zig");
     _ = sources.addCopyFile(b.path("third_party/vaxis/Screen.zig"), "src/Screen.zig");
     _ = sources.addCopyFile(b.path("third_party/vaxis/InternalScreen.zig"), "src/InternalScreen.zig");
     const module = dep.module("vaxis");
@@ -174,8 +176,8 @@ fn patchVaxisRenderer(b: *std.Build, source: []const u8) []const u8 {
     const second = std.mem.lastIndexOf(u8, source, loops).?;
     const diff_loop = source[first..second];
     const compact = replacePinned(b, diff_loop, loops, "const stored = &self.screen.buf[i];", 1);
-    const width = replacePinned(b, compact, "if (cell.char.width != 0) break :blk cell.char.width;", "if (stored.char.width != 0) break :blk stored.char.width;", 1);
-    const glyph = replacePinned(b, width, "gwidth.gwidth(cell.char.grapheme, method)", "gwidth.gwidth(stored.char.grapheme, method)", 1);
+    const width = replacePinned(b, compact, "if (cell.char.width != 0) break :blk cell.char.width;", "if (stored.width != 0) break :blk stored.width;", 1);
+    const glyph = replacePinned(b, width, "gwidth.gwidth(cell.char.grapheme, method)", "gwidth.gwidth(stored.grapheme, method)", 1);
     const wrap = replacePinned(b, glyph, "if (!cell.wrapped)", "if (!stored.wrapped)", 1);
     const skip = replacePinned(b, wrap,
         \\        const last = self.screen_last.buf[i];

@@ -153,7 +153,7 @@ pub const Selection = struct {
             var col = first;
             while (col <= last and col < screen.width) : (col += 1) {
                 const cell = &screen.buf[row * screen.width + col];
-                cell.style.reverse = !cell.style.reverse;
+                cell.style.flags.reverse = !cell.style.flags.reverse;
                 cell.default = false;
             }
         }
@@ -396,7 +396,7 @@ test "selection preserves empty rows and clamps coordinates to the screen" {
     s.mouse(mouse(100, 100, .release), &screen);
     try expectText(s, &screen, "abc\n\nend");
     s.highlight(&screen);
-    for (screen.buf) |cell| try std.testing.expect(cell.style.reverse);
+    for (screen.buf) |cell| try std.testing.expect(cell.style.flags.reverse);
     s.clear();
     try expectText(s, &screen, "");
     s.mouse(mouse(0, 0, .release), &screen);
