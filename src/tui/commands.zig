@@ -10,7 +10,7 @@ const auth = @import("../auth.zig");
 const providers = @import("providers.zig");
 const vaxis = @import("vaxis");
 
-pub const Command = enum { simple, help, new, @"resume", compact, undo, provider, model, effort, fast, copy, reflect, btw, js, tasks, stop, status, skills, mcp, plugins };
+pub const Command = enum { simple, help, new, @"resume", reload, compact, undo, provider, model, effort, fast, copy, reflect, btw, js, tasks, stop, status, skills, mcp, plugins };
 
 pub const Choices = enum { none, models, efforts, sessions, tasks, services };
 
@@ -38,6 +38,7 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .help = .{ .group = .view, .help = "commands and keys", .while_busy = true },
     .new = .{ .help = "new session" },
     .@"resume" = .{ .args = "<id>", .help = "resume a session", .choices = .sessions, .needs_arg = true },
+    .reload = .{ .help = "restart nib and resume this session" },
     .undo = .{ .help = "undo last edited Turn; edit/write only", .while_busy = true },
     .compact = .{ .args = "[focus]", .help = "compact earlier history" },
     .provider = .{ .args = "[service]", .help = "sign in and switch service", .choices = .services, .needs_arg = true },
@@ -439,6 +440,13 @@ pub fn execute(app: *App, c: Command, arg: []const u8, _: []const u8) !void {
     const session = app.session;
     switch (c) {
         .simple => try app.toggleSimple(),
+        .reload => {
+            if (arg.len != 0) return app.commandResult(.err, "usage: /reload");
+            if (@import("builtin").os.tag == .windows) return app.commandResult(.err, "Reload is unavailable on Windows");
+            if (app.turn != null) return app.commandResult(.err, "Turn running · retry command when it ends");
+            if (session.tools.background.anyPending(app.io) or !session.inbox.empty(app.io)) return app.commandResult(.err, "Pending tasks or results · finish before reloading");
+            app.reload = true;
+        },
         .status => {
             if (app.cfg.codexServiceTier() != null) try app.report(.info, "Fast requested", .{});
             const skills = session.log.skills;
@@ -661,6 +669,8 @@ test "parse tells commands from paths and messages" {
     try testing.expectEqualStrings("nope", parse("/nope x").?.unknown);
     try testing.expectEqual(Command.undo, parse("/undo").?.known.command);
     try testing.expect(allowedWhileBusy("/undo"));
+    try testing.expectEqual(Command.reload, parse("/reload").?.known.command);
+    try testing.expect(!allowedWhileBusy("/reload"));
 }
 
 test "candidates complete command names, then argument choices" {

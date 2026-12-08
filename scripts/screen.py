@@ -15,6 +15,9 @@ def screen(data, width=100, height=24):
     ['keep']
     """
     s = data.decode('utf8', 'replace')
+    start = s.rfind('\x1b[?1049h')
+    if start >= 0:
+        s = s[start:]
     end = s.rfind('\x1b[?1049l')
     clear = s.rfind('\x1b[H\x1b[J', 0, end)
     if end >= 0:

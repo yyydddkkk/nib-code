@@ -8,6 +8,9 @@ import termios
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
+import test_interjections
 import tempfile
 from unittest.mock import patch
 
@@ -226,6 +229,42 @@ def test_caught_edit_failure_keeps_result_and_script(tmp):
         assert "Result" in shown and "Script" in shown and "caught-edit-error" in shown, shown
 
 
+def test_reload(tmp):
+    binary = tmp.with_name(tmp.name + "-nib")
+    original = test_interjections.BIN
+    shutil.copy2(original, binary)
+    first = Reply("before reload", gated=True)
+    second = Reply("after reload")
+    with patch.object(test_interjections, "BIN", binary), fixture(tmp, [first, second]) as (terminal, home, _):
+        pid = terminal.child.pid
+        terminal.send("first question\r")
+        assert first.received.wait(5)
+        terminal.send("/reload\r")
+        terminal.wait_frame("Turn running")
+        terminal.send("\x1b")
+        first.release.set()
+        terminal.wait_turn(first.text)
+        session = next((home / "sessions").glob("?" * 32 + ".jsonl"))
+        marker = tmp / "reloaded"
+        replacement = binary.with_suffix(".new")
+        replacement.write_text(f"#!/bin/sh\nprintf '%s' \"$*\" > {shlex.quote(str(marker))}\nexec {shlex.quote(str(original))} \"$@\"\n")
+        replacement.chmod(0o755)
+        os.replace(replacement, binary)
+        start = len(terminal.read())
+        terminal.send("\r")
+        wait_for(marker.exists, "replacement binary invoked")
+        assert marker.read_text() == "--resume " + session.stem
+        def restored():
+            output = terminal.read()[start:]
+            return b"Ask about this project" in output and any(first.text in row for row in screen(output, 120, 32))
+        wait_for(restored, "reloaded terminal frame")
+        assert terminal.child.pid == pid and terminal.child.poll() is None
+        terminal.send("second question\r")
+        terminal.wait_turn(second.text)
+        assert any(m.get("content") == first.text for m in second.messages), second.messages
+        assert list((home / "sessions").glob("?" * 32 + ".jsonl")) == [session]
+
+
 def test_simple_mode(tmp):
     replies = [Reply("working", code="/* simple-script */ await tools.bash({command: 'echo done'}); 'done'"), Reply("simple-done"), Reply("second-done")]
     with fixture(tmp, replies) as (terminal, home, env):
@@ -289,6 +328,6 @@ if __name__ == "__main__":
         for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
                      test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
-                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
+                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_reload, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")
