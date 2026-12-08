@@ -226,6 +226,28 @@ def test_caught_edit_failure_keeps_result_and_script(tmp):
         assert "Result" in shown and "Script" in shown and "caught-edit-error" in shown, shown
 
 
+def test_continue_restores_bash_rows(tmp):
+    replies = [Reply(code="await tools.bash({command:'echo first'}); await tools.bash({command:'exit 7'})"),
+               Reply("first done"), Reply(code="await tools.bash({command:'echo second'})"), Reply("second done")]
+    with fixture(tmp, replies) as (terminal, _, env):
+        for prompt, answer in (("one", "first done"), ("two", "second done")):
+            terminal.send(prompt + "\r")
+            terminal.wait_turn(answer)
+        expected = ["b1 echo first", "b2 exit 7", "b3 echo second"]
+        live = screen(terminal.read(), 120, 32)
+        for text in expected:
+            assert any(text in row for row in live), live
+        terminal.close()
+        restarted = Terminal(tmp, env, args=("-c",))
+        try:
+            restored = screen(restarted.wait_frame("second done"), 120, 32)
+            for text in expected:
+                row = next(row for row in restored if text in row)
+                assert row == next(row for row in live if text in row), (live, restored)
+        finally:
+            restarted.close()
+
+
 def test_simple_mode(tmp):
     replies = [Reply("working", code="/* simple-script */ await tools.bash({command: 'echo done'}); 'done'"), Reply("simple-done"), Reply("second-done")]
     with fixture(tmp, replies) as (terminal, home, env):
@@ -286,6 +308,7 @@ if __name__ == "__main__":
         for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
                      test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
-                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script, test_simple_mode):
+                     test_edit_run_shows_only_diff, test_caught_edit_failure_keeps_result_and_script,
+                     test_continue_restores_bash_rows, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")

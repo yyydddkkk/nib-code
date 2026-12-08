@@ -43,7 +43,22 @@ fn settleBackground(pending_background: *std.ArrayList(Pending), id: []const u8)
     }
 }
 
-fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, record: Record, replacements: *const std.StringHashMap(@import("../../tools/bash/registry.zig").Event)) !void {
+const BashEvent = @import("../../tools/bash/registry.zig").Event;
+
+fn restoreBashTasks(a: std.mem.Allocator, calls: []const @import("../../sandbox/timing.zig").Call, run_index: usize, tasks: *const std.StringHashMap(BashEvent)) !?[]const BashEvent {
+    var rows: std.ArrayList(BashEvent) = .empty;
+    for (calls) |call| {
+        if (call.run_index != run_index or !std.mem.eql(u8, call.name, "bash")) continue;
+        const event = tasks.get(call.id orelse continue) orelse continue;
+        if (event.state == .started) continue;
+        var row = event;
+        if (row.status == null and !call.ok and row.superseded_by == null) row.status = .failed;
+        try rows.append(a, try copy(a, row));
+    }
+    return if (rows.items.len == 0) null else try rows.toOwnedSlice(a);
+}
+
+fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, record: Record, tasks: *const std.StringHashMap(BashEvent)) !void {
     for (record.run_results orelse &.{}) |result| {
         if (result.background_id == null) continue;
         for (history[record.from..]) |*message| {
@@ -55,11 +70,7 @@ fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, recor
         const id = message.background_id orelse continue;
         for (history) |*origin| {
             if (!std.mem.eql(u8, origin.role, "tool") or !std.mem.eql(u8, origin.background_id orelse "", id)) continue;
-            var replaced: std.ArrayList(@import("../../tools/bash/registry.zig").Event) = .empty;
-            for (completion.calls) |call| {
-                if (replacements.get(call.id orelse "")) |event| try replaced.append(a, event);
-            }
-            if (replaced.items.len > 0) origin.bash_replacements = try replaced.toOwnedSlice(a);
+            if (try restoreBashTasks(a, completion.calls, completion.run_index, tasks)) |rows| origin.bash_tasks = rows;
         }
     }
     const calls = record.calls orelse return;
@@ -80,12 +91,7 @@ fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, recor
             }
             for (history[record.from..]) |*message| {
                 if (std.mem.eql(u8, message.role, "tool") and std.mem.eql(u8, message.tool_call_id orelse "", run.id)) {
-                    var replaced: std.ArrayList(@import("../../tools/bash/registry.zig").Event) = .empty;
-                    for (calls) |call| {
-                        if (call.run_index != run_index) continue;
-                        if (replacements.get(call.id orelse "")) |event| try replaced.append(a, event);
-                    }
-                    if (replaced.items.len > 0) message.bash_replacements = try replaced.toOwnedSlice(a);
+                    if (try restoreBashTasks(a, calls, run_index, tasks)) |rows| message.bash_tasks = rows;
                     message.tool_summary = try @import("../tool_summary.zig").Summary.init(a, calls, run_index, omitted);
                     if (message.images) |images| try message.tool_summary.?.annotateViews(a, images);
                     break;
@@ -139,8 +145,10 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
     var id: provider.Id = .chat_completions;
     var custom_provider: ?[]const u8 = null;
     var model: ?[]const u8 = null;
-    var replacements: std.StringHashMap(@import("../../tools/bash/registry.zig").Event) = .init(gpa);
-    defer replacements.deinit();
+    var tasks: std.StringHashMap(BashEvent) = .init(gpa);
+    defer tasks.deinit();
+    var task_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer task_arena.deinit();
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var torn = false;
@@ -215,9 +223,19 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
             }
         };
         if (r.bash) |event| {
-            if (event.superseded_by != null) {
-                const owned = try copy(a, event);
-                try replacements.put(owned.id, owned);
+            const owned = try copy(task_arena.allocator(), event);
+            const slot = try tasks.getOrPut(owned.id);
+            if (!slot.found_existing) {
+                slot.value_ptr.* = owned;
+            } else {
+                const previous = slot.value_ptr;
+                previous.state = if (previous.superseded_by != null) .superseded else owned.state;
+                previous.command = owned.command orelse previous.command;
+                previous.detached = owned.detached orelse previous.detached;
+                previous.superseded_by = owned.superseded_by orelse previous.superseded_by;
+                previous.elapsed_ms = owned.elapsed_ms orelse previous.elapsed_ms;
+                previous.status = owned.status orelse previous.status;
+                previous.exit_code = owned.exit_code orelse previous.exit_code;
             }
             try restoreId(event.id, &next_agent_id, &next_bash_id, &next_run_id);
             continue;
@@ -246,7 +264,7 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
         r.model = try copy(owned, r.model);
         r.effort = try copy(owned, r.effort);
         schema.apply(history, r);
-        try restoreToolSummaries(owned, history.items, r, &replacements);
+        try restoreToolSummaries(owned, history.items, r, &tasks);
         try validate(history.items);
         tokens.* = r.context_tokens;
     }
@@ -772,7 +790,7 @@ test "0.4.0 replay restores background Run ids and bash replacements from lifecy
     var tokens: u64 = 0;
     _ = try replay(a, a, data.items, &history, &tokens);
     try t.expectEqualStrings("r3", history.items[2].background_id.?);
-    try t.expectEqualStrings("b2", history.items[2].bash_replacements.?[0].superseded_by.?);
+    try t.expectEqualStrings("b2", history.items[2].bash_tasks.?[0].superseded_by.?);
 }
 
 test "background Run completion restores its superseded bash on the originating Run" {
@@ -795,7 +813,7 @@ test "background Run completion restores its superseded bash on the originating 
     } };
     var history = [_]provider.Message{ .{ .role = "tool", .tool_call_id = "call", .background_id = "r1" }, result };
     try restoreToolSummaries(a, &history, .{ .messages = &.{result} }, &replacements);
-    try t.expectEqualStrings("b2", history[0].bash_replacements.?[0].superseded_by.?);
+    try t.expectEqualStrings("b2", history[0].bash_tasks.?[0].superseded_by.?);
 }
 
 test "replay restores image references and view summaries" {
