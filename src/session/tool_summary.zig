@@ -26,11 +26,66 @@ pub const File = struct {
 
 pub const Count = struct { name: []const u8, count: u64 };
 
+pub const Operation = struct {
+    name: []const u8,
+    detail: ?[]const u8 = null,
+    id: ?[]const u8 = null,
+    output: ?[]const u8 = null,
+    truncated: bool = false,
+    timed_out: bool = false,
+    query: ?[]const u8 = null,
+    exit_code: ?i64 = null,
+    duration_ms: u64 = 0,
+    failed: bool = false,
+
+    fn clone(op: Operation, a: Allocator) !Operation {
+        var copy = op;
+        copy.name = try a.dupe(u8, op.name);
+        errdefer a.free(copy.name);
+        copy.detail = if (op.detail) |v| try a.dupe(u8, v) else null;
+        errdefer if (copy.detail) |v| a.free(v);
+        copy.id = if (op.id) |v| try a.dupe(u8, v) else null;
+        errdefer if (copy.id) |v| a.free(v);
+        copy.query = if (op.query) |v| try a.dupe(u8, v) else null;
+        errdefer if (copy.query) |v| a.free(v);
+        copy.output = if (op.output) |v| try a.dupe(u8, v) else null;
+        return copy;
+    }
+
+    fn deinit(op: Operation, a: Allocator) void {
+        a.free(op.name);
+        if (op.detail) |v| a.free(v);
+        if (op.id) |v| a.free(v);
+        if (op.output) |v| a.free(v);
+        if (op.query) |v| a.free(v);
+    }
+};
+
 pub const Summary = struct {
     counts: []const Count = &.{},
     omitted: u64 = 0,
     failures: ?u64 = null,
     files: []const File = &.{},
+    operations: []const Operation = &.{},
+
+    pub fn jsonStringify(s: Summary, jw: anytype) !void {
+        try jw.beginObject();
+        try jw.objectField("counts");
+        try jw.write(s.counts);
+        try jw.objectField("omitted");
+        try jw.write(s.omitted);
+        if (s.failures) |failures| {
+            try jw.objectField("failures");
+            try jw.write(failures);
+        }
+        try jw.objectField("files");
+        try jw.write(s.files);
+        if (s.operations.len > 0) {
+            try jw.objectField("operations");
+            try jw.write(s.operations);
+        }
+        try jw.endObject();
+    }
 
     pub fn init(gpa: Allocator, calls: []const timing.Call, run_index: usize, omitted: u64) !Summary {
         var failures: u64 = 0;
@@ -83,7 +138,24 @@ pub const Summary = struct {
             }
             gpa.free(owned_files);
         }
-        return .{ .counts = try counts.toOwnedSlice(gpa), .omitted = omitted, .failures = failures, .files = owned_files };
+        var ops: std.ArrayList(Operation) = .empty;
+        errdefer {
+            for (ops.items) |op| op.deinit(gpa);
+            ops.deinit(gpa);
+        }
+        for (calls) |call| {
+            if (!call.dispatched or call.run_index != run_index) continue;
+            const op: Operation = .{ .name = call.name, .detail = call.command orelse call.path, .id = call.id, .output = call.bash_output, .truncated = call.bash_output_truncated, .timed_out = call.bash_timed_out, .query = call.search_query, .exit_code = call.bash_exit, .duration_ms = call.end_ms -| call.start_ms, .failed = !call.ok };
+            const copy = try op.clone(gpa);
+            errdefer copy.deinit(gpa);
+            try ops.append(gpa, copy);
+        }
+        const owned_ops = try ops.toOwnedSlice(gpa);
+        errdefer {
+            for (owned_ops) |op| op.deinit(gpa);
+            gpa.free(owned_ops);
+        }
+        return .{ .counts = try counts.toOwnedSlice(gpa), .omitted = omitted, .failures = failures, .files = owned_files, .operations = owned_ops };
     }
 
     /// Appends the dimensions of each viewed image to its `view` file entry.
@@ -126,7 +198,17 @@ pub const Summary = struct {
             copy.* = .{ .tool = tool, .path = try gpa.dupe(u8, file.path), .duration_ms = file.duration_ms, .failed = file.failed };
             copied_files += 1;
         }
-        return .{ .counts = counts, .omitted = s.omitted, .failures = s.failures, .files = files };
+        const operations = try gpa.alloc(Operation, s.operations.len);
+        var copied_ops: usize = 0;
+        errdefer {
+            for (operations[0..copied_ops]) |op| op.deinit(gpa);
+            gpa.free(operations);
+        }
+        for (s.operations, operations) |op, *copy| {
+            copy.* = try op.clone(gpa);
+            copied_ops += 1;
+        }
+        return .{ .counts = counts, .omitted = s.omitted, .failures = s.failures, .files = files, .operations = operations };
     }
 
     pub fn deinit(s: Summary, gpa: Allocator) void {
@@ -137,6 +219,8 @@ pub const Summary = struct {
             gpa.free(file.path);
         }
         gpa.free(s.files);
+        for (s.operations) |op| op.deinit(gpa);
+        gpa.free(s.operations);
     }
 };
 

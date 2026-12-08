@@ -877,7 +877,7 @@ test "Run and background titles use the normal foreground while file directories
     _ = e.print(win, true);
     try testing.expectEqualStrings("R", screen.readCell(2, 0).?.char.grapheme);
     try testing.expect(!screen.readCell(2, 0).?.style.dim);
-    try testing.expect(screen.readCell(6, 1).?.style.dim);
+    try testing.expect(screen.readCell(4, 1).?.style.dim);
     var segs: [max_segments]vaxis.Segment = undefined;
     var b: Entry = .{ .kind = .background, .run = .failed };
     defer b.deinit(gpa);
@@ -904,8 +904,8 @@ test "a Run lists changed files directly with diffs closed" {
     try testing.expectEqual(@as(u16, 4), e.height(win));
     const text_view = try entryText(gpa, e, 60);
     defer gpa.free(text_view);
-    try testing.expect(std.mem.indexOf(u8, text_view, "▸ src/a.zig   +1 −1") != null);
-    try testing.expect(std.mem.indexOf(u8, text_view, "▸ b.md (new)  +1") != null);
+    try testing.expect(std.mem.indexOf(u8, text_view, "src/a.zig   +1 −1") != null);
+    try testing.expect(std.mem.indexOf(u8, text_view, "b.md (new)  +1") != null);
     try testing.expect(std.mem.indexOf(u8, text_view, "-old") == null);
     try testing.expectEqual(@as(u16, 4), e.height(win));
 
@@ -2239,8 +2239,8 @@ test "file rows align counts by display width and distinguish paths from filenam
         defer screen.deinit(a);
         const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 20, .screen = &screen };
         _ = e.print(win, true);
-        try testing.expect(screen.readCell(6, 1).?.style.dim);
-        try testing.expect(!screen.readCell(10, 1).?.style.dim);
+        try testing.expect(screen.readCell(4, 1).?.style.dim);
+        try testing.expect(!screen.readCell(8, 1).?.style.dim);
         var last_digits: [2]u16 = .{ 0, 0 };
         for (1..3) |row| for (0..width) |col| {
             const cell = screen.readCell(@intCast(col), @intCast(row)).?;

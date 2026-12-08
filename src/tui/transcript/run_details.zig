@@ -4,7 +4,8 @@ const intraline = @import("intraline.zig");
 const FileDiff = @import("changes.zig").ChangeText.FileDiff;
 
 pub const preview_lines = 20;
-pub const Action = union(enum) { details, result, full_result, script, file: usize };
+pub const Action = union(enum) { details, result, full_result, script, file: usize, bash: usize };
+pub const OperationState = struct { open: bool = false, rows: Rows = .{}, label: [128]u8 = undefined };
 pub const Rows = struct {
     first: u16 = 0,
     count: u16 = 0,
@@ -84,6 +85,7 @@ pub const State = struct {
             .result => s.result_open = !s.resultExpanded(e),
             .full_result => s.full_result = !s.full_result,
             .script => s.script_open = !s.script_open,
+            .bash => |i| e.operation_states.items[i].open = !e.operation_states.items[i].open,
             .file => |i| {
                 const f = &e.changes.files[i];
                 f.open = !f.expanded();
@@ -135,13 +137,13 @@ const Painter = struct {
     }
 
     fn file(p: *Painter, f: *FileDiff, expanded: bool, columns: Columns) void {
+        _ = expanded;
         const path = f.header[0..f.path_len];
         const leaf = if (std.mem.lastIndexOfScalar(u8, path, '/')) |at| at + 1 else 0;
         const added = if (f.added > 0) std.fmt.bufPrint(&f.added_label, "+{d}", .{f.added}) catch unreachable else "";
         const removed = if (f.removed > 0) std.fmt.bufPrint(&f.removed_label, "−{d}", .{f.removed}) catch unreachable else "";
         const aligned = columns.end <= p.win.width;
         const segments = [_]vaxis.Segment{
-            .{ .text = if (expanded) "▾ " else "▸ ", .style = .{ .dim = true } },
             .{ .text = path[0..leaf], .style = .{ .dim = true } },
             .{ .text = path[leaf..], .style = @import("label.zig").object },
             .{ .text = if (f.created) " (new)" else "", .style = .{ .dim = true } },
@@ -210,11 +212,116 @@ const Columns = struct {
             if (f.added > 0) added = @max(added, 1 + @as(u32, @intCast(std.fmt.count("{d}", .{f.added}))));
             if (f.removed > 0) removed = @max(removed, 1 + @as(u32, @intCast(std.fmt.count("{d}", .{f.removed}))));
         }
-        const added_end = 6 + path + 2 + added;
+        const added_end = 4 + path + 2 + added;
         const removed_start = added_end + @intFromBool(added > 0 and removed > 0);
         return .{ .added_end = added_end, .removed_start = removed_start, .end = removed_start + removed };
     }
 };
+
+pub fn ordered(e: anytype) bool {
+    const summary = e.tool_summary orelse return false;
+    if (summary.omitted != 0 or summary.operations.len == 0 or e.run != .ok or e.hasWarning()) return false;
+    var edit_seen = false;
+    var in_edit = false;
+    var bash_seen = false;
+    var read_seen = false;
+    var search_seen = false;
+    for (summary.operations) |op| {
+        const edit = isEdit(op.name);
+        if (edit and !in_edit) {
+            if (edit_seen) return false;
+            edit_seen = true;
+        }
+        in_edit = edit;
+        if (op.failed) return false;
+        if (edit) continue;
+        if (std.mem.eql(u8, op.name, "bash")) {
+            if (op.detail == null or op.output == null) return false;
+            bash_seen = true;
+        } else if (std.mem.eql(u8, op.name, "read")) {
+            read_seen = true;
+        } else if (std.mem.eql(u8, op.name, "grep") or std.mem.eql(u8, op.name, "glob")) {
+            search_seen = true;
+        } else return false;
+    }
+    return (bash_seen or (edit_seen and (read_seen or search_seen)) or (read_seen and search_seen)) and (!edit_seen or e.changes.files.len > 0);
+}
+
+fn isEdit(name: []const u8) bool {
+    return std.mem.eql(u8, name, "edit") or std.mem.eql(u8, name, "write");
+}
+
+pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
+    var p: Painter = .{ .win = win, .commit = commit };
+    const ops = e.tool_summary.?.operations;
+    if (!commit) e.details.layout = .{ .columns = Columns.measure(win, e.changes.files) };
+    var i: usize = 0;
+    while (i < ops.len) {
+        const op = ops[i];
+        const state = &e.operation_states.items[i];
+        if (isEdit(op.name)) {
+            const title = std.fmt.bufPrint(&state.label, "edit {d} file{s}", .{ e.changes.files.len, if (e.changes.files.len == 1) "" else "s" }) catch unreachable;
+            p.line(2, &.{.{ .text = title, .style = @import("label.zig").object }}, null);
+            for (e.changes.files) |*f| {
+                p.file(f, f.expanded(), e.details.layout.columns);
+                if (f.expanded()) p.diff(f.diff, e.code_bg);
+            }
+            i += 1;
+            while (i < ops.len and isEdit(ops[i].name)) : (i += 1) {}
+            continue;
+        }
+        if (std.mem.eql(u8, op.name, "bash")) {
+            p.line(2, &.{.{ .text = "bash", .style = @import("label.zig").object }}, null);
+            while (i < ops.len and std.mem.eql(u8, ops[i].name, "bash")) : (i += 1) {
+                const b = ops[i];
+                const s = &e.operation_states.items[i];
+                const last = i + 1 == ops.len or !std.mem.eql(u8, ops[i + 1].name, "bash");
+                const cmd = std.mem.sliceTo(b.detail.?, '\n');
+                const word = std.mem.indexOfAny(u8, cmd, " \t") orelse cmd.len;
+                var duration: [64]u8 = undefined;
+                const elapsed = @import("../format.zig").duration(&duration, b.duration_ms);
+                const suffix = if (b.timed_out) std.fmt.bufPrint(&s.label, " · {s} · timed out", .{elapsed}) catch unreachable else if (b.exit_code != null and b.exit_code.? != 0) std.fmt.bufPrint(&s.label, " · {s} · exit {d}", .{ elapsed, b.exit_code.? }) catch unreachable else std.fmt.bufPrint(&s.label, " · {s}", .{elapsed}) catch unreachable;
+                p.line(4, &.{ .{ .text = if (last) "└─ " else "├─ ", .style = .{ .dim = true } }, .{ .text = b.id orelse "", .style = .{ .dim = true } }, .{ .text = if (b.id != null) " " else "" }, .{ .text = cmd[0..word], .style = @import("label.zig").object }, .{ .text = cmd[word..] }, .{ .text = suffix, .style = .{ .dim = true, .fg = if (b.timed_out) .{ .index = 3 } else if (b.exit_code != null and b.exit_code.? != 0) .{ .index = 1 } else .default } } }, &s.rows);
+                if (s.open) {
+                    p.line(7, &.{.{ .text = if (b.output.?.len == 0) "No output" else std.mem.trimEnd(u8, b.output.?, "\n") }}, null);
+                    if (b.truncated) p.line(7, &.{.{ .text = "Output preview truncated", .style = .{ .dim = true } }}, null);
+                }
+            }
+            continue;
+        }
+        // Consecutive reads/searches stay on one row where space permits.
+        var end = i + 1;
+        while (end < ops.len and std.mem.eql(u8, ops[end].name, op.name)) : (end += 1) {}
+        var segments: [1001]vaxis.Segment = undefined;
+        var n: usize = 1;
+        segments[0] = .{ .text = op.name, .style = @import("label.zig").object };
+        for (ops[i..end], 0..) |item, j| {
+            segments[n] = .{ .text = if (j == 0) " " else " · ", .style = .{ .dim = true } };
+            n += 1;
+            if (item.query) |query| {
+                segments[n] = .{ .text = query };
+                n += 1;
+                segments[n] = .{ .text = " · ", .style = .{ .dim = true } };
+                n += 1;
+            }
+            const path = item.detail orelse "";
+            const leaf = if (std.mem.lastIndexOfAny(u8, path, "/\\")) |at| at + 1 else 0;
+            segments[n] = .{ .text = path[0..leaf], .style = .{ .dim = true } };
+            n += 1;
+            segments[n] = .{ .text = path[leaf..], .style = @import("label.zig").object };
+            n += 1;
+        }
+        p.line(2, segments[0..n], null);
+        i = end;
+    }
+    if (e.open) {
+        p.heading("Run details", true, &e.details.layout.details, 2);
+        p.line(4, &.{.{ .text = e.output.items }}, null);
+        p.heading("Script", e.details.script_open, &e.details.layout.script, 2);
+        if (e.details.script_open) p.line(4, &.{.{ .text = e.text.items }}, null);
+    }
+    return p.row;
+}
 
 pub fn draw(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
     var p: Painter = .{ .win = win, .commit = commit, .row = prefix_rows };

@@ -62,6 +62,7 @@ pub const Entry = struct {
     /// Collapsible entries share the transcript ctrl+o state.
     open: bool = false,
     details: run_details.State = .{},
+    operation_states: std.ArrayList(run_details.OperationState) = .empty,
     cached: ?struct {
         width: u16,
         len: usize,
@@ -97,6 +98,7 @@ pub const Entry = struct {
         e.run_title.deinit(gpa);
         e.simple_title.deinit(gpa);
         e.file_parts.deinit(gpa);
+        e.operation_states.deinit(gpa);
         e.changes.deinit(gpa);
         for (e.agents.items) |*p| p.deinit(gpa);
         e.agents.deinit(gpa);
@@ -106,6 +108,12 @@ pub const Entry = struct {
     }
 
     pub fn refreshLabel(e: *Entry, gpa: std.mem.Allocator) !void {
+        const count = if (run_details.ordered(e)) e.tool_summary.?.operations.len else 0;
+        if (e.operation_states.items.len != count) {
+            e.operation_states.clearRetainingCapacity();
+            try e.operation_states.resize(gpa, count);
+            @memset(e.operation_states.items, .{});
+        }
         e.label.clearRetainingCapacity();
         e.file_suffixes.clearRetainingCapacity();
         e.run_title.clearRetainingCapacity();
@@ -253,7 +261,9 @@ pub const Entry = struct {
         if (e.simple and (e.kind == .bill or e.kind == .changes)) return 0;
         if (e.kind == .run) {
             const rows = e.height(win);
-            if (commit) {
+            if (commit and e.operation_states.items.len > 0) {
+                _ = run_details.drawOrdered(e, win, true);
+            } else if (commit) {
                 const prefix_rows = e.printRunPrefix(win, true);
                 if (e.open or e.changes.files.len > 0) _ = run_details.draw(e, win, true, prefix_rows);
             }
@@ -322,6 +332,14 @@ pub const Entry = struct {
         if (e.kind == .run) {
             // Viewport layout has already measured the entry at this width.
             const rows = e.cachedHeight(win) orelse return null;
+            if (e.operation_states.items.len > 0) {
+                if (row >= rows) return null;
+                for (e.operation_states.items, 0..) |state, i| {
+                    if (state.rows.count != 0 and row >= state.rows.first and row < state.rows.first +| state.rows.count) return .{ .first = state.rows.first, .rows = state.rows.count, .action = .{ .bash = i } };
+                }
+                const hit = e.details.hit(e.changes.files, row) orelse return null;
+                return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
+            }
             const parent_rows = if (e.open or e.changes.files.len > 0) e.title_rows else rows;
             if (row < parent_rows) return .{ .first = 0, .rows = parent_rows };
             if ((!e.open and e.changes.files.len == 0) or row >= rows) return null;
@@ -334,7 +352,7 @@ pub const Entry = struct {
 
     pub fn toggleControl(e: *Entry, control_hit: Control) void {
         if (control_hit.action) |action| {
-            e.details.toggle(e, action);
+            if (e.operation_states.items.len > 0 and action == .details) e.open = !e.open else e.details.toggle(e, action);
         } else {
             e.toggleParent();
         }
@@ -342,7 +360,9 @@ pub const Entry = struct {
     }
 
     pub fn toggleParent(e: *Entry) void {
-        if (e.kind == .run and e.changes.files.len > 0) {
+        if (e.operation_states.items.len > 0) {
+            e.open = !e.open;
+        } else if (e.kind == .run and e.changes.files.len > 0) {
             if (e.changesOnly()) {
                 const expand = for (e.changes.files) |f| {
                     if (f.expanded()) break false;
@@ -441,7 +461,7 @@ pub const Entry = struct {
         if (e.cachedHeight(win)) |rows| return rows;
         var measure = win;
         measure.height = std.math.maxInt(u16);
-        const rows = if (e.kind == .run) blk: {
+        const rows = if (e.operation_states.items.len > 0) run_details.drawOrdered(e, measure, false) else if (e.kind == .run) blk: {
             const prefix_rows = e.printRunPrefix(measure, false);
             break :blk if (e.open or e.changes.files.len > 0) run_details.draw(e, measure, false, prefix_rows) else prefix_rows;
         } else e.print(measure, false);
