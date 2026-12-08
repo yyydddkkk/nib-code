@@ -30,7 +30,7 @@ All skills are disabled by default. Enable each in `$NIB_HOME/config.toml`:
 example = true
 ```
 
-Only `true` enables a skill; `false` or absence disables it. Enabled entries without corresponding files are excluded from the index; `/status` shows the missing count. `/skills` opens a filterable toggle menu of discovered skills, sources, switches, and short descriptions; Space or Enter toggles the selected skill; `/skills on <name>` and `/skills off <name>` atomically update global configuration, preserving other content. Skills with model invocation disabled cannot be enabled.
+Only `true` enables a skill; `false` or absence disables it. Enabled entries without corresponding files are excluded from the index; `/status` shows the missing count. `/skills` opens a filterable toggle menu of discovered skills, sources, switches, and short descriptions; Space toggles the selected skill without closing the list. Enter or Tab inserts `$name ` into the editor without sending or changing the switch; Esc closes the list; `/skills on <name>` and `/skills off <name>` atomically update global configuration, preserving other content. Skills with model invocation disabled cannot be enabled.
 
 Switches affect new Sessions only; the current Session's system is unchanged. `/status`'s `Skills: N on · M found` shows counts from Session creation.
 

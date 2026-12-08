@@ -82,7 +82,7 @@ def tui_menu(tmp):
 
 
 def tui_scroll_skills(tmp):
-    with fixture(tmp, []) as (terminal, _, _):
+    with fixture(tmp, []) as (terminal, home, _):
         for i in range(14):
             skill = tmp / f".nib/skills/task-{i:02}/SKILL.md"
             skill.parent.mkdir(parents=True)
@@ -98,6 +98,13 @@ def tui_scroll_skills(tmp):
         wait_for(lambda: "Task number 13" in visible(), "last skill after scrolling")
         terminal.send("\t")
         wait_for(lambda: "$task-13 " in visible(), "accepted last skill")
+        terminal.send("\x15/skills\r")
+        wait_for(lambda: "Task number 00" in visible(), "first skill in /skills")
+        terminal.send("\x1b[B" * 13)
+        wait_for(lambda: "Task number 13" in visible(), "last /skills row after scrolling")
+        terminal.send("\r")
+        wait_for(lambda: "$task-13 " in visible() and "Space toggle" not in visible(), "inserted last /skills row")
+        assert not (home / "config.toml").exists(), "selecting a skill must not enable it"
 
 
 if __name__ == "__main__":

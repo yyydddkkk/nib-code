@@ -31,7 +31,7 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .simple = .{ .group = .view, .help = "toggle " ++ mode.name ++ " mode", .while_busy = true },
     .mcp = .{ .group = .view, .args = "[on|off <id>]", .help = "list or enable MCP servers for new sessions" },
     .plugins = .{ .group = .view, .args = "[on|off <name>]", .help = "list or enable plugins for new sessions" },
-    .skills = .{ .group = .view, .args = "[on|off <name>]", .help = "list or enable skills for new sessions" },
+    .skills = .{ .group = .view, .args = "[on|off <name>]", .help = "choose or toggle skills" },
     .status = .{ .group = .view, .help = "timing, cache and Codex usage", .while_busy = true },
     .tasks = .{ .group = .view, .help = "background tasks", .while_busy = true },
     .stop = .{ .args = "<id>", .help = "stop a task; changes may remain", .while_busy = true, .choices = .tasks, .needs_arg = true },
@@ -104,6 +104,7 @@ pub const Candidate = struct {
     is_path: bool = false,
     toggle: ?bool = null,
     disabled: bool = false,
+    skill_mention: bool = false,
 
     pub fn group(c: Candidate) ?Group {
         return if (c.value == null) specs.get(c.command).group else null;
@@ -321,6 +322,7 @@ fn openToggles(app: *App, c: Command) !void {
                 const source = try module.source(a, skill.location, home, app.session.options.user_home, root);
                 const detail = try std.fmt.allocPrint(a, "{s} · {s}", .{ source, if (skill.disabled) "model invocation disabled" else std.mem.sliceTo(skill.description, '\n') });
                 try toggleRow(a, &rows, c, skill.name, detail, !skill.disabled and config.skillEnabled(settings, skill.name), skill.disabled);
+                rows.items[rows.items.len - 1].skill_mention = true;
             }
             for (settings) |setting| {
                 if (!setting.enabled) continue;
@@ -372,7 +374,8 @@ fn openToggles(app: *App, c: Command) !void {
     for (rows.items) |row| if (row.toggle == true) {
         count += 1;
     };
-    app.menu.hint = try std.fmt.allocPrint(app.menu.pin_arena.allocator(), "{s} · {d}/{d} on · Space toggle · Applies to new sessions", .{ slashName(c), count, rows.items.len });
+    const keys_hint = if (c == .skills) "Space toggle · Enter insert · New sessions" else "Space toggle · Applies to new sessions";
+    app.menu.hint = try std.fmt.allocPrint(app.menu.pin_arena.allocator(), "{s} · {d}/{d} on · {s}", .{ slashName(c), count, rows.items.len, keys_hint });
 }
 
 pub fn pinnedKey(app: *App, k: vaxis.Key) !void {
@@ -390,6 +393,17 @@ pub fn pinnedKey(app: *App, k: vaxis.Key) !void {
     }
     if (k.matches(vaxis.Key.up, .{})) return menu.move("", false);
     if (k.matches(vaxis.Key.down, .{})) return menu.move("", true);
+    if (menu.isSkillMenu() and (k.matches(vaxis.Key.enter, .{}) or k.matches(vaxis.Key.tab, .{}))) {
+        const chosen = menu.selected("") orelse return;
+        if (!chosen.skill_mention) return app.report(.err, "skill not found: {s}", .{chosen.label});
+        const mention = try std.fmt.allocPrint(gpa, "${s} ", .{chosen.label});
+        defer gpa.free(mention);
+        try app.input.replace(gpa, mention);
+        menu.unpin();
+        menu.inputChanged(app.input.text());
+        app.panel.clear();
+        return;
+    }
     if (k.matches(vaxis.Key.enter, .{}) or (menu.pin_kind == .toggle and k.matches(' ', .{}))) {
         const chosen = menu.selected("") orelse return;
         if (chosen.disabled) return;
