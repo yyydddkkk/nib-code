@@ -45,6 +45,25 @@ pub const Viewport = struct {
 
     revision: usize = 0,
     new_output: bool = false,
+    disclosure: ?struct { entry: usize, control: Entry.Control } = null,
+
+    pub const Sticky = struct { anchor: Anchor, rows: u16 };
+
+    pub fn sticky(v: *Viewport, entries: []Entry, win: vaxis.Window, top: Anchor) ?Sticky {
+        const target = v.disclosure orelse return null;
+        if (target.entry >= entries.len) {
+            v.disclosure = null;
+            return null;
+        }
+        if (target.entry != top.entry) return null;
+        const region = entries[target.entry].disclosure(win, target.control) orelse {
+            v.disclosure = null;
+            return null;
+        };
+        const heading = region.heading;
+        if (heading.count == 0 or heading.count >= win.height or region.end -| heading.first <= win.height or top.row <= heading.first or top.row >= region.end) return null;
+        return .{ .anchor = .{ .entry = target.entry, .row = heading.first }, .rows = @min(heading.count, region.end - top.row) };
+    }
 
     pub fn observe(v: *Viewport, revision: usize, was_scrolled: bool) void {
         if (v.top == null or !was_scrolled) v.new_output = false else if (v.revision != revision) v.new_output = true;
@@ -52,6 +71,9 @@ pub const Viewport = struct {
     }
 
     pub fn removed(v: *Viewport, index: usize) void {
+        if (v.disclosure) |*target| {
+            if (target.entry > index) target.entry -= 1 else if (target.entry == index) v.disclosure = null;
+        }
         if (v.top) |*top| {
             if (top.entry > index) top.entry -= 1 else if (top.entry == index) top.row = 0;
         }

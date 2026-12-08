@@ -5,7 +5,7 @@ const FileDiff = @import("changes.zig").ChangeText.FileDiff;
 
 pub const preview_lines = 20;
 pub const Action = union(enum) { details, result, full_result, script, file: usize, bash: usize };
-pub const OperationState = struct { open: bool = false, rows: Rows = .{}, heading_rows: Rows = .{}, label: [128]u8 = undefined };
+pub const OperationState = struct { open: bool = false, rows: Rows = .{}, heading_rows: Rows = .{}, body_end: u16 = 0, label: [128]u8 = undefined };
 pub const Rows = struct {
     first: u16 = 0,
     count: u16 = 0,
@@ -52,6 +52,18 @@ pub const State = struct {
             if (f.heading_rows.contains(row)) return .{ .action = .{ .file = i }, .rows = f.heading_rows };
         }
         return null;
+    }
+
+    pub const Disclosure = struct { heading: Rows, end: u16 };
+
+    pub fn disclosure(s: *const State, e: anytype, action: Action, height: u16) ?Disclosure {
+        return switch (action) {
+            .file => |i| if (i < e.changes.files.len and e.changes.files[i].expanded()) .{ .heading = e.changes.files[i].heading_rows, .end = e.changes.files[i].body_end } else null,
+            .bash => |i| if (i < e.operation_states.items.len and e.operation_states.items[i].open) .{ .heading = e.operation_states.items[i].rows, .end = e.operation_states.items[i].body_end } else null,
+            .result => if (s.expanded(e) and s.resultExpanded(e)) .{ .heading = s.layout.result, .end = s.layout.script.first } else null,
+            .script => if (s.expanded(e) and s.script_open) .{ .heading = s.layout.script, .end = height } else null,
+            .details, .full_result => null,
+        };
     }
 
     pub fn expanded(s: *const State, e: anytype) bool {
@@ -287,6 +299,7 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
                 if (groups > 1 and editGroup(ops, f.header[0..f.path_len]) != i) continue;
                 p.file(f, f.expanded(), e.details.layout.columns);
                 if (f.expanded()) p.diff(f.diff, e.code_bg);
+                if (!commit) f.body_end = p.row;
             }
             i += 1;
             while (i < ops.len and isEdit(ops[i].name)) : (i += 1) {}
@@ -307,6 +320,7 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
                     p.line(if (single) 4 else 6, &.{.{ .text = if (b.output.?.len == 0) "No output" else std.mem.trimEnd(u8, b.output.?, "\n") }}, null);
                     if (b.truncated) p.line(if (single) 4 else 6, &.{.{ .text = "Output preview truncated", .style = .{ .dim = true } }}, null);
                 }
+                if (!commit) s.body_end = p.row;
             }
             continue;
         }
@@ -344,6 +358,7 @@ pub fn drawFiles(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) 
     for (e.changes.files) |*f| {
         p.file(f, f.expanded(), e.details.layout.columns);
         if (f.expanded()) p.diff(f.diff, e.code_bg);
+        if (!commit) f.body_end = p.row;
     }
     return p.row;
 }

@@ -51,7 +51,15 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         scroll.observe(s.revision, saved_scroll.top != null);
         activity_status.new_output = scroll.new_output;
     }
-    drawBody(win, body, entries, top, s);
+    drawBody(body, entries, top, s);
+    const sticky = scroll.sticky(entries, body, top);
+    if (sticky) |header| {
+        const e = &entries[header.anchor.entry];
+        const strip = body.child(.{ .height = header.rows });
+        strip.clear();
+        _ = e.print(strip.child(.{ .y_off = -@as(i17, header.anchor.row) }), true);
+        if (s.hovered == header.anchor.entry and s.hovered_row == header.anchor.row) shadeRows(strip, 0, header.rows, if (e.kind == .run) s.run_hover_bg else s.hover_bg);
+    }
     if (win.width >= 3) {
         if (@import("viewport.zig").Scrollbar.layout(entries, body, top)) |bar| {
             for (0..body.height) |row| {
@@ -109,7 +117,7 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     if (s.cfg.simple) input.placeholder = "";
     defer input.placeholder = placeholder;
     input.draw(win.child(.{ .x_off = x, .y_off = input_y + @as(u16, if (framed) 1 else 0), .width = input_w, .height = input_h }));
-    return .{ .top = top, .window = body };
+    return .{ .top = top, .window = body, .sticky = sticky };
 }
 
 /// Framed terminals of 8+ rows always reserve the status row so the input never moves; while the line has text it also reserves a blank row above it, keeping the line off the transcript. Smaller ones reserve the text row only while it has text.
@@ -129,7 +137,7 @@ fn prepareEntries(entries: []Entry, simple: bool) void {
     }
 }
 
-fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
+fn drawBody(body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
     const body_h = body.height;
     var y: i32 = -@as(i32, top.row);
     for (entries[top.entry..], top.entry..) |*e, index| {
@@ -143,16 +151,20 @@ fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @impor
             const first = if (control_hit) |c| c.first else 0;
             const rows = if (control_hit) |c| c.rows else 0;
             const bg = if (e.kind == .run) s.run_hover_bg else s.hover_bg;
-            for (0..body_h) |row| {
-                if (@as(i32, @intCast(row)) < y + first or @as(i32, @intCast(row)) >= y + first + rows) continue;
-                for (0..body.width) |col| {
-                    const cell = &win.screen.buf[(@as(usize, @intCast(body.y_off)) + row) * win.screen.width + col + @as(usize, @intCast(body.x_off))];
-                    cell.style.bg = bg;
-                    cell.default = false;
-                }
-            }
+            shadeRows(body, y + first, rows, bg);
         }
         y += e.extent(body);
+    }
+}
+
+fn shadeRows(body: vaxis.Window, first: i32, rows: u16, bg: vaxis.Color) void {
+    for (0..body.height) |row| {
+        if (@as(i32, @intCast(row)) < first or @as(i32, @intCast(row)) >= first + rows) continue;
+        for (0..body.width) |col| {
+            const cell = &body.screen.buf[(@as(usize, @intCast(body.y_off)) + row) * body.screen.width + col + @as(usize, @intCast(body.x_off))];
+            cell.style.bg = bg;
+            cell.default = false;
+        }
     }
 }
 
@@ -350,6 +362,46 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     try testing.expectEqual(@as(u16, 22), screen.cursor.row);
     try testing.expect(screen.cursor_vis);
     try testing.expectEqualStrings("i", screen.readCell(3, 15).?.char.grapheme);
+}
+
+test "clicked long detail sticks at the top with the original heading hit target" {
+    const a = testing.allocator;
+    var screen = try vaxis.Screen.init(a, .{ .cols = 60, .rows = 12, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(a);
+    const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 60, .height = 12, .screen = &screen };
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.startRun(a, "script");
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(a);
+    for (0..40) |i| try lines.print(a, "body-{d}\n", .{i});
+    try t.endRun(a, true, lines.items, 1, .{});
+    try t.add(a, .info, lines.items);
+    const e = &t.entries.items[0];
+    e.details.open = true;
+    e.details.full_result = true;
+    var input: Editor = .{};
+    defer input.deinit(a);
+    var scroll: Viewport = .{ .top = .{ .row = 0 } };
+    var text: status.Text = .{};
+    const initial = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?;
+    const control = e.control(initial.window, 1).?;
+    try testing.expect(control.action.? == .result);
+    scroll.disclosure = .{ .entry = 0, .control = control };
+    const region = e.disclosure(initial.window, control).?;
+    scroll.top = .{ .row = 10 };
+    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?;
+    try testing.expectEqualStrings("R", screen.readCell(5, 0).?.char.grapheme);
+    try testing.expectEqualDeep(@as(?Viewport.Sticky, .{ .anchor = .{ .row = 1 }, .rows = 1 }), frame.sticky);
+    const history = @import("selection/history.zig");
+    try testing.expectEqualDeep(history.Position{ .entry = 0, .row = 1, .col = 5 }, history.position(frame, t.entries.items, 5, 0).?);
+    try testing.expectEqualDeep(history.Position{ .entry = 0, .row = 11, .col = 7 }, history.position(frame, t.entries.items, 7, 1).?);
+    scroll.top = .{ .row = region.end };
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky == null);
+    scroll.top = .{ .row = 10 };
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky != null);
+    e.toggleControl(control);
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky == null);
 }
 
 test "scrollbar occupies only the right transcript margin and disappears when content fits" {

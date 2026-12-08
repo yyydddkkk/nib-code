@@ -1111,6 +1111,16 @@ pub const App = struct {
         const control_hit = e.control(frame.window, row) orelse return;
         e.toggleControl(control_hit);
         app.scroll.toggled(frame.top, control_hit.action == null and app.transcript.latestDetails() == entry);
+        if (e.disclosure(frame.window, control_hit) != null) {
+            app.scroll.disclosure = .{ .entry = entry, .control = control_hit };
+        } else {
+            if (frame.sticky) |header| {
+                if (header.anchor.entry == entry and header.anchor.row == control_hit.first) app.scroll.top = header.anchor;
+            }
+            if (app.scroll.disclosure) |target| {
+                if (target.entry == entry and std.meta.eql(target.control.action, control_hit.action) and target.control.group == control_hit.group) app.scroll.disclosure = null;
+            }
+        }
     }
 
     pub fn toggleSimple(app: *App) !void {

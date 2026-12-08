@@ -182,6 +182,27 @@ def test_click_and_ctrl_o_open_single_runs(tmp):
         assert terminal.child.poll() is None
 
 
+def test_long_bash_heading_sticks_and_collapses(tmp):
+    reply = Reply(code="await tools.bash({command: 'seq 100 179'})")
+    with fixture(tmp, [reply, Reply('done reading')]) as (terminal, _, __):
+        terminal.send("long output\r")
+        terminal.wait_turn("done reading")
+
+        def view():
+            return screen(terminal.read(), 120, 32)
+
+        row = next(i for i, line in enumerate(view()) if 'seq 100 179' in line)
+        terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
+        wait_for(lambda: any('100' in line and 'seq' not in line for line in view()), "output opened")
+        terminal.send(mouse(65, 1, 10) * 8)
+        wait_for(lambda: 'seq 100 179' in view()[0] and any('130' in line for line in view()), "sticky command heading")
+        terminal.send(mouse(65, 1, 10) * 5)
+        wait_for(lambda: 'seq 100 179' in view()[0] and any('145' in line for line in view()), "heading remains while output scrolls")
+        terminal.send(mouse(0, 10, 0) + mouse(0, 10, 0, release=True))
+        wait_for(lambda: not any(line.strip(' ┃│') == '145' for line in view()) and any('done reading' in line for line in view()), "sticky heading collapses output")
+        assert sum('seq 100 179' in line for line in view()) == 1
+
+
 def test_edit_run_shows_only_diff(tmp):
     code = ('/* edit-script-marker */ console.log(await tools.edit('
             '{path: "sample.txt", old_text: "before-edit", new_text: "after-edit"}));')
@@ -424,7 +445,7 @@ if __name__ == "__main__":
         for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
                      test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
-                     test_edit_run_shows_only_diff, test_mixed_run_orders_edit_and_bash, test_interleaved_edits,
+                     test_long_bash_heading_sticks_and_collapses, test_edit_run_shows_only_diff, test_mixed_run_orders_edit_and_bash, test_interleaved_edits,
                      test_interleaved_same_file_fallback, test_caught_edit_failure_keeps_result_and_script,
                      test_reload, test_continue_restores_bash_rows, test_simple_mode):
             test(Path(directory) / test.__name__)

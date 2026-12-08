@@ -327,7 +327,26 @@ pub const Entry = struct {
         return rows;
     }
 
-    pub const Control = struct { first: u16, rows: u16, action: ?run_details.Action = null };
+    pub const Control = struct { first: u16, rows: u16, action: ?run_details.Action = null, group: ?usize = null };
+
+    pub fn disclosure(e: *Entry, win: vaxis.Window, c: Control) ?run_details.State.Disclosure {
+        const h = e.height(win);
+        if (c.action) |action| return e.details.disclosure(e, action, h);
+        if (e.kind != .run) {
+            if (!e.open or !e.collapsible()) return null;
+            return .{ .heading = .{ .first = 0, .count = e.toggleRows(win) }, .end = h };
+        }
+        const open = if (e.changesOnly()) blk: {
+            for (e.changes.files) |f| if (f.expanded()) break :blk true;
+            break :blk false;
+        } else e.details.expanded(e);
+        if (!open) return null;
+        const heading: run_details.Rows = if (c.group) |i| blk: {
+            if (i >= e.operation_states.items.len) return null;
+            break :blk e.operation_states.items[i].heading_rows;
+        } else .{ .first = 0, .count = e.title_rows };
+        return .{ .heading = heading, .end = h };
+    }
 
     pub fn control(e: *Entry, win: vaxis.Window, row: u16) ?Control {
         if (e.kind == .run) {
@@ -337,7 +356,7 @@ pub const Entry = struct {
                 if (row >= rows) return null;
                 for (e.operation_states.items, 0..) |state, i| {
                     if (state.rows.count != 0 and row >= state.rows.first and row < state.rows.first +| state.rows.count) return .{ .first = state.rows.first, .rows = state.rows.count, .action = .{ .bash = i } };
-                    if (state.heading_rows.count != 0 and row >= state.heading_rows.first and row < state.heading_rows.first +| state.heading_rows.count) return .{ .first = state.heading_rows.first, .rows = state.heading_rows.count };
+                    if (state.heading_rows.count != 0 and row >= state.heading_rows.first and row < state.heading_rows.first +| state.heading_rows.count) return .{ .first = state.heading_rows.first, .rows = state.heading_rows.count, .group = i };
                 }
                 const hit = e.details.hit(e.changes.files, row) orelse return null;
                 return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
