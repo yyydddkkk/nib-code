@@ -116,6 +116,22 @@ pub fn build(b: *std.Build) void {
     b.step("bench-scheduler", "Measure native tool scheduling (ReleaseFast only)").dependOn(&bench_run.step);
     const bench_tests = b.addRunArtifact(b.addTest(.{ .root_module = bench_module }));
     b.step("test-bench-scheduler", "Test scheduler benchmark probes and fixtures").dependOn(&bench_tests.step);
+
+    const real_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/bench_tools.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "vaxis", .module = vaxis },
+            .{ .name = "qjs", .module = qjs_c.createModule() },
+            .{ .name = "build_options", .module = options.createModule() },
+            .{ .name = "sandbox_probe_options", .module = benchmark_probe.createModule() },
+        },
+    });
+    real_bench_module.linkLibrary(qjs);
+    const real_bench = b.addExecutable(.{ .name = "bench-tools", .root_module = real_bench_module });
+    const real_bench_install = b.addInstallArtifact(real_bench, .{});
+    b.step("bench-tools", "Build standalone real-tool benchmark (ReleaseFast only)").dependOn(&real_bench_install.step);
 }
 
 fn patchedVaxis(b: *std.Build, dep: *std.Build.Dependency) *std.Build.Module {

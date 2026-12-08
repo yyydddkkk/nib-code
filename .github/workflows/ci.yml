@@ -86,6 +86,8 @@ jobs:
       - run: zig build test --summary all
       - run: zig build test-bench-scheduler -Doptimize=ReleaseFast --summary all
       - run: python3 tests/test_bench_scheduler.py
+      - run: zig build bench-tools -Doptimize=ReleaseFast
+      - run: python3 tests/test_bench_tools.py
 
   windows-cli:
     needs: plan
@@ -123,6 +125,8 @@ jobs:
       - run: zig build test --summary all
       - run: zig build test-bench-scheduler -Doptimize=ReleaseFast --summary all
       - run: python3 tests/test_bench_scheduler.py
+      - run: zig build bench-tools -Doptimize=ReleaseFast
+      - run: python3 tests/test_bench_tools.py
 
   e2e-linux:
     needs: [list, build-linux]
