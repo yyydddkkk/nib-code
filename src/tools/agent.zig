@@ -113,7 +113,7 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     defer gpa.free(depth);
     try env.put("NIB_AGENT_DEPTH", depth);
     try env.put("NIB_PARENT_SESSION_ID", t.session_id orelse return error.MissingSessionId);
-    const executable = try std.process.executablePathAlloc(t.io, gpa);
+    const executable = try process.selfExecutable(t.io, gpa);
     defer gpa.free(executable);
     if (cfg.api_key_env != null or cfg.key_source == .store) cfg.api_key = "";
     const input = fork_input orelse try std.json.Stringify.valueAlloc(gpa, @import("agent/input.zig").Input{ .prompt = a.value.prompt, .config = cfg, .undo_dir = t.undo_dir }, .{});

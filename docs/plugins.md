@@ -14,7 +14,7 @@ nib plugin off my-plugin
 nib plugin uninstall my-plugin
 ```
 
-In the TUI, `/plugins` lists installed packages and their compatibility limitations; `/plugins on <name>` and `/plugins off <name>` change the same switches. Installation requires no provider credentials. Git sources require Git; local directory installation does not.
+In the TUI, `/plugins` opens a filterable menu of installed packages and their compatibility limitations; Space or Enter toggles the selected package; `/plugins on <name>` and `/plugins off <name>` change the same switches. Installation requires no provider credentials. Git sources require Git; local directory installation does not.
 
 Every installation is disabled, including a reinstall. Installing copies files without running package commands or discovering MCP tools. Only explicitly enabled packages contribute to new Sessions. Enabled packages activate their supported components together; package skills do not need separate `/skills` switches. An off package is also unavailable to explicit mentions and commands.
 

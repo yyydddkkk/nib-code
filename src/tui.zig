@@ -273,6 +273,9 @@ pub const App = struct {
     title_branch: ?[]u8 = null,
     title_buf: [512]u8 = undefined,
     /// Shown on the status line until the next key or click; not part of the transcript.
+    result_row: u16 = std.math.maxInt(u16),
+    menu_visible: bool = false,
+    panel: @import("tui/command_panel.zig").Panel = .{},
     notice: ?[]const u8 = null,
     notice_buf: [256]u8 = undefined,
     /// Set by the first ctrl+c; any other key or click disarms it, a second ctrl+c quits.
@@ -330,6 +333,7 @@ pub const App = struct {
         }
         app.prediction.deinit(app.gpa);
         app.side.deinit();
+        app.panel.deinit(app.gpa);
         app.codex_usage_job.cancel(app.io);
         app.files.deinit(app.gpa);
         for ([_]?[]u8{ app.project, app.work_dir, app.title_project, app.title_branch }) |owned| if (owned) |text| app.gpa.free(text);
@@ -393,6 +397,14 @@ pub const App = struct {
                 app.paste_buf.clearRetainingCapacity();
             },
             .mouse => |m| {
+                if (app.menu_visible and m.row >= app.status_text.menu_start and m.row < @as(i32, app.status_text.menu_start) + @as(i32, app.status_text.menu_indices.len)) {
+                    if (app.status_text.menu_indices[@intCast(m.row - @as(i32, app.status_text.menu_start))]) |index| {
+                        if (m.type == .press and m.button == .left) {
+                            app.menu.sel = index;
+                            return app.onKey(.{ .codepoint = vaxis.Key.enter });
+                        }
+                    }
+                }
                 if (m.type == .motion and !app.selection.active) {
                     app.hovered = null;
                     app.hovered_row = null;
@@ -422,8 +434,10 @@ pub const App = struct {
                     if (m.type == .press) {
                         if (!app.selection.active or app.selection.history == null) app.selection.clear();
                         const amount: i32 = if (m.button == .wheel_up) -3 else 3;
-                        if (m.row < app.side.rows(app.vx.window().height)) {
+                        if (app.side.visible and m.row >= app.vx.window().height - app.side.rows(app.vx.window().height)) {
                             app.side.scroll +|= amount;
+                        } else if (app.panel.text.items.len != 0 and m.row >= app.result_row) {
+                            app.panel.scroll +|= amount;
                         } else {
                             app.scroll.pending += amount;
                         }
@@ -507,7 +521,7 @@ pub const App = struct {
                 app.turn_runs += 1;
                 app.activity.tool = "";
                 app.activity.set(app.io, .running);
-                try app.transcript.startRunIn(gpa, r.code, r.cwd, app.step_effort);
+                try app.transcript.startRunWithEffort(gpa, r.code, app.step_effort);
             },
             .run_end => |r| {
                 const elapsed = app.activity.label(app.io).ms;
@@ -523,7 +537,9 @@ pub const App = struct {
                 app.retry_len = line.len;
             },
             .notice => |msg| {
-                if (std.mem.startsWith(u8, msg, "hook ") and !std.mem.startsWith(u8, msg, "hook turn_end ")) {
+                if (app.turn != null and app.turn.?.compact) {
+                    try app.commandResult(.info, msg);
+                } else if (std.mem.startsWith(u8, msg, "hook ") and !std.mem.startsWith(u8, msg, "hook turn_end ")) {
                     try app.transcript.hookNotice(gpa, msg);
                 } else try app.transcript.add(gpa, .info, msg);
             },
@@ -556,8 +572,14 @@ pub const App = struct {
             .done => {
                 app.transcript.clearRetry(gpa, &app.scroll);
                 const canceled = app.turn.?.cancel.load(.acquire);
-                const predict = !canceled and !app.turn.?.compact and app.reflecting == null;
+                const compact = app.turn.?.compact;
+                const predict = !canceled and !compact and app.reflecting == null;
                 try app.finishTurn();
+                if (compact) {
+                    if (canceled) try app.commandResult(.info, "Compaction canceled");
+                    try app.finishQueued(!canceled);
+                    return true;
+                }
                 try app.saveReflection();
                 try app.appendBill();
                 if (canceled) try app.recoveryHint(.canceled) else try app.appendChanges();
@@ -565,7 +587,7 @@ pub const App = struct {
                 if (predict) app.predictNext();
             },
             .issue => |msg| {
-                try app.transcript.add(gpa, .info, msg);
+                try app.commandResult(.info, msg);
             },
             .issues_done => {
                 if (app.issues) |job| job.finish();
@@ -576,6 +598,12 @@ pub const App = struct {
                 const msg = failure.message;
                 app.stopReflecting();
                 const canceled = app.turn.?.cancel.load(.acquire);
+                if (app.turn.?.compact) {
+                    try app.commandResult(if (canceled) .info else .err, if (canceled) "Compaction canceled" else msg);
+                    try app.finishTurn();
+                    try app.finishQueued(false);
+                    return true;
+                }
                 if (!canceled) {
                     app.transcript.discardAttempt(gpa);
                     try app.transcript.failure(gpa, msg, failure.reason);
@@ -621,6 +649,10 @@ pub const App = struct {
             return true;
         }
         if (k.matches('d', .{ .ctrl = true }) and input.text().len == 0) return false;
+        if (app.menu.isPinned() and app.menu.pin_kind != .provider) {
+            try commands.pinnedKey(app, k);
+            return true;
+        }
         if (app.flow.active() or app.menu.isPinned()) {
             try providers.key(app, k);
             return true;
@@ -635,6 +667,19 @@ pub const App = struct {
                 app.side.scroll +|= if (k.matches(vaxis.Key.page_up, .{})) -distance else distance;
                 return true;
             }
+        }
+        if (app.panel.text.items.len != 0) {
+            if (k.matches(vaxis.Key.escape, .{})) {
+                app.panel.clear();
+                return true;
+            }
+            if (k.matches(vaxis.Key.page_up, .{}) or k.matches(vaxis.Key.page_down, .{})) {
+                const distance: i32 = @intCast(app.scrollDistance());
+                app.panel.scroll +|= if (k.matches(vaxis.Key.page_up, .{})) -distance else distance;
+                return true;
+            }
+            if (app.panel.pending_usage) app.codex_usage_generation +%= 1;
+            app.panel.clear();
         }
         const paste_image = isClipboardImageKey(k);
         app.menu.sync(app.io, input, app.session);
@@ -659,8 +704,18 @@ pub const App = struct {
         } else if (selected != null and k.matches(vaxis.Key.enter, .{}) and !app.pasting) {
             const line = try selected.?.line(gpa);
             defer gpa.free(line);
+            if (selected.?.command == .model and selected.?.value != null and app.turn == null and !std.mem.eql(u8, line, input.text())) {
+                const arg = try gpa.dupe(u8, selected.?.value.?);
+                defer gpa.free(arg);
+                const consumed = try input.take(gpa);
+                gpa.free(consumed);
+                app.menu.inputChanged(input.text());
+                app.panel.clear();
+                try commands.openEffort(app, arg);
+                return true;
+            }
             try input.replace(gpa, line);
-            if (app.turn == null or commands.allowedWhileBusy(line)) submitted = try input.take(gpa) else app.notice = "Turn running · retry command when it ends";
+            if (app.turn == null or commands.allowedWhileBusy(line)) submitted = try input.take(gpa) else try app.commandResult(.err, "Turn running · retry command when it ends");
         } else if (k.matches(vaxis.Key.escape, .{})) {
             if (app.turn) |t| t.cancel.store(true, .release);
         } else if (k.matches(vaxis.Key.page_up, .{})) {
@@ -686,7 +741,7 @@ pub const App = struct {
                 app.notice = "Turn running · images send with the next message";
             } else if (app.turn == null or (commands.parse(input.text()) == null or app.session.isPluginCommand(input.text())) or commands.allowedWhileBusy(input.text())) {
                 submitted = try input.take(gpa);
-            } else app.notice = "Turn running · retry command when it ends";
+            } else try app.commandResult(.err, "Turn running · retry command when it ends");
         } else {
             _ = try input.key(gpa, k);
         }
@@ -752,7 +807,7 @@ pub const App = struct {
                 return app.command(.btw, cmd.known.arg, line);
             }
         }
-        app.scroll = .{};
+        app.panel.clear();
         app.menu.forgetSessions();
         if (line.len == 0) return gpa.free(line);
         if (parsed) |cmd| {
@@ -762,6 +817,7 @@ pub const App = struct {
                 .known => |c| app.command(c.command, c.arg, line),
             };
         }
+        app.scroll = .{};
         if (!app.credentialed()) {
             gpa.free(line);
             return app.transcript.add(gpa, .err, "No provider · /provider to sign in");
@@ -834,17 +890,21 @@ pub const App = struct {
     pub fn report(app: *App, kind: EntryKind, comptime fmt: []const u8, args: anytype) !void {
         const message = try std.fmt.allocPrint(app.gpa, fmt, args);
         defer app.gpa.free(message);
-        try app.transcript.add(app.gpa, kind, message);
+        try app.commandResult(kind, message);
+    }
+
+    pub fn commandResult(app: *App, kind: EntryKind, message: []const u8) !void {
+        try app.panel.add(app.gpa, kind == .err, message);
     }
 
     pub fn requestCodexUsage(app: *App) !void {
-        if (app.pendingCodexUsage() != null) return;
+        if (app.panel.pending_usage) return;
         app.codex_usage_job.cancel(app.io);
         app.codex_usage_generation +%= 1;
         app.codex_usage_job.concurrent(app.io, fetchCodexUsage, .{ app.gpa, app.io, app.environ, app.loop, app.cfg, app.codex_usage_generation }) catch
             return app.report(.info, "Codex usage unavailable", .{});
         try app.report(.info, "Codex usage · checking…", .{});
-        app.transcript.entries.items[app.transcript.entries.items.len - 1].codex_usage_pending = true;
+        app.panel.pending_usage = true;
     }
 
     fn fetchCodexUsage(gpa: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, loop: *vaxis.Loop(Event), cfg: provider.Config, generation: u64) std.Io.Cancelable!void {
@@ -855,20 +915,13 @@ pub const App = struct {
         loop.postEvent(.{ .codex_usage = .{ .generation = generation, .snapshot = snapshot } }) catch {};
     }
 
-    fn pendingCodexUsage(app: *App) ?*@import("tui/transcript.zig").Entry {
-        for (app.transcript.entries.items) |*entry| if (entry.codex_usage_pending) return entry;
-        return null;
-    }
-
     fn showCodexUsage(app: *App, snapshot: ?codex_usage.Snapshot) !void {
-        const entry = app.pendingCodexUsage() orelse return;
+        if (!app.panel.pending_usage) return;
+        app.panel.pending_usage = false;
+        const checking = "\nCodex usage · checking…";
+        if (std.mem.endsWith(u8, app.panel.text.items, checking)) app.panel.text.shrinkRetainingCapacity(app.panel.text.items.len - checking.len);
         var buf: [256]u8 = undefined;
-        const text = if (snapshot) |usage| try status.codexUsageText(&buf, usage) else "Codex usage unavailable";
-        entry.text.clearRetainingCapacity();
-        try entry.text.appendSlice(app.gpa, text);
-        entry.codex_usage_pending = false;
-        entry.cached = null;
-        app.transcript.revision +%= 1;
+        try app.commandResult(.info, if (snapshot) |usage| try status.codexUsageText(&buf, usage) else "Codex usage unavailable");
     }
 
     fn recoveryHint(app: *App, reason: @import("tools/changes.zig").Recovery.Reason) !void {
@@ -910,7 +963,7 @@ pub const App = struct {
             defer app.gpa.free(id);
             const notice = try @import("tools/stop.zig").userStop(&app.session.tools, app.gpa, id);
             defer app.gpa.free(notice);
-            try app.transcript.add(app.gpa, .info, notice);
+            try app.commandResult(.info, notice);
         }
         if (!app.session.tools.background.anyPending(app.io)) {
             app.background_count = 0;
@@ -942,7 +995,9 @@ pub const App = struct {
             defer app.gpa.free(restored);
             try app.input.replace(app.gpa, restored);
             app.menu.inputChanged(app.input.text());
-            try app.report(.info, "{d} queued message{s} returned to input", .{ batch.items.items.len, if (batch.items.items.len == 1) "" else "s" });
+            const notice = try std.fmt.allocPrint(app.gpa, "{d} queued message{s} returned to input", .{ batch.items.items.len, if (batch.items.items.len == 1) "" else "s" });
+            defer app.gpa.free(notice);
+            try app.transcript.add(app.gpa, .info, notice);
         }
     }
 
@@ -1106,21 +1161,32 @@ pub const App = struct {
             .steps = app.steps,
             .background_count = app.background_count,
             .context = app.context,
-            .busy = if (app.turn != null) app.activity.label(app.io) else null,
+            .busy = if (app.turn != null and !app.turn.?.compact) app.activity.label(app.io) else null,
             .orbital = app.vx.caps.kitty_graphics and !app.vx.caps.no_color,
-            .notice = app.notice,
+            .notice = null,
             .detail = app.activityDetail(),
-            .hint = if (app.flow.active()) app.flow.hint(&app.flow_hint) else if (app.menu.isPinned()) "Choose a service" else "",
+            .hint = "",
             .signed_out = app.signed_out,
             .title = if (empty and !app.signed_out) app.titleLine() else "",
             .revision = app.transcript.revision,
         };
         const screen = app.vx.window();
-        const panel_rows = app.side.rows(screen.height);
-        const win = screen.child(.{ .y_off = panel_rows });
+        const side_rows = @min(app.side.rows(screen.height), screen.height -| 3);
+        var hint_buf: [512]u8 = undefined;
+        var elapsed: [64]u8 = undefined;
+        const hint = if (app.flow.active()) app.flow.hint(&app.flow_hint) else if (app.menu.isPinned()) (if (app.menu.query_len > 0) std.fmt.bufPrint(&hint_buf, "Filter: {s} · {s}", .{ app.menu.query[0..app.menu.query_len], app.menu.hint }) catch app.menu.hint else app.menu.hint) else if (app.turn != null and app.turn.?.compact) std.fmt.bufPrint(&hint_buf, "Compacting context · {s}", .{@import("tui/format.zig").duration(&elapsed, app.activity.label(app.io).turn_ms)}) catch "Compacting context" else "";
+        const hint_rows: u16 = if (hint.len != 0 and screen.height > side_rows + 4) 1 else 0;
+        const form_rows: u16 = if (app.flow.takesText() and screen.height > side_rows + hint_rows + 4) 1 else 0;
+        const result_win = screen.child(.{ .x_off = @min(2, screen.width), .width = screen.width -| 4 });
+        const notice_rows: u16 = if (app.notice != null and screen.height > side_rows + hint_rows + form_rows + 3) 1 else 0;
+        const result_rows = app.panel.rows(result_win, @min(screen.height / 2, screen.height -| (side_rows + hint_rows + form_rows + notice_rows + 3)));
+        const panel_rows = side_rows + hint_rows + form_rows + result_rows + notice_rows;
+        const win = screen.child(.{ .height = screen.height - panel_rows });
+        screen.child(.{ .y_off = win.height, .height = panel_rows }).clear();
         const selected = @min(app.menu.sel, menu.len -| 1);
         app.status_text.orbit_cell = null;
-        app.body = view.drawFrame(win, app.transcript.entries.items, visible_input, &app.scroll, menu, selected, s, &app.status_text);
+        app.body = view.drawFrame(win, app.transcript.entries.items, if (app.flow.takesText() and form_rows == 0) visible_input else &app.input, &app.scroll, menu, selected, s, &app.status_text);
+        app.menu_visible = menu.len != 0;
         if (app.link) |l| if (l.row < app.vx.screen.height) for (l.x0..@min(@as(usize, l.x1) + 1, app.vx.screen.width)) |col| {
             const cell = &app.vx.screen.buf[@as(usize, l.row) * app.vx.screen.width + col];
             cell.style.flags.ul_style = @backingInt(vaxis.Cell.Style.Underline.single);
@@ -1130,8 +1196,25 @@ pub const App = struct {
             if (app.body) |body| app.scroll.top = body.top;
         }
         app.selection.updateHistory(app.body, app.transcript.entries.items);
+        var row = win.height;
+        if (hint_rows > 0) {
+            _ = screen.child(.{ .x_off = 2, .y_off = row, .height = 1 }).printSegment(.{ .text = hint, .style = .{ .dim = true } }, .{ .wrap = .none });
+            row += 1;
+        }
+        if (form_rows > 0) {
+            visible_input.draw(screen.child(.{ .x_off = 3, .y_off = row, .height = form_rows, .width = screen.width -| 6 }));
+            row += form_rows;
+        }
+        app.result_row = row;
+        app.panel.draw(result_win.child(.{ .y_off = row, .height = result_rows }));
+        row += result_rows;
+        if (notice_rows > 0) {
+            const notice_win = result_win.child(.{ .y_off = row, .height = 1 });
+            const fitted = @import("tui/format.zig").fit(app.notice.?, notice_win.width);
+            _ = notice_win.print(&.{ .{ .text = fitted.text, .style = .{ .dim = true } }, .{ .text = fitted.suffix, .style = .{ .dim = true } } }, .{ .wrap = .none });
+        }
+        if (side_rows > 0) app.side.draw(screen.child(.{ .y_off = screen.height - side_rows, .height = side_rows }), app.code_bg);
         app.selection.highlightHistory(&app.vx.screen, app.body, app.transcript.entries.items);
-        if (panel_rows > 0) app.side.draw(screen.child(.{ .height = panel_rows }), app.code_bg);
         const refresh = app.vx.refresh;
         try app.vx.render(app.w);
         try app.orbital_display.draw(app.vx, app.w, app.status_text.orbit_cell, if (s.busy) |b| b.turn_ms else 0, app.terminal_bg, refresh);
@@ -1218,6 +1301,9 @@ test "wheel scrolls during history selection and ignores non-press wheel events"
     vx.screen = try vaxis.Screen.init(gpa, .{ .cols = 8, .rows = 3, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(gpa);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1251,6 +1337,9 @@ test "wheel scrolls during history selection and ignores non-press wheel events"
 test "key entry stays out of the editor, its history and drafts" {
     const gpa = std.testing.allocator;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.gpa = gpa;
     app.flow = .{ .gpa = gpa };
     defer app.flow.deinit();
@@ -1285,6 +1374,9 @@ test "key entry stays out of the editor, its history and drafts" {
 test "bracketed paste buffers newline and slash keys without executing them" {
     const gpa = std.testing.allocator;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1315,6 +1407,9 @@ test "ctrl+c quits only on a second consecutive press" {
     vx.screen = try vaxis.Screen.init(t.allocator, .{ .cols = 8, .rows = 3, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(t.allocator);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = t.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1350,6 +1445,9 @@ fn countingClipboard(_: std.mem.Allocator) clipboard.Result {
 test "empty or whitespace-only paste reads the clipboard image like Ctrl+V" {
     const gpa = std.testing.allocator;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = gpa };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1384,6 +1482,9 @@ test "empty or whitespace-only paste reads the clipboard image like Ctrl+V" {
 test "usage snapshots refresh the footer without reading the running Session" {
     const t = std.testing;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1457,6 +1558,9 @@ test "turn_end forwards by value and defers bills until terminal content" {
     turn.gpa = t.allocator;
     turn.loop = &loop;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1492,6 +1596,9 @@ test "insertion notifications reach the queued user entry" {
     var turn: Turn = undefined;
     turn.loop = &loop;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1511,6 +1618,9 @@ test "background events own their payload and maintain running count" {
     turn.gpa = t.allocator;
     turn.loop = &loop;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1628,6 +1738,9 @@ test "shutdown closes a full queue before joining the canceled Turn" {
 test "Step events own effort and Runs keep their generating Step metadata" {
     const t = std.testing;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1658,6 +1771,9 @@ test "Step events own effort and Runs keep their generating Step metadata" {
 test "Run summary survives event queue and original summary destruction" {
     const t = std.testing;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1693,6 +1809,9 @@ test "cancel returns queued messages alongside an existing draft" {
         remaining.deinit(a);
     }
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = a;
@@ -1715,6 +1834,9 @@ test "cancel returns queued messages alongside an existing draft" {
 test "stream events distinguish reasoning text and Run arguments through retry" {
     const t = std.testing;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = t.allocator;
@@ -1764,6 +1886,9 @@ test "@ completion: Enter and Tab accept instead of sending, directories keep co
     const gpa = std.testing.allocator;
     var session: Session = undefined;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1814,6 +1939,9 @@ test "@ completion ignores emails and pasted mentions" {
     const gpa = std.testing.allocator;
     var session: Session = undefined;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1876,6 +2004,9 @@ test "click toggles only the Run title row under the pointer across wrapped line
     vx.screen = try vaxis.Screen.init(gpa, .{ .cols = 8, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(gpa);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1916,6 +2047,9 @@ test "a drag across a Run title selects instead of toggling" {
     vx.screen = try vaxis.Screen.init(gpa, .{ .cols = 8, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(gpa);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     app.gpa = gpa;
@@ -1937,6 +2071,9 @@ test "toggling pins the view unless following the latest details entry" {
     vx.screen = try vaxis.Screen.init(gpa, .{ .cols = 8, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(gpa);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = std.testing.allocator };
     app.signed_out = false;
     clickApp(&app, &vx, .{ .entry = 1, .row = 2 }, null);
@@ -1965,6 +2102,9 @@ test "hover changes only between toggleable entries and summary clicks exclude d
     vx.screen = try vaxis.Screen.init(a, .{ .cols = 8, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(a);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.gpa = a;
     app.flow = .{ .gpa = a };
     clickApp(&app, &vx, .{}, .{});
@@ -1993,6 +2133,9 @@ test "hover changes only between toggleable entries and summary clicks exclude d
 test "Run hover has lower contrast than other controls with or without an RGB report" {
     const t = std.testing;
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.terminal_bg = null;
     app.hover_bg = .default;
     app.run_hover_bg = .default;
@@ -2025,6 +2168,9 @@ test "Ctrl+S variants toggle Simple mode silently, persist, and keep the draft" 
     session.options.home = root;
     session.cfg = .{ .base_url = "", .api_key = "", .model = "mock" };
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.gpa = t.allocator;
     app.io = t.io;
     app.session = &session;
@@ -2056,6 +2202,9 @@ test "file paths are links only when open is configured; a click runs the comman
     vx.screen = try vaxis.Screen.init(gpa, .{ .cols = 40, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer vx.screen.deinit(gpa);
     var app: App = undefined;
+    app.panel = .{};
+    app.result_row = std.math.maxInt(u16);
+    app.menu_visible = false;
     app.flow = .{ .gpa = gpa };
     app.signed_out = false;
     app.gpa = gpa;
@@ -2119,6 +2268,9 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         vx.screen = try vaxis.Screen.init(t.allocator, .{ .cols = width, .rows = 24, .x_pixel = 0, .y_pixel = 0 });
         defer vx.screen.deinit(t.allocator);
         var app: App = undefined;
+        app.panel = .{};
+        app.result_row = std.math.maxInt(u16);
+        app.menu_visible = false;
         app.gpa = t.allocator;
         app.io = t.io;
         app.flow = .{ .gpa = t.allocator };

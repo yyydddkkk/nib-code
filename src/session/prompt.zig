@@ -202,7 +202,7 @@ test "system prompt documents every tool in JavaScript" {
     try std.testing.expect(std.mem.indexOf(u8, prompt, "{{llm_options}}") == null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "TypeScript") == null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "backticks, ${ or backslashes") != null);
-    try std.testing.expect(std.mem.indexOf(u8, prompt, "last expression and console.log output share 16 KiB per Run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "last expression and console.log output share 32 KiB per Run") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "tool results inside JS remain complete") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to 8 at a time.") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "With semicolons, a bash call normally reports only the last command's exit status.") != null);
@@ -237,10 +237,10 @@ test "MCP API descriptions enter context only with enabled servers" {
 
 test "system prompt renders configured Run display budget" {
     const t = std.testing;
-    var host: tools.Tools = .{ .io = t.io, .home = "/unused", .cfg = .{ .base_url = "", .api_key = "", .model = "m", .limits = .{ .run_output_bytes = 32768 } } };
+    var host: tools.Tools = .{ .io = t.io, .home = "/unused", .cfg = .{ .base_url = "", .api_key = "", .model = "m", .limits = .{ .run_output_bytes = 16384 } } };
     const system = try renderSystem(t.allocator, "/work", &host, .default, null);
     defer t.allocator.free(system);
-    try t.expect(std.mem.indexOf(u8, system, "share 32 KiB per Run") != null);
+    try t.expect(std.mem.indexOf(u8, system, "share 16 KiB per Run") != null);
     try t.expect(std.mem.indexOf(u8, system, "known regression tests, expected results/fixtures and formatting") != null);
 }
 

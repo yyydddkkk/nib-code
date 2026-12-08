@@ -118,7 +118,7 @@ class ReplayTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_run_output_redaction_preserves_raw_js_and_artifact(self):
-        raw = "before: " + SYNTHETIC_TOKEN + " : " + "界" * 9000 + " :after\n"
+        raw = "before: " + SYNTHETIC_TOKEN + " : " + "界" * 12000 + " :after\n"
         for name in ("sample.txt", "copy.txt"):
             (self.cwd / name).write_text(raw)
         self.mock.reply(codes=[
@@ -411,7 +411,7 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(sum("meta" in r for r in run_rows), 1)
             self.assertEqual(set(run_rows[-1]), {"step", "run", "meta"})
             self.assertEqual(set(run_rows[-1]["meta"]), {"start_ms_epoch", "run_output_bytes", "output_policy", "end"})
-            self.assertEqual(run_rows[-1]["meta"]["run_output_bytes"], 16384)
+            self.assertEqual(run_rows[-1]["meta"]["run_output_bytes"], 32768)
         (self.cwd / "sample.txt").unlink()
         (self.cwd / "side-effect").unlink()
         before = len(self.mock.requests)
@@ -459,7 +459,7 @@ class ReplayTests(unittest.TestCase):
                 config.write_text(f"[limits]\nmax_steps = {limit}\n")
                 for step in range(1, limit + 1):
                     self.mock.reply(codes=[f'console.log("step-{step}");',
-                                           '"x".repeat(20000)'])
+                                           '"x".repeat(40000)'])
                 before = len(self.mock.requests)
                 result = self.command("ask", "--json", "limited replay probe", check=False)
                 self.assertEqual(result.returncode, 1, result.stderr)

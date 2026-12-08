@@ -44,8 +44,17 @@ def test_model(tmp):
         terminal.until(b"deepseek-flash")
         terminal.send("\x15/model gpt-6.1-t")
         wait_for(lambda: "/model gpt-6.1-t" in "\n".join(screen(terminal.read(), 120, 32)), "model filter")
-        terminal.send("\t\r")
-        terminal.until(b"NIB_PROVIDER overrides at startup")
+        terminal.send("\r")
+        terminal.wait_frame("Choose reasoning effort")
+        assert not model_saved("gpt-6.1-terra")
+        terminal.send("\x1b")
+        terminal.wait_frame("/model ")
+        wait_for(lambda: "Choose reasoning effort" not in "\n".join(screen(terminal.read(), 120, 32)), "back to model menu")
+        assert not model_saved("gpt-6.1-terra")
+        terminal.send("\x15/model gpt-6.1-t\r")
+        terminal.wait_frame("Choose reasoning effort")
+        terminal.send("\r")
+        terminal.wait_frame("NIB_PROVIDER overrides at startup")
         wait_for(lambda: model_saved("gpt-6.1-terra"), "saved model")
         assert logs() == {original}
         assert config.read_text().startswith('# keep\nprovider = "openai"\n# keep effort comment\n')
@@ -66,6 +75,7 @@ def test_model(tmp):
         terminal.send("/model deepseek/deepseek-flash\t\r")
         terminal.wait_frame("deepseek-flash · new session")
         wait_for(lambda: len(logs()) == 2, "DeepSeek session")
+        deep_id, = logs() - {original}
         terminal.send("/effort max\r")
         terminal.wait_frame("effort: max")
         terminal.send("again deepseek\r")
@@ -94,17 +104,19 @@ def test_model(tmp):
         terminal.send("/model openai/gpt-6.1-sol\r")
         terminal.wait_frame("openai · gpt-6.1-sol · NIB_PROVIDER")
         assert 'effort = "high"' in config.read_text()
-        terminal.send("/model gpt-6.1-terra\r")
+        terminal.send("/model gpt-6.1-t\r")
+        terminal.wait_frame("Choose reasoning effort")
+        terminal.send("\x1b[B" * 6 + "\r")
         terminal.wait_frame("openai · gpt-6.1-terra · NIB_PROVIDER")
         assert logs() == retained
         assert model_saved("gpt-6.1-terra")
-        assert 'effort = ' not in config.read_text()
+        assert 'effort = "high"' in config.read_text()
         terminal.send("again after switch\r")
         wait_for(lambda: len(openai.requests) == 3, "same-service model switch request")
         terminal.wait_turn("mock answer")
         switched = openai.requests[-1][2]
         assert switched["model"] == "gpt-6.1-terra"
-        assert "effort" not in switched.get("reasoning", {})
+        assert switched["reasoning"]["effort"] == "high"
         assert "again before switch" in json.dumps(switched["input"])
         assert "again after switch" in json.dumps(switched["input"])
         assert "mock answer" in json.dumps(switched["input"])
@@ -114,9 +126,27 @@ def test_model(tmp):
         assert resumed.returncode == 0, resumed.stderr
         assert "mock answer" in resumed.stdout
         request = openai.requests[-1][2]
-        assert request["model"] == "gpt-6.1-sol"
+        assert request["model"] == "gpt-6.1-terra"
         assert "again first" in json.dumps(request["input"])
-        assert not any(item.get("type") == "reasoning" for item in request["input"])
+        assert any(item.get("type") == "reasoning" for item in request["input"])
+        saved = config.read_bytes()
+        # Resume a different service in an existing TUI, then send a Turn.
+        terminal.send(f"/resume {deep_id}\r")
+        terminal.wait_frame(f"resumed session {deep_id[:8]}")
+        terminal.send("again restored deepseek\r")
+        wait_for(lambda: len(deepseek.requests) == 2, "restored DeepSeek request")
+        terminal.wait_turn("mock answer")
+        assert deepseek.requests[-1][2]["model"] == "deepseek-flash"
+        assert "again deepseek" in json.dumps(deepseek.requests[-1][2]["messages"])
+        assert config.read_bytes() == saved
+        terminal.close()
+        terminal = None
+        # The latest session is DeepSeek despite startup selecting OpenAI.
+        terminal = Terminal(tmp, {**env, "NIB_PROVIDER": "openai", "NIB_MODEL": "gpt-6.1-sol"}, args=("-c",))
+        terminal.send("again latest\r")
+        wait_for(lambda: len(deepseek.requests) == 3, "continued DeepSeek request")
+        terminal.wait_turn("mock answer")
+        assert config.read_bytes() == saved
         assert not openai.errors and not deepseek.errors, (openai.errors, deepseek.errors)
     finally:
         release.set()
@@ -147,15 +177,19 @@ def test_resume_profile_status(tmp):
         log, = set(sessions.glob("*.jsonl")) - previous
         return log
 
-    def check_status(log, model, profile, send_turn=False):
-        terminal = Terminal(tmp, {**env, "NIB_MODEL": model,
+    def check_status(log, model, profile, send_turn=False, switch=False):
+        terminal = Terminal(tmp, {**env, "NIB_MODEL": "gpt-6.2-astra",
                                   "NIB_TUNE": "delivery=user,validation=single"})
         try:
             terminal.send(f"/resume {log.stem}\r")
             terminal.until(f"resumed session {log.stem[:8]}".encode())
+            if switch:
+                terminal.send(f"/model openai/{model}\r")
+                terminal.wait_frame(f"openai · {model} · NIB_PROVIDER")
             terminal.send("/status\r")
             terminal.until(b"No completed turn yet.")
             visible = "\n".join(screen(terminal.read(), 120, 32))
+            assert model in visible, visible
             lines = [line.strip() for line in visible.splitlines() if "retained session Profile:" in line]
             assert lines == ([] if profile is None else [f"{model} · retained session Profile: {profile}"]), visible
             if send_turn:
@@ -175,10 +209,10 @@ def test_resume_profile_status(tmp):
         assert system == header["messages"][0]["content"].encode()
         assert (header["family"], header["profile"]) == ("deepseek", "deepseek")
         assert header["tuning"] == {"delivery": "tool", "validation": "none", "continuation": "generic"}
-        check_status(original, "deepseek-pro", None)
+        check_status(original, "deepseek-flash", None)
 
         target = "gpt-6.1-sol"
-        resumed = check_status(original, target, "deepseek", send_turn=True)
+        resumed = check_status(original, target, "deepseek", send_turn=True, switch=True)
         assert resumed["model"] == target
         assert resumed["instructions"].encode() == system
         records = original.read_bytes().splitlines()
@@ -192,15 +226,15 @@ def test_resume_profile_status(tmp):
         del header["family"]
         legacy.write_bytes(b"\n".join([json.dumps(header).encode(), *records[1:]]) + b"\n")
         check_status(legacy, target, "unknown")
-        check_status(legacy, "deepseek-flash", None)
+        check_status(legacy, "deepseek-flash", None, switch=True)
         del header["model"]
         legacy.write_bytes(b"\n".join([json.dumps(header).encode(), *records[1:]]) + b"\n")
-        check_status(legacy, "deepseek-flash", None)
+        check_status(legacy, target, None)
 
         fallback = start("gemini-flash")
         assert json.loads(fallback.read_bytes().splitlines()[0])["profile"] == "default"
-        check_status(fallback, "gemini-pro", None)
-        check_status(fallback, "other-model", "default")  # different family, same Profile
+        check_status(fallback, "gemini-pro", None, switch=True)
+        check_status(fallback, "other-model", "default", switch=True)  # different family, same Profile
         assert not mock.errors, mock.errors
     finally:
         mock.close()

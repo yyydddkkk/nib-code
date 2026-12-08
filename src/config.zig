@@ -12,6 +12,7 @@ pub const endpointIdProblem = parse_mod.endpointIdProblem;
 
 pub const startup_order = resolve_mod.startup_order;
 pub const load = resolve_mod.load;
+pub const loadSessionModel = resolve_mod.loadSessionModel;
 pub const Custom = resolve_mod.Custom;
 pub const customProviders = resolve_mod.customProviders;
 pub const ModelEntry = resolve_mod.ModelEntry;
@@ -22,6 +23,7 @@ pub const addEndpoint = edit_mod.addEndpoint;
 pub const ModelSelection = edit_mod.ModelSelection;
 pub const parseModel = edit_mod.parseModel;
 pub const saveModel = edit_mod.saveModel;
+pub const saveModelWithEffort = edit_mod.saveModelWithEffort;
 pub const saveCodexFast = edit_mod.saveCodexFast;
 pub const saveEffort = edit_mod.saveEffort;
 pub const savePlugin = edit_mod.savePlugin;

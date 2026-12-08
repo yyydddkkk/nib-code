@@ -166,14 +166,14 @@ class AgentLimits(unittest.TestCase):
     def test_configured_run_output_budget(self):
         self.env["NIB_RECORD"] = "on"
         (self.cwd / "budget.txt").write_text("x" * 50000)
-        self.env["NIB_RUN_OUTPUT_BYTES"] = "32768"
+        self.env["NIB_RUN_OUTPUT_BYTES"] = "16384"
         events, outputs = self.limited_turn("limits-budget", 1)
         payload = outputs[0].removesuffix("\n[0 Steps left in this Turn]")
-        self.assertGreater(len(payload.encode()), 16 * 1024)
-        self.assertLessEqual(len(payload.encode()), 32 * 1024)
+        self.assertGreater(len(payload.encode()), 15 * 1024)
+        self.assertLessEqual(len(payload.encode()), 16 * 1024)
         self.assertIn("omitted", payload)
         system = self.session_log(events)[0]["messages"][0]["content"]
-        self.assertIn("share 32 KiB per Run", system)
+        self.assertIn("share 16 KiB per Run", system)
         session = events[0]["start"]["session_id"]
         import subprocess
         replay = subprocess.run([str(BIN), "replay", session, "--all", "--json"],
@@ -187,12 +187,12 @@ class AgentLimits(unittest.TestCase):
         self.assert_five_step_countdown(events, outputs)
         payload = outputs[0]
         self.assertIn("bytes omitted", payload)
-        self.assertLessEqual(len(payload.encode()), 16 * 1024)
+        self.assertLessEqual(len(payload.encode()), 32 * 1024)
         self.assertEqual(outputs[1].removesuffix("\n[3 Steps left in this Turn]"), payload)
         for output, left in zip(outputs[2:], (2, 1, 0)):
             self.assertEqual(output[:len(payload)], payload)
             self.assertEqual(output[len(payload):].strip("\n"), f"[{left} Steps left in this Turn]")
-            self.assertGreater(len(output.encode()), 16 * 1024)
+            self.assertGreater(len(output.encode()), 32 * 1024)
 
     def test_turn_stops_before_third_step(self):
         self.configure()

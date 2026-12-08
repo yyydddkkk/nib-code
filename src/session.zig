@@ -79,7 +79,8 @@ pub const Session = struct {
         return s.inbox.takeUsers(s.gpa, s.io);
     }
 
-    pub const Options = struct { environ: ?*const std.process.Environ.Map = null, depth: u32 = 0, parent_session_id: ?[]const u8 = null, home: []const u8, user_home: []const u8, resume_id: ?[]const u8 = null, continue_latest: bool = false, fork: ?Fork = null, undo_enabled: bool = false, undo_dir: ?[]const u8 = null };
+    // The optional resume config allocator outlives all Sessions reopened by the frontend.
+    pub const Options = struct { environ: ?*const std.process.Environ.Map = null, depth: u32 = 0, parent_session_id: ?[]const u8 = null, home: []const u8, user_home: []const u8, resume_id: ?[]const u8 = null, continue_latest: bool = false, fork: ?Fork = null, undo_enabled: bool = false, undo_dir: ?[]const u8 = null, resume_config_allocator: ?std.mem.Allocator = null };
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, client: *std.http.Client, cfg: provider.Config, options: Options) !Session {
         if (options.fork) |fork| {
@@ -130,16 +131,22 @@ pub const Session = struct {
             errdefer s.log.close(io);
             s.tools.mcp_client.?.destroy();
             s.tools.mcp_client = null;
+            if (options.resume_config_allocator) |config_a| {
+                const name = s.log.custom_provider orelse @tagName(s.log.provider);
+                if (!std.mem.eql(u8, cfg.name(), name) or !std.mem.eql(u8, cfg.model, s.log.model orelse cfg.model)) {
+                    s.cfg = try @import("config.zig").loadSessionModel(config_a, io, options.environ.?, options.home, cfg, name, s.log.model);
+                }
+            }
             s.cfg.mcp_servers = try @import("mcp/config.zig").copy(a, s.log.mcp_servers);
             s.cfg.plugin_skills = try skills.copy(a, s.log.plugin_skills);
             s.cfg.plugins_loaded = true;
             s.tools.cfg = s.cfg;
             s.tools.mcp_client = try @import("mcp.zig").Client.create(gpa, io, s.cfg.mcp_servers, options.environ, options.home, options.user_home, s.cfg.sandbox.writable, s.cfg.sandbox.mode != .off);
             s.tools.tuning = s.log.tuning;
-            try cfg.checkSession(s.log.provider);
-            if (!std.mem.eql(u8, cfg.custom_provider orelse "", s.log.custom_provider orelse "")) return error.SessionProviderMismatch;
-            if (cfg.protocol() != .chat_completions and !std.mem.eql(u8, s.log.model orelse "", cfg.model)) {
-                s.context_tokens = compaction.estimateTokens(s.history.items, cfg);
+            try s.cfg.checkSession(s.log.provider);
+            if (!std.mem.eql(u8, s.cfg.custom_provider orelse "", s.log.custom_provider orelse "")) return error.SessionProviderMismatch;
+            if (s.cfg.protocol() != .chat_completions and !std.mem.eql(u8, s.log.model orelse "", s.cfg.model)) {
+                s.context_tokens = compaction.estimateTokens(s.history.items, s.cfg);
             }
             s.cache_key = s.log.cache_key orelse s.id;
             s.tools.forked = s.log.forked_from != null;

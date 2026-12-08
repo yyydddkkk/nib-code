@@ -723,7 +723,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         run_end = next(e["run_end"] for e in limited if "run_end" in e)
         assert run_end["ok"], run_end
         output = run_end["output"]
-        assert "bytes omitted" in output and len(output.encode("utf-8")) <= 16384, output[:100]
+        assert "bytes omitted" in output and 16384 < len(output.encode("utf-8")) <= 32768, output[:100]
         assert output.startswith('[entry 1 of 1 (result)]\n"' + 'x' * 100), output[:100]
         assert ('x' * 100 + '"\n[full output: ') in output, output[-240:]
         saved_match = re.search(r"\[full output: ([^\]]+)\]", output)
@@ -747,7 +747,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         run_end = next(e["run_end"] for e in entries if "run_end" in e)
         assert run_end["ok"], run_end
         output = run_end["output"]
-        assert len(output.encode("utf-8")) <= 16384
+        assert 16384 < len(output.encode("utf-8")) <= 32768
         assert output.startswith("[entry 1 of 3 (console)]\nleft short-left\n")
         assert "[entry 2 of 3 (console)]\nmiddle " in output
         assert "-middle-tail\n[entry 3 of 3 (console)]\nright short-right\n" in output

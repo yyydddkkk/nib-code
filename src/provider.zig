@@ -85,7 +85,7 @@ pub const Limits = struct {
     stream_content_timeout_s: usize = 120,
     request_timeout_s: usize = 300,
     run_background_after_ms: usize = 10000,
-    run_output_bytes: usize = 16 * 1024,
+    run_output_bytes: usize = 32 * 1024,
 };
 
 pub const Sandbox = struct {

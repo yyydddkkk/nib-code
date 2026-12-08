@@ -280,9 +280,13 @@ def tui_plugins():
                 result = subprocess.run([str(BIN), "plugin", "install", str(source)], env=env, capture_output=True, timeout=15)
                 assert result.returncode == 0, result.stderr
                 terminal.send("/plugins\r")
-                wait_for(lambda: "example · off" in "\n".join(screen(terminal.output, width, 32)), "installed plugin listing")
-                terminal.send("/plugins on example\r")
+                wait_for(lambda: "[ ] example" in "\n".join(screen(terminal.output, width, 32)), "installed plugin listing")
+                rows = screen(terminal.output, width, 32)
+                assert next(i for i, row in enumerate(rows) if "[ ] example" in row) > next(i for i, row in enumerate(rows) if row.startswith("╰")), rows
+                terminal.send(" ")
                 wait_for(lambda: "example = true" in (home / "config.toml").read_text(), "plugin enabled")
+                terminal.send("\x1b")
+                wait_for(lambda: "Space toggle" not in "\n".join(screen(terminal.read(), width, 32)), "plugin menu dismissed")
                 terminal.send("/new\r/example:check files\r")
                 terminal.wait_turn(reply.text)
                 assert "Check files" in reply.messages[1]["content"], reply.messages

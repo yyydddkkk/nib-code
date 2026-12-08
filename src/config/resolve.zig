@@ -26,6 +26,28 @@ pub fn load(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, de
     return cfg;
 }
 
+/// Resolve a logged model without changing startup selection or falling back to another service.
+pub fn loadSessionModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, current: provider.Config, name: []const u8, model: ?[]const u8) !provider.Config {
+    const path = try std.fs.path.join(a, &.{ home_path, "config.toml" });
+    defer a.free(path);
+    const text = try parse_mod.read(a, io, path);
+    defer a.free(text);
+    var scratch: std.heap.ArenaAllocator = .init(a);
+    defer scratch.deinit();
+    var selected_env = try env.clone(scratch.allocator());
+    if (!std.mem.eql(u8, env.get("NIB_PROVIDER") orelse current.name(), name)) {
+        _ = selected_env.swapRemove("NIB_BASE_URL");
+        _ = selected_env.swapRemove("NIB_CONTEXT_WINDOW");
+    }
+    try selected_env.put("NIB_PROVIDER", name);
+    _ = selected_env.swapRemove("NIB_MODEL");
+    if (model) |value| try selected_env.put("NIB_MODEL", value);
+    var credentials = try auth.Lookup.init(a, io, env, home_path);
+    defer credentials.deinit();
+    var detail: ?[]u8 = null;
+    return resolve(a, &selected_env, text, path, &detail, &credentials);
+}
+
 /// First credentialed service: Codex login, built-in keys, then custom services. Not persisted.
 fn pickCredentialed(a: Allocator, io: std.Io, credentials: *auth.Lookup, text: []const u8, path: []const u8) !?provider.Config {
     var scratch: std.heap.ArenaAllocator = .init(a);
@@ -448,11 +470,11 @@ test "summary and Run display budget file and environment precedence" {
     var detail: ?[]u8 = null;
     const defaults = try resolve(a, &env, "", "config.toml", &detail, null);
     try t.expectEqual(.off, defaults.reasoning_summary);
-    try t.expectEqual(@as(usize, 16384), defaults.limits.run_output_bytes);
-    const text = "[codex]\nreasoning_summary = \"auto\"\n[limits]\nrun_output_bytes = 32768\n";
+    try t.expectEqual(@as(usize, 32768), defaults.limits.run_output_bytes);
+    const text = "[codex]\nreasoning_summary = \"auto\"\n[limits]\nrun_output_bytes = 16384\n";
     const file = try resolve(a, &env, text, "config.toml", &detail, null);
     try t.expectEqual(.auto, file.reasoning_summary);
-    try t.expectEqual(@as(usize, 32768), file.limits.run_output_bytes);
+    try t.expectEqual(@as(usize, 16384), file.limits.run_output_bytes);
     try env.put("NIB_REASONING_SUMMARY", "off");
     try env.put("NIB_RUN_OUTPUT_BYTES", "65536");
     const overridden = try resolve(a, &env, text, "config.toml", &detail, null);
@@ -599,6 +621,43 @@ test "model entries merge environment login store and configured models by servi
     try t.expectEqual(provider.definition(.codex).models.len, codex_count);
     try t.expectEqual(provider.definition(.xai).models.len, xai_count);
     try t.expectEqual(@as(usize, 1), private_count);
+}
+
+test "logged service and model override startup selection without borrowing its endpoint or credentials" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var env = try envWithHome(a, root);
+    try env.put("NIB_PROVIDER", "openai");
+    try env.put("NIB_MODEL", "gpt-6.2-sol");
+    try env.put("NIB_BASE_URL", "http://startup");
+    try env.put("NIB_CONTEXT_WINDOW", "1000");
+    try env.put("OPENAI_API_KEY", "startup-key");
+    try env.put("DEEPSEEK_API_KEY", "restored-key");
+    const text = "provider = \"openai\"\n[deepseek]\nbase_url = \"http://restored\"\nmodel = \"deepseek-flash\"\n";
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "config.toml", .data = text });
+    var detail: ?[]u8 = null;
+    const current = try load(a, t.io, &env, root, &detail);
+    const restored = try loadSessionModel(a, t.io, &env, root, current, "deepseek", "deepseek-v4-pro");
+    try t.expectEqual(provider.Id.deepseek, restored.provider);
+    try t.expectEqualStrings("deepseek-v4-pro", restored.model);
+    try t.expectEqualStrings("http://restored", restored.base_url);
+    try t.expectEqualStrings("restored-key", restored.api_key);
+    try t.expectEqual(@as(u64, 1_000_000), restored.context_window);
+    try t.expectEqualStrings("openai", env.get("NIB_PROVIDER").?);
+    try t.expectEqualStrings(text, try tmp.dir.readFileAlloc(t.io, "config.toml", a, .unlimited));
+    const same = try loadSessionModel(a, t.io, &env, root, current, "openai", "gpt-6.1-sol");
+    try t.expectEqualStrings("gpt-6.1-sol", same.model);
+    try t.expectEqualStrings("http://startup", same.base_url);
+    try t.expectEqual(@as(u64, 1000), same.context_window);
+    _ = env.swapRemove("DEEPSEEK_API_KEY");
+    const signed_out = try loadSessionModel(a, t.io, &env, root, current, "deepseek", "deepseek-v4-pro");
+    try t.expectEqual(provider.Id.deepseek, signed_out.provider);
+    try t.expect(!auth.current(a, t.io, signed_out).available());
 }
 
 test "startup picks the first credentialed service without persisting" {

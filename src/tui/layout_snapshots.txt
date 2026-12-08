@@ -139,11 +139,11 @@
 
 
 
-  View
-  /help         show help
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │  Ask about this project · / for commands                                     │
 ╰──────────────────────────────────────────────────────────── mock · default ──╯
+  View
+  /help         show help
 --- busy 80x12 ---
  Answer
 

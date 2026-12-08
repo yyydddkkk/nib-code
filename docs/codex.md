@@ -107,7 +107,7 @@ Model/effort inherit by default with overrides, but differing values lose parent
 
 Use current models/prefixes/encrypted reasoning for summaries, preserving cache and avoiding cross-model ciphertext. Disable reasoning if possible, otherwise low. Unlike Chat Completions small total-output caps, Codex follows pi by omitting max_output_tokens for normal server budgets; 32–2048 tokens constrain text in prompts only, leaving reasoning room (pi maxTokens 128000, actual server limits). Empty/truncated/ineffective automatic summaries notice/continue; manual compaction errors.
 
-Sessions record provider/model. Cross-provider resume rejects: use originals or new Sessions. Codex model must match for encrypted reasoning; Chat Completions retains current-model resume behavior. Default Codex since 2026-11-02 (previously DeepSeek); `NIB_PROVIDER=chat_completions` selects that protocol, default DeepSeek.
+Sessions record provider/model. User-initiated resume selects the recorded service and latest model; Codex model must match for encrypted reasoning. Default Codex since 2026-11-02 (previously DeepSeek); `NIB_PROVIDER=chat_completions` selects that protocol, default DeepSeek.
 
 Missing/malformed credentials prompt `nib login codex`. Access tokens that are JWTs are refreshed with the refresh token when expired or within 60s of expiry, and once after a 401 (a different token already on disk is used as is); the new tokens are written back to the file they came from, preserving its other fields and mode. Opaque tokens are never refreshed on their own. A repeated 401 asks users to run `nib login codex`. There is no cross-process lock: two processes refreshing at once may race on a rotating refresh token. No credentials in logs/argv/child environments. Agents receive effective config via stdin, skip files, read auth.json independently; bash removes common secret variables. read/edit/write reject credential files; bash rejects credential-directory references. Mistake protection, not system sandboxing: [ADR 0006](adr/0006-deny-dangerous-commands.md).
 
@@ -149,7 +149,7 @@ Default Responses WebSocket configuration:
 transport = "websocket"
 ```
 
-`NIB_CODEX_TRANSPORT=sse` nib ask 'Task' or [codex] transport = "sse" forces HTTP POST/SSE; environment wins. Handshake/protocol failure falls back for Session. Defaults match validated v7 benchmarks: custom Run, 16 KiB, reasoning summaries off. Children inherit effective Config; each `tools.llm` call owns temporary state, never main sockets.
+`NIB_CODEX_TRANSPORT=sse` nib ask 'Task' or [codex] transport = "sse" forces HTTP POST/SSE; environment wins. Handshake/protocol failure falls back for Session. Defaults: custom Run, 32 KiB display budget, reasoning summaries off. Children inherit effective Config; each `tools.llm` call owns temporary state, never main sockets.
 
 ### Protocol and sources
 

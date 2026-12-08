@@ -141,21 +141,25 @@ console.log(await tools.mcp("local.env", {}));'''
 
 
 def tui_toggle():
-    from test_interjections import Reply, fixture, wait_for
+    from test_interjections import Reply, fixture, wait_for, screen
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp) / "tui"
         reply = Reply("mcp-tui-done")
         with fixture(directory, [reply], config=MCP().stdio_config(enabled=False)) as (terminal, home, _):
             config = home / "config.toml"
             terminal.send("/mcp\r")
-            terminal.until(b"Applies to new sessions.")
-            terminal.send("/mcp on local\r")
+            terminal.until(b"Applies to new sessions")
+            terminal.send("\r")
             wait_for(lambda: "local = true" in config.read_text(), "MCP enabled")
-            terminal.until(b"Applies to new sessions.")
+            terminal.wait_frame("[✓] local")
+            terminal.send("\x1b")
+            wait_for(lambda: "Space toggle" not in "\n".join(screen(terminal.read(), 120, 32)), "MCP menu dismissed")
             terminal.send("/new\r/mcp\r")
             terminal.until(b"tools")
-            terminal.send("/mcp off local\r")
+            terminal.send(" ")
             wait_for(lambda: "local = false" in config.read_text(), "MCP disabled")
+            terminal.send("\x1b")
+            wait_for(lambda: "Space toggle" not in "\n".join(screen(terminal.read(), 120, 32)), "MCP menu dismissed")
             terminal.send("check context\r")
             terminal.until(reply.text.encode())
             assert "<mcp_tools>" in reply.messages[0]["content"]

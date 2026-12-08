@@ -19,7 +19,7 @@ Events/serialization: src/session/events.zig. JSON-escaped newlines keep every p
 
 Commit/cancellation: [session-log.md](session-log.md); child calls: [tool-delegation.md](tool-delegation.md).
 
-Automatic background Runs use `background.kind:"run"` and rN ids. Early `run_end` output is registration notification, changes empty, ok confirms notification only. Final `background.state:"finished"` completion includes original step/run_index, actual ok, output within configured budget (default 16 KiB), complete run_ms/tool_bytes/calls/calls_omitted/changes and execution interval. No second run_end. Fields/measurement: [session-log.md](session-log.md#automatic-background-run-recording-and-statistics).
+Automatic background Runs use `background.kind:"run"` and rN ids. Early `run_end` output is registration notification, changes empty, ok confirms notification only. Final `background.state:"finished"` completion includes original step/run_index, actual ok, output within configured budget (default 32 KiB), complete run_ms/tool_bytes/calls/calls_omitted/changes and execution interval. No second run_end. Fields/measurement: [session-log.md](session-log.md#automatic-background-run-recording-and-statistics).
 
 Finished background bash may carry `execution:{start_ms_epoch,end_ms_epoch}` (Unix ms, before spawn through wait completion), ending no later than result delivery; omit if spawn fails. Automatic Run completion.execution starts at original Run creation, including pre-background waits.
 
