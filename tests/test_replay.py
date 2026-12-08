@@ -266,9 +266,9 @@ class ReplayTests(unittest.TestCase):
         report = self.replay(session, "--all")
         self.assertEqual(report["divergences"], 0, report)
         self.assertEqual(report["matched"], 3, report)
-        for args in [repair("5:0", "fixed", "wrong"), repair("99:0", "x", "y"),
+        for args in [repair("99:0", "x", "y"),
                      repair("1:0", "", "x"), repair("1:0", "missing", "x"),
-                     repair("1:0", ";", "x"), {"base": "1:0", "edits": []}]:
+                     repair("1:0", ";", "x")]:
             self.ask([args], resume=session)
         for old_text, reason in [("", "is empty"), ('"bad"', "did not match"), ('"changed"', "matched more than once")]:
             self.ask([{"base": "1:0", "edits": [
@@ -290,6 +290,45 @@ class ReplayTests(unittest.TestCase):
         foreign_records = jsonl(self.home / "sessions" / f"{foreign}.jsonl")
         self.assertFalse(any("source" in r for r in foreign_records))
         self.assertTrue(any(s.get("base") == "3:0" and 'console.log("fixed")' in s["code"] for s in sources))
+
+    def test_rerun_success_reads_current_files_and_replays_offline(self):
+        scoped = self.cwd / "scoped"
+        scoped.mkdir()
+        (scoped / "sample").write_text("before")
+        code = 'console.log((await tools.read({path:"sample"})).text)'
+        session = self.ask([{"code": code, "cwd": "scoped"}])
+        self.assertEqual(self.mock.requests[-1]["messages"][-1]["content"], "before")
+        (scoped / "sample").write_text("after")
+        self.mock.reply(codes=[{"base": "1:0"}])
+        self.mock.reply(codes=[{"base": "3:0", "edits": []}])
+        self.mock.reply(codes=[{"base": "4:0", "edits": [{"old_text": ".text", "new_text": ".text.toUpperCase()"}]}])
+        self.mock.reply()
+        self.command("ask", "--json", "repeat verification", "--resume", session)
+        outputs = [m["content"] for m in self.mock.requests[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual(outputs, ["before", "after", "after", "AFTER"])
+        (scoped / "sample").write_text("changed again")
+        report = self.replay(session, "--all")
+        self.assertEqual(report["matched"], 4, report)
+        self.assertEqual(report["divergences"], 0, report)
+        self.assertEqual((scoped / "sample").read_text(), "changed again")
+
+    def test_rerun_completed_background_success_but_not_pending(self):
+        (self.home / "config.toml").write_text("[limits]\nrun_background_after_ms = 50\n")
+        code = 'await tools.sleep(300); console.log("background success")'
+        self.mock.reply(codes=[code, {"base": "1:0"}])
+        self.mock.reply()
+        self.mock.reply()
+        result = self.command("ask", "--json", "background verification")
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        session = events[0]["start"]["session_id"]
+        records = jsonl(self.home / "sessions" / f"{session}.jsonl")
+        outputs = [m.get("content", "") for r in records for m in r["messages"] if m["role"] == "tool"]
+        self.assertTrue(any("base source unavailable" in output for output in outputs), outputs)
+        self.ask([{"base": "1:0", "edits": [{"old_text": "await tools.sleep(300); ", "new_text": ""}]}], resume=session)
+        self.assertEqual(self.mock.requests[-1]["messages"][-1]["content"], "background success")
+        report = self.replay(session, "--all")
+        self.assertEqual(report["matched"], 2, report)
+        self.assertEqual(report["divergences"], 0, report)
 
     def test_scoped_rerun_after_resume_uses_recorded_directory(self):
         scoped = self.cwd / "scoped"

@@ -117,7 +117,7 @@ pub const Log = struct {
         _ = record_arena.reset(.free_all);
         try reader.seekTo(0);
         if (try @import("../replay.zig").findRunFromReader(temporary, &reader.interface, value.step, value.run)) |run| {
-            if (run.expected != null and std.mem.eql(u8, run.code, value.code)) {
+            if (run.expected != null and (run.ok or run.source_reference) and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;
                 return try @import("history.zig").copyPayload(a, value);
             }
@@ -323,6 +323,44 @@ test "source lookup retains only the matched Run" {
     try log.file.writePositionalAll(t.io, tail, log.offset);
     try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
     try t.expect(result_arena.queryCapacity() < large.len);
+}
+
+test "source lookup requires a committed success or script failure" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/source.jsonl", .{tmp.sub_path});
+    var log = try Log.create(t.io, path);
+    defer log.close(t.io);
+    var history: std.ArrayList(provider.Message) = .empty;
+    defer history.deinit(t.allocator);
+    var tokens: u64 = 0;
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .messages = &.{.{ .role = "system", .content = "base" }} });
+    const source: Source = .{ .step = 1, .run = 0, .code = "1", .arguments = "{\"code\":\"1\"}", .failed = false };
+    try log.source(t.io, t.allocator, source);
+    try t.expect((try log.findSource(t.io, a, "1:0")) == null);
+    const cases = [_]struct { message_ok: ?bool, result_ok: ?bool, eligible: bool }{
+        .{ .message_ok = true, .result_ok = null, .eligible = true },
+        .{ .message_ok = null, .result_ok = true, .eligible = true },
+        .{ .message_ok = false, .result_ok = false, .eligible = false },
+        .{ .message_ok = null, .result_ok = null, .eligible = false },
+    };
+    for (cases, 1..) |case, step| {
+        var item = source;
+        item.step = step;
+        try log.source(t.io, t.allocator, item);
+        try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = history.items.len, .messages = &.{
+            .{ .role = "assistant", .tool_calls = &.{.{ .id = "c", .function = .{ .name = "run", .arguments = item.arguments } }} },
+            .{ .role = "tool", .tool_call_id = "c", .content = "result", .run_ok = case.message_ok },
+        }, .run_results = &.{.{ .tool_call_id = "c", .ok = case.result_ok }} });
+        const ref = try std.fmt.allocPrint(a, "{d}:0", .{step});
+        const found = try log.findSource(t.io, a, ref);
+        try t.expectEqual(case.eligible, found != null);
+        if (found) |value| try t.expectEqualDeep(item, value);
+    }
 }
 
 test "list finds top-level sessions with messages for a directory, newest first" {

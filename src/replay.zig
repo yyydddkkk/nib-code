@@ -67,6 +67,7 @@ fn parseOptions(args: []const []const u8) !Options {
 
 const Run = struct {
     source_reference: bool = false,
+    ok: bool = false,
     completion_summary: ?[]const u8 = null,
     key: Key,
     code: []const u8,
@@ -115,6 +116,7 @@ fn applyCompletion(a: Allocator, runs: []Run, id: ?[]const u8, completion: RunCo
             if (!std.mem.eql(u8, expected_id, actual_id)) return;
         };
         item.expected = try a.dupe(u8, completion.output);
+        item.ok = completion.ok;
         item.completion_summary = if (completion.completion_summary) |summary| try a.dupe(u8, summary) else null;
         item.remaining_steps = null;
         item.source_reference = completion.source_reference orelse item.source_reference;
@@ -243,6 +245,7 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
                 if (code == null and !include_invalid) continue;
                 const id = try string(try field(call, "id"));
                 var expected: ?[]const u8 = null;
+                var ok = false;
                 for (messages[m + 1 ..]) |result| {
                     const role = try string(try field(result, "role"));
                     if (std.mem.eql(u8, role, "assistant")) break;
@@ -250,6 +253,7 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
                     if (try optionalString(result, "tool_call_id")) |result_id| {
                         if (std.mem.eql(u8, id, result_id)) {
                             expected = try optionalString(result, "content");
+                            if (result.object.get("run_ok")) |value| ok = value == .bool and value.bool;
                             break;
                         }
                     }
@@ -261,9 +265,13 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
                     if (results != .null) for (try array(results)) |result| {
                         if (std.mem.eql(u8, id, try string(try field(result, "tool_call_id")))) {
                             background_id = try optionalString(result, "background_id");
+                            if (result.object.get("ok")) |value| {
+                                if (value == .bool) ok = value.bool;
+                            }
                             completion_summary = try optionalString(result, "completion_summary");
                             if (background_id != null) {
                                 expected = null;
+                                ok = false;
                             } else if (try optionalString(result, "output")) |own| {
                                 expected = own;
                             } else if (fold_legacy_output and deliveries == null) {
@@ -280,7 +288,7 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
                     };
                 }
                 if (selected) |target| if (!target.eql(key)) continue;
-                try runs.append(a, try copy(a, Run{ .source_reference = if (source) |value| value.failed else false, .completion_summary = completion_summary, .key = key, .code = code orelse "", .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id }));
+                try runs.append(a, try copy(a, Run{ .source_reference = if (source) |value| value.failed else false, .ok = ok, .completion_summary = completion_summary, .key = key, .code = code orelse "", .expected = expected, .child = child, .remaining_steps = remaining_steps, .background_id = background_id }));
             }
         }
         if (deliveries) |value| if (value != .null) {
