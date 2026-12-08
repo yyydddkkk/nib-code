@@ -56,7 +56,7 @@ stream_idle_timeout_s = 300
 stream_content_timeout_s = 120
 request_timeout_s = 300
 run_background_after_ms = 10000
-run_output_bytes = 16384
+run_output_bytes = 32768
 
 [skills]
 hallmark = true # All disabled by default; enable individually by name
@@ -122,7 +122,7 @@ Linux uses Landlock (kernel 5.19+ with Landlock enabled, ABI 2+), applied in the
 
 | Key | Meaning | Default | Range |
 | --- | --- | --- | --- |
-| `run_output_bytes` | Model display bytes per Run/background result message; JS tool data unchanged | 16384 | 16384–16777216 |
+| `run_output_bytes` | Model display bytes per Run/background result message; JS tool data unchanged | 32768 | 16384–16777216 |
 | `llm_concurrency` | Concurrent `tools.llm` requests per process; excess queues | 4 | 1–64 |
 | `llm_calls_per_run` | `tools.llm` calls per Run; excess rejects | 100 | 1–10000 |
 | `llm_input_kib` | UTF-8 prompt + serialized input cap per call (KiB); excess rejects, never truncates | 256 | 1–65536 |
@@ -171,7 +171,7 @@ Children inherit effective provider/model/limits through anonymous stdin, skippi
 | `NIB_CODEX_RUN_TOOL` | custom (default, direct JS) or function (JSON code); overrides `[codex].run_tool`, preserving history types; Chat Completions always function |
 | `NIB_REASONING_SUMMARY` | off (default, omit summary) or auto; overrides `[codex].reasoning_summary`, preserving effort/encrypted continuation |
 | `NIB_SANDBOX` | off (default) or workspace; overrides `[sandbox].mode`; [details](#sandbox) |
-| `NIB_RUN_OUTPUT_BYTES` | Model display bytes, 16384–16777216; overrides `[limits].run_output_bytes`, default 16384; JS data/console capture unchanged |
+| `NIB_RUN_OUTPUT_BYTES` | Model display bytes, 16384–16777216; overrides `[limits].run_output_bytes`, default 32768; JS data/console capture unchanged |
 | `NIB_MODEL` | Current provider model |
 | `NIB_CONTEXT_WINDOW` | Context tokens; DeepSeek default 1000000 |
 | `NIB_THINKING` | on / off; unset uses server defaults absent other reasoning settings |

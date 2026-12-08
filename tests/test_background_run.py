@@ -687,7 +687,7 @@ class BackgroundRunTests(unittest.TestCase):
                 assert_no_token(self, json.dumps(events), json.dumps(rows), json.dumps(final))
 
     def test_bash_wait_metadata_survives_truncation(self):
-        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
+        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 14000 + "\ntail\n"
         (self.cwd / "fixture.txt").write_text(raw)
         self.env["NIB_TUNE"] = "delivery=tool"
         # Keep this Run in the foreground: the result file must be written before ask exits.
@@ -717,7 +717,7 @@ class BackgroundRunTests(unittest.TestCase):
                 self.assertIn("bytes omitted", output)
                 self.assertIn("tail", output)
                 self.assertIn(f"[full output: {bash['output_path']}]", output)
-                self.assertLess(len(output.encode()), 16 * 1024)
+                self.assertLess(len(output.encode()), 32 * 1024)
                 saved = Path(bash["output_path"]).read_text()
                 self.assertEqual(saved, heading + "\n\n" + raw.replace(SYNTHETIC_TOKEN, "[REDACTED]"))
                 assert_no_token(self, output, saved)
@@ -772,7 +772,7 @@ class BackgroundRunTests(unittest.TestCase):
                 result = self.results(rows)[0]
                 self.assertEqual(result["background_ok"], case == "budget")
                 output = result["background_run"]["output"]
-                self.assertLessEqual(len(output.encode()), 16 * 1024)
+                self.assertLessEqual(len(output.encode()), 32 * 1024)
                 if case == "reject":
                     self.assertIn("late failure", output)
                 else:

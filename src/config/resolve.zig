@@ -448,11 +448,11 @@ test "summary and Run display budget file and environment precedence" {
     var detail: ?[]u8 = null;
     const defaults = try resolve(a, &env, "", "config.toml", &detail, null);
     try t.expectEqual(.off, defaults.reasoning_summary);
-    try t.expectEqual(@as(usize, 16384), defaults.limits.run_output_bytes);
-    const text = "[codex]\nreasoning_summary = \"auto\"\n[limits]\nrun_output_bytes = 32768\n";
+    try t.expectEqual(@as(usize, 32768), defaults.limits.run_output_bytes);
+    const text = "[codex]\nreasoning_summary = \"auto\"\n[limits]\nrun_output_bytes = 16384\n";
     const file = try resolve(a, &env, text, "config.toml", &detail, null);
     try t.expectEqual(.auto, file.reasoning_summary);
-    try t.expectEqual(@as(usize, 32768), file.limits.run_output_bytes);
+    try t.expectEqual(@as(usize, 16384), file.limits.run_output_bytes);
     try env.put("NIB_REASONING_SUMMARY", "off");
     try env.put("NIB_RUN_OUTPUT_BYTES", "65536");
     const overridden = try resolve(a, &env, text, "config.toml", &detail, null);

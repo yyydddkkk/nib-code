@@ -306,7 +306,7 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
 const Recording = struct {
     key: Key,
     start_ms_epoch: i64,
-    run_output_bytes: usize = output.max_bytes,
+    run_output_bytes: usize = 16 * 1024,
     output_policy: @import("sandbox/redaction.zig").Policy = .legacy,
     entries: std.ArrayList(core.Entry) = .empty,
     end: ?End = null,

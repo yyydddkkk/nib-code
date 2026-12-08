@@ -521,7 +521,7 @@ pub const App = struct {
                 app.turn_runs += 1;
                 app.activity.tool = "";
                 app.activity.set(app.io, .running);
-                try app.transcript.startRunIn(gpa, r.code, r.cwd, app.step_effort);
+                try app.transcript.startRunWithEffort(gpa, r.code, app.step_effort);
             },
             .run_end => |r| {
                 const elapsed = app.activity.label(app.io).ms;

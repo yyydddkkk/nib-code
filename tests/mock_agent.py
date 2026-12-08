@@ -159,7 +159,8 @@ def reply(handler, provider, code, text):
               "usage": {"input_tokens": 100, "output_tokens": 20, "input_tokens_details": {"cached_tokens": 8}}})
     else:
         event(choices=[{"delta": {"reasoning_content": "Mock agent step."}}])
-        event(choices=[{"delta": {"content": text}}])
+        for start in range(0, max(1, len(text)), 1024):
+            event(choices=[{"delta": {"content": text[start:start + 1024]}}])
         if code is not None:
             event(choices=[{"delta": {"tool_calls": [{"index": 0, "id": "agent_call", "type": "function",
                   "function": {"name": run_name, "arguments": json.dumps(run_args)}}]}}])
