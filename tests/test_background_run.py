@@ -1,6 +1,6 @@
 """Automatic whole-Run yielding, against local mocks without real credentials."""
 import contextlib
-from mock_http import ThreadingHTTPServer
+from mock_http import ThreadingHTTPServer, is_prediction
 import http.server
 import json
 import os
@@ -54,6 +54,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if is_prediction(request):
+            return self.send_error(400)
         index = len(self.server.requests)
         self.server.requests.append(request)
         case = self.server.case
