@@ -15,6 +15,8 @@ pub const Anchor = struct {
 pub const Scrollbar = struct {
     first: u16,
     rows: u16,
+    offset: u64,
+    max_offset: u64,
 
     pub fn layout(entries: []Entry, win: vaxis.Window, top: Anchor) ?Scrollbar {
         if (win.height == 0) return null;
@@ -28,10 +30,11 @@ pub const Scrollbar = struct {
         total -|= 1; // Match bottom(), which excludes the trailing gap.
         const visible: u64 = win.height;
         if (total <= visible) return null;
-        const rows = @max(1, visible * visible / total);
+        const rows = @min(3, @max(1, visible * visible / total));
         const travel = visible - rows;
-        const first = @min(offset, total - visible) * travel / (total - visible);
-        return .{ .first = @intCast(first), .rows = @intCast(rows) };
+        offset = @min(offset, total - visible);
+        const first = offset * travel / (total - visible);
+        return .{ .first = @intCast(first), .rows = @intCast(rows), .offset = offset, .max_offset = total - visible };
     }
 };
 
@@ -46,6 +49,23 @@ pub const Viewport = struct {
     revision: usize = 0,
     new_output: bool = false,
     disclosure: ?struct { entry: usize, control: Entry.Control } = null,
+    scrollbar_grab: ?u16 = null,
+
+    pub fn dragScrollbar(v: *Viewport, bar: Scrollbar, win: vaxis.Window, top: Anchor, row: i32) void {
+        const grab = v.scrollbar_grab orelse return;
+        const travel = win.height -| bar.rows;
+        if (travel == 0) return;
+        const first: u64 = @intCast(std.math.clamp(row - win.y_off - grab, 0, travel));
+        if (first == bar.first and first != 0 and first != travel) return;
+        if (first == travel) {
+            v.top = null;
+            v.pending = 0;
+        } else {
+            v.top = top;
+            const target = (first * bar.max_offset + travel - 1) / travel;
+            v.pending = @as(i64, @intCast(target)) - @as(i64, @intCast(bar.offset));
+        }
+    }
 
     pub const Sticky = struct { anchor: Anchor, rows: u16 };
 
@@ -178,11 +198,23 @@ test "scrollbar tracks rendered rows, including gaps, and reaches both ends" {
     var entries: [10]Entry = @splat(.{ .kind = .info });
     var screen: vaxis.Screen = .{};
     var win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 20, .height = 5, .screen = &screen };
-    try testing.expectEqualDeep(Scrollbar{ .first = 0, .rows = 1 }, Scrollbar.layout(&entries, win, .{}).?);
-    try testing.expectEqualDeep(Scrollbar{ .first = 2, .rows = 1 }, Scrollbar.layout(&entries, win, .{ .entry = 3, .row = 1 }).?);
-    try testing.expectEqualDeep(Scrollbar{ .first = 4, .rows = 1 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 0, .rows = 1, .offset = 0, .max_offset = 14 }, Scrollbar.layout(&entries, win, .{}).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 2, .rows = 1, .offset = 7, .max_offset = 14 }, Scrollbar.layout(&entries, win, .{ .entry = 3, .row = 1 }).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 4, .rows = 1, .offset = 14, .max_offset = 14 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
     win.height = 10;
-    try testing.expectEqualDeep(Scrollbar{ .first = 5, .rows = 5 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 7, .rows = 3, .offset = 9, .max_offset = 9 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
+    var view: Viewport = .{ .scrollbar_grab = 1 };
+    const bottom = Viewport.bottom(&entries, win);
+    const bar = Scrollbar.layout(&entries, win, bottom).?;
+    view.dragScrollbar(bar, win, bottom, 1);
+    try testing.expectEqualDeep(Anchor{}, view.layout(&entries, win));
+    const at_top = Scrollbar.layout(&entries, win, .{}).?;
+    view.dragScrollbar(at_top, win, .{}, 5);
+    const middle = view.layout(&entries, win);
+    try testing.expectEqual(@as(u16, 4), Scrollbar.layout(&entries, win, middle).?.first);
+    view.dragScrollbar(Scrollbar.layout(&entries, win, middle).?, win, middle, 9);
+    try testing.expectEqualDeep(bottom, view.layout(&entries, win));
+    try testing.expect(view.top == null);
     win.height = 19;
     try testing.expect(Scrollbar.layout(&entries, win, .{}) == null);
     win.height = 0;

@@ -218,7 +218,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
         const old_hover = app.hovered;
         const old_hover_row = app.hovered_row;
         const old_link = app.link;
-        const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active;
+        const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active and app.scroll.scrollbar_grab == null;
         if (!buffering_paste and !motion and event.flushesVisible()) app.transcript.flushVisible();
         if (!try app.handle(event) or app.reload) break;
         if (buffering_paste) continue;
@@ -399,6 +399,7 @@ pub const App = struct {
                 app.paste_buf.clearRetainingCapacity();
             },
             .mouse => |m| {
+                if (app.scrollbarMouse(m)) return true;
                 if (app.menu_visible and m.row >= app.status_text.menu_start and m.row < @as(i32, app.status_text.menu_start) + @as(i32, app.status_text.menu_indices.len)) {
                     if (app.status_text.menu_indices[@intCast(m.row - @as(i32, app.status_text.menu_start))]) |index| {
                         if (m.type == .press and m.button == .left) {
@@ -502,6 +503,7 @@ pub const App = struct {
             },
             .winsize => |ws| {
                 app.selection.clear();
+                app.scroll.scrollbar_grab = null;
                 try app.vx.resize(gpa, app.w, ws);
             },
             .step => |s| {
@@ -1097,6 +1099,26 @@ pub const App = struct {
         }
         const project = app.title_project orelse return "";
         return title.compose(&app.title_buf, project, app.title_branch, app.cfg.model, app.cfg.effectiveEffort(), app.cfg.codexServiceTier() != null);
+    }
+
+    fn scrollbarMouse(app: *App, m: vaxis.Mouse) bool {
+        if (app.scroll.scrollbar_grab != null) {
+            if ((m.type == .drag or m.type == .motion) and m.button == .left or m.type == .release) {
+                if (app.body) |frame| if (frame.scrollbar) |bar| app.scroll.dragScrollbar(bar, frame.window, frame.top, m.row);
+                if (m.type == .release) app.scroll.scrollbar_grab = null;
+            }
+            return true;
+        }
+        if (m.type != .press or m.button != .left) return false;
+        const frame = app.body orelse return false;
+        const bar = frame.scrollbar orelse return false;
+        const row = @as(i32, m.row) - frame.window.y_off;
+        if (m.col != frame.window.x_off + frame.window.width or row < bar.first or row >= bar.first + bar.rows) return false;
+        app.scroll.scrollbar_grab = @intCast(row - bar.first);
+        app.selection.clear();
+        app.hovered = null;
+        app.link = null;
+        return true;
     }
 
     pub fn resetViewport(app: *App) void {

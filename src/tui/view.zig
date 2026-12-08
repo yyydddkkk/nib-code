@@ -60,13 +60,13 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         _ = e.print(strip.child(.{ .y_off = -@as(i17, header.anchor.row) }), true);
         if (s.hovered == header.anchor.entry and s.hovered_row == header.anchor.row) shadeRows(strip, 0, header.rows, if (e.kind == .run) s.run_hover_bg else s.hover_bg);
     }
-    if (win.width >= 3) {
-        if (@import("viewport.zig").Scrollbar.layout(entries, body, top)) |bar| {
-            for (bar.first..bar.first + bar.rows) |row| {
-                put(win, win.width - 1, @intCast(row), "▐");
-            }
+    const scrollbar = if (win.width >= 3) @import("viewport.zig").Scrollbar.layout(entries, body, top) else null;
+    if (scrollbar) |bar| {
+        const style: vaxis.Style = if (scroll.scrollbar_grab != null or s.hover_bg == .default) .{ .dim = true } else .{ .fg = s.hover_bg };
+        for (bar.first..bar.first + bar.rows) |row| {
+            win.writeCell(win.width - 1, @intCast(row), .{ .char = .{ .grapheme = "▐", .width = 1 }, .style = style });
         }
-    }
+    } else scroll.scrollbar_grab = null;
 
     if (s.signed_out and entries.len == 0 and body_h > 0) {
         _ = body.printSegment(.{ .text = "No provider · /provider to sign in", .style = .{ .dim = true } }, .{ .wrap = .none });
@@ -116,7 +116,7 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     if (s.cfg.simple) input.placeholder = "";
     defer input.placeholder = placeholder;
     input.draw(win.child(.{ .x_off = x, .y_off = input_y + @as(u16, if (framed) 1 else 0), .width = input_w, .height = input_h }));
-    return .{ .top = top, .window = body, .sticky = sticky };
+    return .{ .top = top, .window = body, .sticky = sticky, .scrollbar = scrollbar };
 }
 
 /// Framed terminals of 8+ rows always reserve the status row so the input never moves; while the line has text it also reserves a blank row above it, keeping the line off the transcript. Smaller ones reserve the text row only while it has text.

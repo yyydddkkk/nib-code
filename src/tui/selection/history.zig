@@ -3,7 +3,7 @@ const vaxis = @import("vaxis");
 const Entry = @import("../transcript.zig").Entry;
 const Anchor = @import("../viewport.zig").Anchor;
 
-pub const Frame = struct { top: Anchor, window: vaxis.Window, sticky: ?@import("../viewport.zig").Viewport.Sticky = null };
+pub const Frame = struct { top: Anchor, window: vaxis.Window, sticky: ?@import("../viewport.zig").Viewport.Sticky = null, scrollbar: ?@import("../viewport.zig").Scrollbar = null };
 pub const Position = struct {
     entry: usize,
     row: u16,

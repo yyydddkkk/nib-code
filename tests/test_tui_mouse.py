@@ -83,6 +83,27 @@ def test_cross_screen_selection(tmp):
             assert terminal.child.poll() is None
 
 
+def test_scrollbar_drag(tmp):
+    reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
+    with terminal_fixture(tmp, reply) as terminal:
+        def view():
+            return screen(terminal.read(), 120, 32)
+
+        def thumb():
+            return [i for i, row in enumerate(view()) if row.endswith('▐')]
+
+        wait_for(lambda: thumb() and any('line-079' in row for row in view()), 'bottom thumb')
+        rows = thumb()
+        assert 1 <= len(rows) <= 3
+        terminal.send(mouse(0, 119, rows[0]) + mouse(32, 119, 0) + mouse(0, 119, 0, release=True))
+        wait_for(lambda: thumb() and thumb()[0] == 0 and any('mouse test' in row for row in view()), 'drag to top')
+        terminal.send(mouse(0, 119, 0) + mouse(32, 118, 14))
+        wait_for(lambda: thumb() and thumb()[0] == 14, 'drag to middle outside margin')
+        terminal.send(mouse(32, 118, 31) + mouse(0, 118, 31, release=True))
+        wait_for(lambda: any('line-079' in row for row in view()), 'drag to bottom')
+        assert terminal.child.poll() is None
+
+
 def test_background_report_and_user_card(tmp):
     reply = Reply("\n".join(f"- line-{i:03}" for i in range(80)))
     with terminal_fixture(tmp, reply, {"TERM_PROGRAM": "xterm", "NO_COLOR": ""}) as terminal:
@@ -443,7 +464,7 @@ def test_simple_mode(tmp):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-tui-mouse-") as directory:
         for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
-                     test_background_report_and_user_card, test_apple_terminal_uses_default_background,
+                     test_scrollbar_drag, test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
                      test_long_bash_heading_sticks_and_collapses, test_edit_run_shows_only_diff, test_mixed_run_orders_edit_and_bash, test_interleaved_edits,
                      test_interleaved_same_file_fallback, test_caught_edit_failure_keeps_result_and_script,
