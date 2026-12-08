@@ -1,6 +1,7 @@
 const std = @import("std");
 const walk = @import("walk.zig");
 const regex = @import("regex.zig");
+const prefilter = @import("regex_prefilter.zig");
 const bench = @import("../sandbox/benchmark.zig");
 
 pub const Options = struct {
@@ -345,30 +346,9 @@ fn escape(a: std.mem.Allocator, literal: []const u8) ![]const u8 {
     return out.items;
 }
 
-// shortcut: only whole-word ASCII literals and anchored ASCII prefixes, use a regex parser for broader extraction.
 fn requiredLiteral(options: Options) ?[]const u8 {
     if (options.literal or options.ignore_case) return null;
-    const pattern = options.pattern;
-
-    if (pattern.len >= 7 and std.mem.startsWith(u8, pattern, "\\b") and
-        std.mem.endsWith(u8, pattern, "\\b"))
-    {
-        const word = pattern[2 .. pattern.len - 2];
-        for (word) |byte| if (!asciiWord(byte)) return null;
-        return word;
-    }
-
-    if (pattern.len < 4 or pattern[0] != '^') return null;
-    if (std.mem.indexOfScalar(u8, pattern, '|') != null) return null;
-    var end: usize = 1;
-    while (end < pattern.len and (asciiWord(pattern[end]) or pattern[end] == ' ')) : (end += 1) {}
-    if (end < 4) return null;
-    if (end < pattern.len and std.mem.indexOfScalar(u8, ".[(\\$", pattern[end]) == null) return null;
-    return pattern[1..end];
-}
-
-fn asciiWord(byte: u8) bool {
-    return std.ascii.isAlphanumeric(byte) or byte == '_';
+    return prefilter.requiredLiteral(options.pattern);
 }
 
 const testing = std.testing;
@@ -435,8 +415,13 @@ test "grep prefilters only required case-sensitive literals" {
         .{ .options = .{ .pattern = "\\bMissing\\b" }, .required = "Missing", .lines = &.{} },
         .{ .options = .{ .pattern = "\\bsession\\b", .ignore_case = true }, .required = null, .lines = &.{ 4, 5 } },
         .{ .options = .{ .pattern = "^alpha|beta" }, .required = null, .lines = &.{6} },
-        .{ .options = .{ .pattern = "^alpha?" }, .required = null, .lines = &.{7} },
-        .{ .options = .{ .pattern = "^alpha{0,2}" }, .required = null, .lines = &.{7} },
+        .{ .options = .{ .pattern = "^alpha?" }, .required = "alph", .lines = &.{7} },
+        .{ .options = .{ .pattern = "^alpha{0,2}" }, .required = "alph", .lines = &.{7} },
+        .{ .options = .{ .pattern = "(?:Session)(?:State)?$" }, .required = "Session", .lines = &.{ 3, 4 } },
+        .{ .options = .{ .pattern = ".*(?:beta|alpha?)$" }, .required = null, .lines = &.{ 6, 7 } },
+        .{ .options = .{ .pattern = "Session.*State" }, .required = "Session", .lines = &.{3} },
+        .{ .options = .{ .pattern = "(?:missing|pub) fn find" }, .required = " fn find", .lines = &.{2} },
+        .{ .options = .{ .pattern = "(?!missing)Session" }, .required = null, .lines = &.{ 3, 4 } },
     };
     for (cases) |case| {
         try testing.expectEqualDeep(case.required, requiredLiteral(case.options));

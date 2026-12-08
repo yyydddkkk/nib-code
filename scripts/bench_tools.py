@@ -91,6 +91,12 @@ def workloads(extended=False):
         workload("grep_large_regex_no_prefilter", "grep",
                  '{pattern:"(?:BENCH_RARE_[0-9]{4})$",path:"tree-large",glob:"*.zig"}',
                  "r.matches.length===1 && r.matches[0].text==='BENCH_RARE_1023' && !r.truncated"),
+        workload("grep_large_regex_alternation", "grep",
+                 '{pattern:"(?:MISSING_TOKEN|BENCH_RARE_[0-9]{4})$",path:"tree-large",glob:"*.zig"}',
+                 "r.matches.length===1 && r.matches[0].text==='BENCH_RARE_1023' && !r.truncated"),
+        workload("grep_large_regex_suffix", "grep",
+                 '{pattern:"[a-z]+.*example_value",path:"tree-large",glob:"*.zig",limit:32}',
+                 "r.matches.length===32 && r.matches.every(m=>m.text.includes('example_value')) && r.truncated"),
         workload("grep_small_concurrent8", "grep",
                  '{pattern:"BENCH_MISSING_TOKEN",literal:true,path:"tree-small",glob:"*.zig"}',
                  "r.matches.length===0 && !r.truncated", calls=8),
@@ -208,6 +214,7 @@ def main():
     parser.add_argument("--cpus", help="Linux logical CPUs; default: first four allowed CPUs")
     parser.add_argument("--workload", action="append", help="exact workload name; repeat to select several")
     parser.add_argument("--extended", action="store_true", help="include 10k small files and 256 MiB in 64 files")
+    parser.add_argument("--binary", type=Path, help="reuse an existing ReleaseFast bench-tools executable")
     args = parser.parse_args()
     if args.samples < 1 or args.warmups < 0:
         parser.error("samples must be positive and warmups nonnegative")
@@ -227,9 +234,12 @@ def main():
     # Do not leave an earlier successful summary beside partial data from a failed run.
     report = args.output / "summary.json"
     report.unlink(missing_ok=True)
-    build = ["zig", "build", "bench-tools", "-Doptimize=ReleaseFast"]
-    subprocess.run(build, cwd=ROOT, check=True)
-    binary = ROOT / "zig-out/bin/bench-tools"
+    build = None
+    if args.binary is None:
+        build = ["zig", "build", "bench-tools", "-Doptimize=ReleaseFast"]
+        subprocess.run(build, cwd=ROOT, check=True)
+    binary = (args.binary or ROOT / "zig-out/bin/bench-tools").resolve()
+    binary_sha256 = hashlib.sha256(binary.read_bytes()).hexdigest()
     before = environment()
     with tempfile.TemporaryDirectory(prefix="nib-tools-bench-", dir=args.fixture_dir.resolve()) as tmp:
         root = Path(tmp)
@@ -254,7 +264,7 @@ def main():
     with raw.open("rb") as stream:
         raw_sha = hashlib.file_digest(stream, "sha256").hexdigest()
     result["conditions"] = dict(
-        before=before, after=environment(), build=build, command=command,
+        before=before, after=environment(), build=build, command=command, binary_sha256=binary_sha256,
         samples=args.samples, warmups=args.warmups, fixture_filesystem=filesystem,
         fixture_tree_sizes=TREE_SIZES | (EXTENDED_TREE_SIZES if args.extended else {}), manifest=cases, run_and_report_ns=elapsed,
         raw_sha256=raw_sha,

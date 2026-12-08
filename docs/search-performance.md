@@ -143,3 +143,49 @@ setup work, not a broad throughput claim.
 Validation: 821 unit tests passed (1 skipped), file e2e 12/12, sandbox e2e
 15/15, scheduler benchmark tests 3/3, Python benchmark statistics 5/5 and
 scheduler statistics 3/3. ReleaseFast production build passed.
+
+## Phase 2: conservative regex prefilter
+
+`regex_prefilter.zig` extracts the longest proven mandatory ASCII substring
+from concatenation, ordinary and noncapturing groups, and positive-minimum
+quantifiers. Optional atoms do not contribute their literal; alternatives
+contribute no candidate unless a mandatory literal occurs outside them.
+Unsupported syntax (including lookaround, backreferences, inline modifiers,
+non-ASCII pattern bytes and excessive nesting) falls back to the previous
+anchored-prefix shortcut when applicable, otherwise to unfiltered QuickJS.
+Case-insensitive queries remain unfiltered. QuickJS still compiles and verifies
+all candidate files; the analyzer does not replace the regex engine.
+
+Two 100-Run-per-arm repetitions with the before/after binaries in reversed
+order, using the same six workloads. The final build includes the compatible
+anchored-prefix fallback added after those repetitions; a further 100-Run
+measurement checked it. All timings are unprobed Run P50/P95/P99 (ms); calls/s.
+The historical `no_prefilter` workload name denotes the case the old shortcut
+could not analyze, not a switch disabling the new analyzer.
+
+| Workload | Before A | After A | Before B | After B | Final |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| grep_small_miss | 0.825/0.969/0.990; 1198.6 | 0.889/1.000/1.085; 1129.4 | 0.887/1.091/1.115; 1102.2 | 0.955/1.117/1.241; 1032.7 | 0.790/0.929/0.987; 1231.5 |
+| grep_large_miss | 3.514/3.847/4.439; 280.5 | 3.638/4.403/4.646; 269.9 | 3.744/4.531/4.823; 263.2 | 3.981/4.796/4.882; 240.6 | 3.405/4.270/4.368; 287.5 |
+| grep_large_rare_regex | 4.548/5.207/5.853; 216.5 | 4.606/4.867/5.977; 215.8 | 4.814/6.022/6.678; 204.2 | 4.951/6.326/6.648; 191.0 | 4.424/5.631/5.860; 220.7 |
+| grep_large_regex_no_prefilter | 90.731/93.744/95.956; 11.0 | 5.272/6.045/6.589; 187.2 | 96.195/101.911/103.368; 10.4 | 5.515/6.909/7.148; 173.4 | 5.178/6.054/6.298; 190.3 |
+| grep_large_regex_alternation | 133.884/136.841/138.809; 7.5 | 127.150/133.381/134.921; 7.8 | 142.358/153.123/155.902; 7.0 | 139.947/167.831/170.693; 6.9 | 141.758/144.806/146.908; 7.0 |
+| grep_large_regex_suffix | 1.733/1.884/1.954; 572.0 | 1.819/1.974/2.072; 542.1 | 1.862/2.046/2.201; 529.3 | 1.944/2.163/2.662; 506.4 | 1.658/1.762/1.824; 598.0 |
+
+The newly filtered rare regex improves roughly 17x in both repetitions.
+Alternation with no shared mandatory literal remains slow; no claim is made
+that arbitrary regex searches are faster. Controls varied across runs, and
+repetition B overlapped local correctness tests, so small differences and tail
+regressions there cannot be attributed to the analyzer. The final standalone
+measurement confirms the dominant improvement. Raw and summary files are at
+`/tmp/nib-search-phase2-{before-a,after-a,before-b,after-b,final}/`.
+The runner now accepts `--binary` and records its SHA-256 for reproducible
+comparisons; for supplied binaries the environment's commit/diff describe
+the runner checkout, not necessarily the binary source.
+
+Validation: 823 unit tests passed (1 skipped), including a differential
+necessary-substring check against QuickJS over generated patterns and both
+byte and UTF-16 input, file e2e 12/12, sandbox e2e 15/15, Python benchmark
+statistics 5/5, and ReleaseFast builds. Next: reduce directory work on limited
+queries, then avoid full line-table construction when only early matches are
+needed. Alternation-aware multi-literal filtering remains a separate experiment.
