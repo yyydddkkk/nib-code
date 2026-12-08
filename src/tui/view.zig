@@ -62,9 +62,8 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     }
     if (win.width >= 3) {
         if (@import("viewport.zig").Scrollbar.layout(entries, body, top)) |bar| {
-            for (0..body.height) |row| {
-                const thumb = row >= bar.first and row < bar.first + bar.rows;
-                put(win, win.width - 1, @intCast(row), if (thumb) "┃" else "│");
+            for (bar.first..bar.first + bar.rows) |row| {
+                put(win, win.width - 1, @intCast(row), "▐");
             }
         }
     }
@@ -421,13 +420,13 @@ test "scrollbar occupies only the right transcript margin and disappears when co
         for (0..12) |_| try t.add(a, .bill, "1s");
         const bottom = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
         try testing.expectEqual(width - 2, bottom.window.width);
-        try testing.expectEqualStrings("┃", screen.readCell(width - 1, bottom.window.height - 1).?.char.grapheme);
-        try testing.expectEqualStrings("│", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings("▐", screen.readCell(width - 1, bottom.window.height - 1).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, 0).?.char.grapheme);
         try testing.expectEqualStrings(" ", screen.readCell(width - 1, bottom.window.height).?.char.grapheme);
         scroll.pending = -100;
         const top = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
-        try testing.expectEqualStrings("┃", screen.readCell(width - 1, 0).?.char.grapheme);
-        try testing.expectEqualStrings("│", screen.readCell(width - 1, top.window.height - 1).?.char.grapheme);
+        try testing.expectEqualStrings("▐", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, top.window.height - 1).?.char.grapheme);
         try testing.expect(screen.readCell(width - 1, 0).?.style.dim);
         cfg.simple = true;
         const short = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;

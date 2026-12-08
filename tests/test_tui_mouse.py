@@ -89,9 +89,9 @@ def test_background_report_and_user_card(tmp):
         terminal.send(mouse(64, 1, 1) * 40)
         def card():
             lines = screen(terminal.read(), 120, 32)
-            if not lines[0].endswith("┃") or not all(row.endswith(("┃", "│")) for row in lines[:3]):
+            if not lines[0].endswith("▐"):
                 return None
-            card_rows = [row[:-1].rstrip() for row in lines[:3]]
+            card_rows = [row.removesuffix("▐").rstrip() for row in lines[:3]]
             return card_rows if card_rows[1] == " ▎ mouse test" else None
 
         assert wait_for(card, "three-row user card") == [" ▎", " ▎ mouse test", " ▎"]
@@ -199,7 +199,7 @@ def test_long_bash_heading_sticks_and_collapses(tmp):
         terminal.send(mouse(65, 1, 10) * 5)
         wait_for(lambda: 'seq 100 179' in view()[0] and any('145' in line for line in view()), "heading remains while output scrolls")
         terminal.send(mouse(0, 10, 0) + mouse(0, 10, 0, release=True))
-        wait_for(lambda: not any(line.strip(' ┃│') == '145' for line in view()) and any('done reading' in line for line in view()), "sticky heading collapses output")
+        wait_for(lambda: not any(line.strip(' ▐') == '145' for line in view()) and any('done reading' in line for line in view()), "sticky heading collapses output")
         assert sum('seq 100 179' in line for line in view()) == 1
 
 
@@ -378,7 +378,7 @@ def test_continue_restores_bash_rows(tmp):
             for text in expected:
                 row = next(row for row in restored if text in row)
                 live_row = next(row for row in live if text in row)
-                assert row.rstrip(" ┃│") == live_row.rstrip(" ┃│"), (live, restored)
+                assert row.rstrip(" ▐") == live_row.rstrip(" ▐"), (live, restored)
         finally:
             restarted.close()
 
