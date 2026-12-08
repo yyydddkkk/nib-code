@@ -107,10 +107,6 @@ pub const Candidate = struct {
     disabled: bool = false,
     skill_mention: bool = false,
 
-    pub fn group(c: Candidate) ?Group {
-        return if (c.value == null) specs.get(c.command).group else null;
-    }
-
     /// What accepting it with Tab leaves in the input.
     pub fn completion(c: Candidate, gpa: std.mem.Allocator) ![]u8 {
         if (c.value) |v| return std.fmt.allocPrint(gpa, "{s} {s}", .{ slashName(c.command), v });
