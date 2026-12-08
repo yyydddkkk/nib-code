@@ -137,13 +137,14 @@ pub const Recovery = struct {
 
     pub const File = struct { path: []const u8, added: usize, removed: usize };
 
-    pub const Reason = enum { model, tool, timeout, canceled, limit };
+    pub const Reason = enum { model, provider, tool, timeout, canceled, limit };
 
     pub fn classify(err: anyerror, canceled: bool, stage: Reason) Reason {
         if (canceled or err == error.Canceled) return .canceled;
         return switch (err) {
             error.Timeout, error.TimedOut, error.StreamIdleTimeout, error.StreamContentTimeout, error.ModelRequestTimeout => .timeout,
             error.TooManySteps => .limit,
+            error.ProviderFailed, error.HttpStatus => .provider,
             else => stage,
         };
     }
@@ -202,6 +203,7 @@ pub const Recovery = struct {
         errdefer text.deinit(gpa);
         try text.appendSlice(gpa, switch (reason) {
             .model => "model connection/request failed",
+            .provider => "provider request failed",
             .tool => "tool/script failed",
             .timeout => "Timed out",
             .canceled => "Canceled",
@@ -247,6 +249,9 @@ test "recovery records only this Turn's unique paths and distinguishes failure c
     const empty = try r.hint(testing.allocator, testing.io, .model, "/project");
     defer testing.allocator.free(empty);
     try testing.expectEqualStrings("model connection/request failed · no recorded edit/write changes · type continue to resume", empty);
+    try testing.expectEqual(Recovery.Reason.provider, Recovery.classify(error.ProviderFailed, false, .model));
+    try testing.expectEqual(Recovery.Reason.provider, Recovery.classify(error.HttpStatus, false, .model));
+    try testing.expectEqual(Recovery.Reason.model, Recovery.classify(error.ConnectionRefused, false, .model));
     try testing.expectEqual(Recovery.Reason.timeout, Recovery.classify(error.StreamIdleTimeout, false, .model));
     try testing.expectEqual(Recovery.Reason.canceled, Recovery.classify(error.ReadFailed, true, .model));
     try testing.expectEqual(Recovery.Reason.tool, Recovery.classify(error.TestScriptFailure, false, .tool));
