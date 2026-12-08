@@ -12,6 +12,7 @@ pub const endpointIdProblem = parse_mod.endpointIdProblem;
 
 pub const startup_order = resolve_mod.startup_order;
 pub const load = resolve_mod.load;
+pub const loadSessionModel = resolve_mod.loadSessionModel;
 pub const Custom = resolve_mod.Custom;
 pub const customProviders = resolve_mod.customProviders;
 pub const ModelEntry = resolve_mod.ModelEntry;

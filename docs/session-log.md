@@ -6,7 +6,7 @@ TUI `/undo` uses independent local snapshots for edit/write effects. Main logs r
 
 Resume current-directory latest root Session (skip children) with nib -c / --continue, or nib --resume <32-character-lowercase-hex-ID>. ask supports options before/after prompt.
 
-Within the same service, TUI `/model` and resume use the selected model without changing the Session ID, messages, or tool history. An in-place switch after a committed Step records the new model and context estimate without adding messages or rewriting the header. Responses and Messages send encrypted or signed continuation data only to the model that produced it. Select the original service to resume a Session after switching away.
+Within the same service, TUI `/model` changes the selected model without changing the Session ID, messages, or tool history. An in-place switch after a committed Step records the new model and context estimate without adding messages or rewriting the header. Responses and Messages send encrypted or signed continuation data only to the model that produced it. User-initiated resume selects the service from the header and the latest recorded model, without saving startup defaults.
 
 New systems concatenate base instructions, global `$NIB_HOME/AGENTS.md` (default `~/.nib/AGENTS.md`), project `AGENTS.md`, later taking precedence. Project root: first cwd ancestor with .git, otherwise cwd. Read only AGENTS.md. Resume keeps original logged system; changes affect new Sessions only.
 
@@ -196,7 +196,7 @@ stats `bash_superseded` counts selected superseded events, text “Bash superses
 
 `task_stop` separately records id/reason/stopped without history; TUI reason user requested stop. Tool message fields `run_ok`, `background_id`, and `run_changed_files` are local restore metadata, not changes to Provider request bodies. `run_changed_files` preserves the count of confirmed file changes for the foreground Run title without recording the diff; older records without it show Tool counts alone.
 
-Custom headers combine `provider:"custom"` and `custom_provider`; cross-custom-id resume rejects. Optional usage `prompt_cache_write_tokens` defaults zero, already included in prompt totals. stats accumulates cache writes where present.
+Custom headers combine `provider:"custom"` and `custom_provider`; resume selects that custom service id. Optional usage `prompt_cache_write_tokens` defaults zero, already included in prompt totals. stats accumulates cache writes where present.
 
 Local `source` records carry `{step, run, code, base?, arguments, failed}` for Run
 source resolution. They do not replace history or contribute Steps. A start record

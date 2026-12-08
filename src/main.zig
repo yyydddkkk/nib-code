@@ -164,20 +164,18 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
     }
     if (windows and cfg.sandbox.mode == .workspace) return error.WindowsWorkspaceUnavailable;
     if (effort) |value| try cfg.setEffort(value);
-    if (ask and !@import("auth.zig").current(init.arena.allocator(), init.io, cfg).available()) {
-        const explicit = init.environ_map.get("NIB_PROVIDER") != null;
-        if (!explicit) {
-            detail.* = try gpa.dupe(u8, "No provider · run nib login");
-        } else if (cfg.provider == .codex) {
-            detail.* = try gpa.dupe(u8, "codex: not signed in; run nib login codex.");
-        } else {
-            detail.* = try std.fmt.allocPrint(gpa, "{s}: no API key; set {s} or run nib login {s}.", .{ cfg.name(), cfg.api_key_env orelse "the provider key environment variable", cfg.name() });
-        }
-        return error.MissingApiKey;
-    }
+    const resuming = options.resume_id != null or options.continue_latest;
+    if (!agent_input) options.resume_config_allocator = init.arena.allocator();
+    if (ask and !resuming) try requireCredential(init, cfg, detail, false);
     options.undo_enabled = !ask;
     var session = try Session.init(gpa, init.io, &client, cfg, options);
     defer session.deinit();
+    if (resuming) {
+        if (effort) |value| try session.cfg.setEffort(value);
+        session.tools.cfg = session.cfg;
+        cfg = session.cfg;
+        if (ask) try requireCredential(init, cfg, detail, !agent_input);
+    }
     defer {
         failure.usage = session.usage;
         failure.steps = session.steps;
@@ -306,6 +304,18 @@ fn onConsoleControl(event: u32) callconv(.winapi) std.os.windows.BOOL {
         else => return .FALSE,
     }
     return .TRUE;
+}
+
+fn requireCredential(init: std.process.Init, cfg: provider.Config, detail: *?[]u8, resuming: bool) !void {
+    if (@import("auth.zig").current(init.arena.allocator(), init.io, cfg).available()) return;
+    if (!resuming and init.environ_map.get("NIB_PROVIDER") == null) {
+        detail.* = try init.gpa.dupe(u8, "No provider · run nib login");
+    } else if (cfg.provider == .codex) {
+        detail.* = try init.gpa.dupe(u8, "codex: not signed in; run nib login codex.");
+    } else {
+        detail.* = try std.fmt.allocPrint(init.gpa, "{s}: no API key; set {s} or run nib login {s}.", .{ cfg.name(), cfg.api_key_env orelse "the provider key environment variable", cfg.name() });
+    }
+    return error.MissingApiKey;
 }
 
 fn validatePrompt(prompt: []const u8) !void {

@@ -38,7 +38,7 @@ context_window = 128000
 api_key_env = "MYSITE_API_KEY"
 ```
 
-Legacy `provider = "chat_completions"`, `[chat_completions]`, and NIB_API_KEY precedence over DEEPSEEK_API_KEY remain unchanged as a separate compatibility identity using DeepSeek defaults. Old codex/chat_completions logs stay resumable; never automatically relabel old identities as deepseek. Cross-service-id resume rejects even with matching protocols. Log/compare custom ids too. On resume, encrypted or signed continuation data is replayed only for its original model.
+Legacy `provider = "chat_completions"`, `[chat_completions]`, and NIB_API_KEY precedence over DEEPSEEK_API_KEY remain unchanged as a separate compatibility identity using DeepSeek defaults. Old codex/chat_completions logs stay resumable; never automatically relabel old identities as deepseek. User-initiated resume selects the logged service id and latest model, including the custom id. Agent continuation still rejects service mismatches. On resume, encrypted or signed continuation data is replayed only for its original model.
 
 Effective configuration reaches children through existing anonymous stdin pipes: provider id, protocol, nonsecret fields, secret environment names; each process reads environment keys independently. No credentials in argv, config files, or logs. tools.llm/summaries reuse effective configuration.
 
@@ -58,7 +58,7 @@ Retries reuse existing 429/5xx/network/timeout classification, cancellation, dea
 
 ## Acceptance and non-goals
 
-Unit tests cover configuration, bodies, realistic SSE fixtures; local mocks cover text, Run round trips, signed/encrypted continuation, cache read/write usage, multi-Turn resume, 401, child inheritance, cross-provider rejection. Existing units and all AGENTS.md e2e pass. No real models, paid requests, or nib-bench for acceptance.
+Unit tests cover configuration, bodies, realistic SSE fixtures; local mocks cover text, Run round trips, signed/encrypted continuation, cache read/write usage, multi-Turn resume, 401, child inheritance, cross-provider resume. Existing units and all AGENTS.md e2e pass. No real models, paid requests, or nib-bench for acceptance.
 
 No non-Codex OAuth, model discovery endpoint, provider marketplace, per-provider UI, or cross-protocol history conversion. /status and CLI help show service ids; fixed UI text is English.
 

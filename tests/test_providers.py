@@ -25,9 +25,12 @@ class Providers(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "OPENAI_", "ANTHROPIC_", "DEEPSEEK_", "XAI_", "CODEX_"))}
             env.update(NIB_API_KEY=mock.key, DEEPSEEK_API_KEY=mock.key, HOME=tmp, NIB_HOME=str(home / "nib"), NIB_PROVIDER=name, NIB_BASE_URL=mock.url)
             env[key_env] = mock.key
+            (home / "nib").mkdir()
+            config = home / "nib/config.toml"
             if custom:
-                (home / "nib").mkdir()
-                (home / "nib/config.toml").write_text(f'[providers.{name}]\nprotocol = "{protocol}"\nbase_url = "{mock.url}"\nmodel = "custom-model"\ncontext_window = 128000\napi_key_env = "{key_env}"\n')
+                config.write_text(f'[providers.{name}]\nprotocol = "{protocol}"\nbase_url = "{mock.url}"\nmodel = "custom-model"\ncontext_window = 128000\napi_key_env = "{key_env}"\n')
+            else:
+                config.write_text(f'[{name}]\nbase_url = "{mock.url}"\n')
             def ask(prompt, *args, ok=True, provider=None):
                 result = subprocess.run([str(BIN), "ask", "--json", prompt, *args], cwd=tmp, env=dict(env, NIB_PROVIDER=provider or name), capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
@@ -46,9 +49,11 @@ class Providers(unittest.TestCase):
             before = len(mock.requests)
             ask("again", "--resume", session)
             self.assertEqual(len(mock.requests), before + 1)
-            other = "deepseek" if name != "deepseek" else "chat_completions"
-            mismatch = ask("again", "--resume", session, provider=other, ok=False)
-            self.assertIn("different provider", mismatch[-1]["error"]["message"])
+            # The startup service has no key; the logged service does.
+            other = "xai" if name != "xai" else "anthropic"
+            resumed = ask("again", "--resume", session, provider=other)
+            self.assertEqual(resumed[0]["start"]["session_id"], session)
+            self.assertEqual(len(mock.requests), before + 2)
             failed = ask("unauthorized", ok=False)
             message = failed[-1]["error"]["message"]
             self.assertIn("401", message)
@@ -187,8 +192,9 @@ class Providers(unittest.TestCase):
             self.assertEqual(header["custom_provider"], "one")
             env["NIB_PROVIDER"] = "two"
             other = run("again", "--resume", session)
-            self.assertNotEqual(other.returncode, 0)
-            self.assertIn("different provider", other.stdout)
+            self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+            self.assertEqual(json.loads(other.stdout.splitlines()[0])["start"]["session_id"], session)
+            self.assertEqual((home / "config.toml").read_text(), 'provider = "one"\n' + sections)
             self.assertFalse(mock.errors, mock.errors)
 
     def test_custom(self):
