@@ -216,19 +216,46 @@ pub const Options = struct {
 /// including .gitignore files between the enclosing repository's top and `root`.
 /// A file `root` is returned as is. Everything is allocated with `a`, meant to be an arena.
 pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Options) ![]File {
+    var list: List = .{ .a = a };
+    try enumerate(io, a, root, options, .{ .ctx = &list, .emit = List.emit });
+    return list.out.items;
+}
+
+const List = struct {
+    a: std.mem.Allocator,
+    out: std.ArrayList(File) = .empty,
+
+    fn emit(ctx: *anyopaque, file: File) !bool {
+        const list: *List = @ptrCast(@alignCast(ctx));
+        try list.out.append(list.a, file);
+        return true;
+    }
+};
+
+pub const Sink = struct {
+    ctx: *anyopaque,
+    emit: *const fn (*anyopaque, File) anyerror!bool,
+};
+
+/// Emit ordered candidates until the sink returns false. Paths live in the caller's arena.
+pub fn enumerate(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Options, sink: Sink) !void {
     const sample = if (comptime bench.enabled) bench.search else null;
     const begin = bench.searchStart(io, sample);
-    defer bench.searchEnd(io, sample, begin, "walk_ns");
+    var paused_ns: i64 = 0;
+    defer bench.searchEnd(io, sample, begin + paused_ns, "walk_ns");
     const cwd = std.Io.Dir.cwd();
     const joined = try @import("../tools.zig").joinRelative(a, options.base, root);
     const absolute_root = try cwd.realPathFileAlloc(io, joined orelse root, a);
-    var out: std.ArrayList(File) = .empty;
     const stat = try cwd.statFile(io, absolute_root, .{});
     if (stat.kind != .directory) {
         for (options.deny) |d| if (std.mem.eql(u8, d, absolute_root)) return error.CredentialAccessDenied;
-        try out.append(a, .{ .path = root, .absolute = absolute_root });
-        if (sample) |s| s.files_listed = 1;
-        return out.items;
+        const callback_begin = bench.searchStart(io, sample);
+        _ = try sink.emit(sink.ctx, .{ .path = root, .absolute = absolute_root });
+        if (sample) |s| {
+            paused_ns += bench.searchStart(io, sample) - callback_begin;
+            s.files_listed += 1;
+        }
+        return;
     }
 
     var top: []const u8 = absolute_root;
@@ -252,10 +279,8 @@ pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Option
 
     var dir = try cwd.openDir(io, absolute_root, .{ .iterate = true });
     defer dir.close(io);
-    var w: Walk = .{ .io = io, .a = a, .options = options, .rules = &rules, .out = &out, .root = std.mem.trimEnd(u8, root, "/"), .filter = Filter.init(options.filter), .same_relative_root = below.len == 0 };
-    try w.visit(dir, below, absolute_root, "");
-    if (sample) |s| s.files_listed = out.items.len;
-    return out.items;
+    var w: Walk = .{ .io = io, .a = a, .options = options, .rules = &rules, .sink = sink, .paused_ns = &paused_ns, .root = std.mem.trimEnd(u8, root, "/"), .filter = Filter.init(options.filter), .same_relative_root = below.len == 0 };
+    _ = try w.visit(dir, below, absolute_root, "");
 }
 
 const Filter = struct {
@@ -297,13 +322,26 @@ const Walk = struct {
     a: std.mem.Allocator,
     options: Options,
     rules: *std.ArrayList(Rule),
-    out: *std.ArrayList(File),
+    sink: Sink,
+    paused_ns: *i64,
+    emitted: usize = 0,
     root: []const u8,
     filter: Filter,
     same_relative_root: bool,
 
+    fn emit(w: *Walk, file: File) !bool {
+        const sample = if (comptime bench.enabled) bench.search else null;
+        const begin = bench.searchStart(w.io, sample);
+        defer if (sample) |s| {
+            w.paused_ns.* += bench.searchStart(w.io, sample) - begin;
+            s.files_listed += 1;
+        };
+        w.emitted += 1;
+        return (try w.sink.emit(w.sink.ctx, file)) and w.emitted <= w.options.max;
+    }
+
     /// `top_rel` locates `dir` from the walk's top (for ignore rules); `rel` from `root` (for output).
-    fn visit(w: *Walk, dir: std.Io.Dir, top_rel: []const u8, absolute: []const u8, rel: []const u8) !void {
+    fn visit(w: *Walk, dir: std.Io.Dir, top_rel: []const u8, absolute: []const u8, rel: []const u8) anyerror!bool {
         if (w.options.cancel) |c| if (c.load(.acquire)) return error.Canceled;
         const restore = w.rules.items.len;
         defer w.rules.shrinkRetainingCapacity(restore);
@@ -327,7 +365,7 @@ const Walk = struct {
         }.lt);
 
         for (names.items) |entry| {
-            if (w.out.items.len > w.options.max) return;
+            if (w.options.cancel) |c| if (c.load(.acquire)) return error.Canceled;
             const is_dir = entry.kind == .directory;
             const entry_rel = if (rel.len == 0) entry.name else try std.fs.path.join(w.a, &.{ rel, entry.name });
             if (is_dir) {
@@ -340,16 +378,17 @@ const Walk = struct {
             if (is_dir) {
                 if (w.options.dirs) {
                     const path = if (std.mem.eql(u8, w.root, ".")) entry_rel else try std.fs.path.join(w.a, &.{ if (w.root.len == 0) "/" else w.root, entry_rel });
-                    try w.out.append(w.a, .{ .path = path, .absolute = entry_abs, .dir = true });
+                    if (!try w.emit(.{ .path = path, .absolute = entry_abs, .dir = true })) return false;
                 }
                 var sub = dir.openDir(w.io, entry.name, .{ .iterate = true, .follow_symlinks = false }) catch continue;
                 defer sub.close(w.io);
-                try w.visit(sub, entry_top, entry_abs, entry_rel);
+                if (!try w.visit(sub, entry_top, entry_abs, entry_rel)) return false;
             } else {
                 const path = if (std.mem.eql(u8, w.root, ".")) entry_rel else try std.fs.path.join(w.a, &.{ if (w.root.len == 0) "/" else w.root, entry_rel });
-                try w.out.append(w.a, .{ .path = path, .absolute = entry_abs });
+                if (!try w.emit(.{ .path = path, .absolute = entry_abs })) return false;
             }
         }
+        return true;
     }
 };
 

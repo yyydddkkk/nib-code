@@ -240,3 +240,68 @@ Python benchmark statistics 5/5, ReleaseFast build. The differential walk test
 compares filtered walks with an unfiltered ordered reference across nested
 roots, ignore rules, denied files, braces, classes, escaped separators,
 limits and directory-inclusive mode.
+
+## Phases 4–6: incremental scanning, line materialization and worker budget
+
+The ordered walker now accepts a sink. Grep scans the first 64 candidates,
+then batches of up to 2,048 if more are needed. Each batch is collected in
+walk order before enumeration resumes. Once the limit is reached, a further
+candidate marks the result conservatively truncated and stops the walk.
+The candidate/result-slot arrays are bounded; paths still reside in the search
+arena, so exhaustive enumeration is not yet constant-memory. The walker and
+scanner do not overlap; this deliberately avoids a cross-thread producer queue.
+
+Line tables now extend only through the last matched line and requested
+following context, including the lookahead newline. This avoids indexing the
+unmatched tail of large files. It preserves byte columns, Unicode and CRLF
+handling; the actual matching and file-size limit are unchanged.
+
+The initial batching experiment recreated threads for each batch, yielding a
+large limited-query gain but exhaustive-query regressions (`/tmp/nib-search-phase4-*`).
+The second variant reused threads and scratch within each query and added
+partial line materialization (`/tmp/nib-search-final-*`); it still had small
+query and large exhaustive overhead. The retained implementation uses the
+caller as a scanner and shares a process-wide nonblocking budget of seven
+additional scan threads. Each query reuses its own workers, regex contexts,
+scratch and arena capacity across batches; if no reservation is available,
+the caller scans without waiting for another query. Thus eight simultaneous
+callers can use at most 15 scan threads rather than 64 dedicated scan threads.
+There is no persistent cross-query worker pool, no index, and no file cache.
+
+The walk probe now excludes sink time to avoid double counting scan/collect
+intervals. Files listed counts emitted candidates, including a final candidate
+used solely to establish truncation. Worker count reports actual per-query
+workers, not batch dispatches. The benchmark uses the same fixtures and outer
+clock boundaries as before.
+
+Two reversed-order 100-Run-per-arm comparisons with phase 3, extended warm
+fixtures, CPUs 0–3. Cells are unprobed Run P50/P95/P99 (ms); calls/s.
+Raw and summary data: `/tmp/nib-search-p6-{before,after}-{a,b}/`.
+
+| Workload | Before A | After A | Before B | After B |
+| --- | ---: | ---: | ---: | ---: |
+| grep_small_miss | 0.803/0.933/1.009; 1236.2 | 0.796/0.924/1.059; 1228.9 | 0.836/1.004/1.155; 1164.8 | 0.825/0.994/1.104; 1179.6 |
+| grep_large_miss | 3.499/4.411/4.517; 279.1 | 3.569/4.317/4.543; 275.2 | 3.633/4.386/4.762; 269.5 | 3.632/4.514/4.900; 268.6 |
+| grep_large_rare_regex | 4.740/5.810/7.106; 205.4 | 4.778/5.996/7.089; 203.3 | 5.011/6.568/7.161; 194.7 | 4.897/5.697/6.817; 200.1 |
+| grep_large_limited | 1.863/2.116/2.318; 529.5 | 1.107/1.440/1.562; 874.2 | 1.932/2.314/2.503; 507.4 | 1.139/1.465/2.883; 828.3 |
+| grep_many_prefix_miss | 0.991/1.224/1.304; 983.7 | 0.930/1.181/1.741; 1017.6 | 1.061/1.277/1.329; 937.0 | 0.970/1.162/1.363; 1013.7 |
+| grep_many_miss | 19.272/20.680/20.881; 51.9 | 19.414/22.913/25.131; 51.0 | 19.819/21.898/24.214; 49.8 | 19.856/25.048/26.191; 49.2 |
+| grep_many_limited | 6.372/7.170/7.494; 154.5 | 1.177/1.381/1.575; 833.1 | 6.695/7.506/8.215; 148.2 | 1.201/1.450/1.536; 815.8 |
+| glob_many_all | 12.584/14.065/15.935; 78.5 | 13.235/14.744/19.625; 74.3 | 13.112/15.406/18.905; 75.1 | 13.525/15.937/20.173; 71.9 |
+| grep_big_miss | 33.658/37.994/41.212; 29.3 | 33.094/37.548/38.469; 29.8 | 34.297/41.424/42.927; 28.5 | 33.953/38.076/40.571; 29.1 |
+| grep_big_limited | 75.992/78.883/80.997; 13.2 | 25.463/28.142/29.962; 38.6 | 78.913/86.185/87.227; 12.6 | 26.455/29.135/30.844; 37.5 |
+| grep_large_regex_no_prefilter | 5.036/5.866/6.171; 196.1 | 5.254/6.217/6.777; 186.3 | 5.273/6.337/7.053; 185.9 | 5.279/6.241/6.959; 184.8 |
+| grep_small_concurrent8 | 3.643/4.136/4.682; 2185.1 | 2.603/3.226/3.471; 2995.3 | 3.685/4.274/5.565; 2115.4 | 2.666/3.221/3.598; 2932.4 |
+
+In repetition B the 10k-file limited query lists 10000 vs 65 candidates; the walk median is 5.104 vs 0.184 ms. The large-file limited query's summed materialization median is 210.759 vs 0.030 ms. The concurrent small grep throughput improves about 38%; exhaustive medians are close to baseline, but some tails (notably 10k miss) remain worse. Do not claim all regressions have been eliminated.
+
+The staged approach is retained instead of introducing a persistent global
+pool or index: its main gains are reproducible and the additional complexity
+of those designs has not been justified. Cold-cache and peak RSS experiments,
+true overlapping enumeration, alternation-aware prefiltering and remaining
+mixed-workload tails are deferred, not claimed as completed improvements.
+
+Validation: 827 unit tests passed (1 skipped), file e2e 12/12, sandbox e2e
+15/15, at-file e2e, Python benchmark statistics 5/5, ReleaseFast production
+build. Added tests for ordered multi-batch results, cancellation and worker
+reservation release, and bounded line/context materialization.
