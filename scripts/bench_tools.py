@@ -15,6 +15,10 @@ import time
 from bench_scheduler import environment, ROOT
 
 TREE_SIZES = {"small": (64, 4096), "large": (1024, 16384)}
+EXTENDED_TREE_SIZES = {"many": (10000, 4096), "big": (64, 4 * 1024 * 1024)}
+SEARCH_TIMES = ("walk_ns", "compile_ns", "scan_wall_ns", "collect_ns", "worker_init_ns",
+                "read_ns", "match_ns", "materialize_ns")
+SEARCH_COUNTS = ("entries_visited", "files_listed", "workers", "files_scanned", "bytes_read")
 MIB = 1024 * 1024
 
 
@@ -22,8 +26,9 @@ def file_name(tree, index):
     return f"tree-{tree}/d{index // 32:03}/f{index:04}.zig"
 
 
-def fixtures(work):
-    for tree, (count, size) in TREE_SIZES.items():
+def fixtures(work, extended=False):
+    sizes = TREE_SIZES | (EXTENDED_TREE_SIZES if extended else {})
+    for tree, (count, size) in sizes.items():
         root = work / f"tree-{tree}"
         root.mkdir()
         (root / ".git").mkdir()
@@ -53,9 +58,10 @@ def workload(name, tool, args, check, calls=1, recorded=False):
     return dict(name=name, tool=tool, calls=calls, recorded=recorded, code=code)
 
 
-def workloads():
+def workloads(extended=False):
     rows = []
-    for tree, (count, _) in TREE_SIZES.items():
+    sizes = TREE_SIZES | (EXTENDED_TREE_SIZES if extended else {})
+    for tree, (count, _) in sizes.items():
         path = f"tree-{tree}"
         common = json.dumps([file_name(tree, i) for i in range(32)])
         all_paths = json.dumps([file_name(tree, i) for i in range(count)])
@@ -79,6 +85,12 @@ def workloads():
                      f"r.truncated && JSON.stringify(r.paths)===JSON.stringify({common})"),
         ])
     rows.extend([
+        workload("grep_single_literal", "grep",
+                 '{pattern:"BENCH_COMMON",literal:true,path:"tree-small/d000/f0000.zig"}',
+                 "r.matches.length===1 && r.matches[0].line===1 && !r.truncated"),
+        workload("grep_large_regex_no_prefilter", "grep",
+                 '{pattern:"(?:BENCH_RARE_[0-9]{4})$",path:"tree-large",glob:"*.zig"}',
+                 "r.matches.length===1 && r.matches[0].text==='BENCH_RARE_1023' && !r.truncated"),
         workload("grep_small_concurrent8", "grep",
                  '{pattern:"BENCH_MISSING_TOKEN",literal:true,path:"tree-small",glob:"*.zig"}',
                  "r.matches.length===0 && !r.truncated", calls=8),
@@ -146,6 +158,14 @@ def aggregate(stream, cases, samples):
             stages = [slot[k] for k in keys]
             if stages[0] <= 0 or stages != sorted(stages) or stages[-1] - stages[0] > row["eval_ns"]:
                 raise ValueError(f"invalid call stages: {identity}")
+            if w["tool"] in ("grep", "glob"):
+                search = slot["search"]
+                if (any(type(search[k]) is not int or search[k] < 0 for k in SEARCH_TIMES + SEARCH_COUNTS)
+                        or search["walk_ns"] <= 0
+                        or search["files_scanned"] > search["files_listed"]
+                        or search["walk_ns"] + search["compile_ns"] + search["scan_wall_ns"] + search["collect_ns"]
+                        > slot["tool_end"] - slot["tool_begin"]):
+                    raise ValueError(f"invalid search stages: {identity}")
         seen.add(identity)
         groups[key].append(row)
     if conditions is None or len(seen) != len(cases) * samples * 2:
@@ -168,6 +188,11 @@ def aggregate(stream, cases, samples):
             call=distribution([s["received"] - s["enqueued"] for s in slots]),
             host=distribution([s["tool_end"] - s["tool_begin"] for s in slots]),
             bridge=distribution([s["bridge_end"] - s["bridge_begin"] for s in slots]),
+            search={**{k: distribution([s["search"][k] for s in slots]) for k in SEARCH_TIMES},
+                    **{k: dict(min=min(s["search"][k] for s in slots),
+                               mean=sum(s["search"][k] for s in slots) / len(slots),
+                               max=max(s["search"][k] for s in slots)) for k in SEARCH_COUNTS}}
+            if w["tool"] in ("grep", "glob") else None,
             record_settle=distribution([s["record_end"] - s["record_begin"] for s in slots]) if w["recorded"] else None,
             record_finish=distribution([r["record_finish_ns"] for r in off]) if w["recorded"] else None,
         ))
@@ -182,6 +207,7 @@ def main():
     parser.add_argument("--fixture-dir", type=Path, default=ROOT / ".zig-cache")
     parser.add_argument("--cpus", help="Linux logical CPUs; default: first four allowed CPUs")
     parser.add_argument("--workload", action="append", help="exact workload name; repeat to select several")
+    parser.add_argument("--extended", action="store_true", help="include 10k small files and 256 MiB in 64 files")
     args = parser.parse_args()
     if args.samples < 1 or args.warmups < 0:
         parser.error("samples must be positive and warmups nonnegative")
@@ -190,7 +216,7 @@ def main():
         os.sched_setaffinity(0, cpus)
     elif args.cpus:
         parser.error("--cpus requires sched_setaffinity")
-    cases = workloads()
+    cases = workloads(args.extended)
     if args.workload:
         if set(args.workload) - {w["name"] for w in cases}:
             parser.error("unknown workload")
@@ -210,7 +236,7 @@ def main():
         work, home = root / "work", root / "home"
         work.mkdir()
         home.mkdir()
-        fixtures(work)
+        fixtures(work, args.extended)
         manifest = root / "manifest.json"
         manifest.write_text(json.dumps(cases))
         env = {"PATH": os.defpath, "HOME": str(home), "NIB_HOME": str(home),
@@ -230,7 +256,7 @@ def main():
     result["conditions"] = dict(
         before=before, after=environment(), build=build, command=command,
         samples=args.samples, warmups=args.warmups, fixture_filesystem=filesystem,
-        fixture_tree_sizes=TREE_SIZES, manifest=cases, run_and_report_ns=elapsed,
+        fixture_tree_sizes=TREE_SIZES | (EXTENDED_TREE_SIZES if args.extended else {}), manifest=cases, run_and_report_ns=elapsed,
         raw_sha256=raw_sha,
         harness_sha256=hashlib.sha256((ROOT / "src/bench_tools.zig").read_bytes()).hexdigest(),
         runner_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

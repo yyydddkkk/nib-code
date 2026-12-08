@@ -1,4 +1,5 @@
 const std = @import("std");
+const bench = @import("../sandbox/benchmark.zig");
 
 /// Glob over `/`-separated relative paths: `*` and `?` stay within a segment, a whole `**` segment
 /// spans any number of segments, `[a-z]`/`[!a]` classes, `{a,b}` alternatives, `\` escapes.
@@ -215,6 +216,9 @@ pub const Options = struct {
 /// including .gitignore files between the enclosing repository's top and `root`.
 /// A file `root` is returned as is. Everything is allocated with `a`, meant to be an arena.
 pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Options) ![]File {
+    const sample = if (comptime bench.enabled) bench.search else null;
+    const begin = bench.searchStart(io, sample);
+    defer bench.searchEnd(io, sample, begin, "walk_ns");
     const cwd = std.Io.Dir.cwd();
     const joined = try @import("../tools.zig").joinRelative(a, options.base, root);
     const absolute_root = try cwd.realPathFileAlloc(io, joined orelse root, a);
@@ -223,6 +227,7 @@ pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Option
     if (stat.kind != .directory) {
         for (options.deny) |d| if (std.mem.eql(u8, d, absolute_root)) return error.CredentialAccessDenied;
         try out.append(a, .{ .path = root, .absolute = absolute_root });
+        if (sample) |s| s.files_listed = 1;
         return out.items;
     }
 
@@ -249,6 +254,7 @@ pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Option
     defer dir.close(io);
     var w: Walk = .{ .io = io, .a = a, .options = options, .rules = &rules, .out = &out, .root = std.mem.trimEnd(u8, root, "/") };
     try w.visit(dir, below, absolute_root, "");
+    if (sample) |s| s.files_listed = out.items.len;
     return out.items;
 }
 
@@ -270,6 +276,9 @@ const Walk = struct {
         var names: std.ArrayList(std.Io.Dir.Entry) = .empty;
         var it = dir.iterate();
         while (try it.next(w.io)) |entry| {
+            if (comptime bench.enabled) if (bench.search) |s| {
+                s.entries_visited += 1;
+            };
             if (entry.kind != .file and entry.kind != .directory) continue;
             if (entry.kind == .directory and std.mem.eql(u8, entry.name, ".git")) continue;
             try names.append(w.a, .{ .name = try w.a.dupe(u8, entry.name), .kind = entry.kind, .inode = entry.inode });

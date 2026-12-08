@@ -61,6 +61,22 @@ class BenchmarkStatistics(unittest.TestCase):
         self.assertEqual(result["call"], dict(n=4, p50_ms=0.0005, p95_ms=0.0005, p99_ms=0.0005))
         self.assertEqual(result["host"]["p50_ms"], 0.0001)
 
+    def test_search_phases_and_counts(self):
+        rows = list(self.rows())
+        for row in rows[1:]:
+            for slot in row["slots"]:
+                slot["search"] = dict.fromkeys(bench.SEARCH_TIMES + bench.SEARCH_COUNTS, 0)
+                slot["search"].update(walk_ns=30, compile_ns=10, scan_wall_ns=40, collect_ns=10,
+                                      files_listed=4, files_scanned=3, bytes_read=4096,
+                                      read_ns=60, workers=2)
+        cases = [dict(name="large", tool="grep", calls=2, recorded=True)]
+        result = bench.aggregate(map(json.dumps, rows), cases, 2)["workloads"][0]["search"]
+        self.assertEqual(result["read_ns"]["p50_ms"], 0.00006)
+        self.assertEqual(result["files_scanned"], dict(min=3, mean=3, max=3))
+        rows[-1]["slots"][0]["search"]["files_scanned"] = 5
+        with self.assertRaises(ValueError):
+            bench.aggregate(map(json.dumps, rows), cases, 2)
+
     def test_rejects_incomplete_duplicate_or_invalid_rows(self):
         rows = list(self.rows())
         for broken in (rows[:-1], rows + [rows[-1]], rows[1:]):

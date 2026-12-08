@@ -1,6 +1,7 @@
 const std = @import("std");
 const walk = @import("walk.zig");
 const regex = @import("regex.zig");
+const bench = @import("../sandbox/benchmark.zig");
 
 pub const Options = struct {
     pattern: []const u8,
@@ -47,12 +48,15 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
     errdefer s.arena.deinit();
     const a = s.arena.allocator();
 
+    const sample = if (comptime bench.enabled) bench.search else null;
+    const compile_begin = bench.searchStart(io, sample);
     var engine: regex.Engine = undefined;
     try engine.init(walk_options.cancel);
     defer engine.deinit();
     const source = try a.dupeSentinel(u8, if (options.literal) try escape(a, options.pattern) else options.pattern, 0);
     const compiled = try regex.Regex.compile(&engine, source, options.ignore_case, message);
     defer compiled.deinit(&engine);
+    bench.searchEnd(io, sample, compile_begin, "compile_ns");
 
     var walk_filtered = walk_options;
     walk_filtered.filter = options.glob;
@@ -69,6 +73,7 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
         .context = options.context,
         .limit = limit,
         .cancel = walk_options.cancel,
+        .sample = if (bench.enabled) sample else {},
     };
     @memset(shared.slots, &.{});
 
@@ -77,15 +82,19 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
     var arenas: [max_workers]std.heap.ArenaAllocator = undefined;
     for (arenas[0..@max(workers, 1)]) |*arena| arena.* = .init(gpa);
     defer for (arenas[0..@max(workers, 1)]) |*arena| arena.deinit();
+    const scan_begin = bench.searchStart(io, sample);
     if (workers <= 1) {
-        shared.work(&arenas[0], &engine);
+        shared.workMeasured(&arenas[0], &engine, 0);
     } else {
         for (threads[0..workers], arenas[0..workers]) |*thread, *arena|
             thread.* = std.Thread.spawn(.{}, Shared.workOwnEngine, .{ &shared, arena }) catch null;
         for (threads[0..workers]) |thread| if (thread) |t| t.join();
     }
+    bench.searchEnd(io, sample, scan_begin, "scan_wall_ns");
     if (shared.failure) |err| return err;
 
+    const collect_begin = bench.searchStart(io, sample);
+    defer bench.searchEnd(io, sample, collect_begin, "collect_ns");
     var matches: std.ArrayList(Match) = .empty;
     const processed = @min(shared.next.load(.acquire), files.len);
     for (shared.slots[0..processed]) |slot| {
@@ -115,23 +124,38 @@ const Shared = struct {
     found: std.atomic.Value(usize) = .init(0),
     failure_mutex: std.Io.Mutex = .init,
     failure: ?anyerror = null,
+    sample: if (bench.enabled) ?*bench.Search else void = if (bench.enabled) null else {},
 
     fn workOwnEngine(s: *Shared, arena: *std.heap.ArenaAllocator) void {
+        const sample = if (comptime bench.enabled) s.sample else null;
+        const begin = bench.searchStart(s.io, sample);
         var engine: regex.Engine = undefined;
         engine.init(s.cancel) catch |err| return s.fail(err);
         defer engine.deinit();
-        s.work(arena, &engine);
+        s.workMeasured(arena, &engine, if (sample != null) bench.searchStart(s.io, sample) - begin else 0);
+    }
+
+    fn workMeasured(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine, init_ns: i64) void {
+        if (comptime bench.enabled) if (s.sample) |sample| {
+            var local: bench.Search = .{ .workers = 1, .worker_init_ns = init_ns };
+            s.work(arena, engine, &local);
+            s.failure_mutex.lockUncancelable(s.io);
+            sample.merge(local);
+            s.failure_mutex.unlock(s.io);
+            return;
+        };
+        s.work(arena, engine, null);
     }
 
     /// Files are claimed in index order, so the claimed ones always form a prefix
     /// and the first `limit` matches are the same as in a sequential scan.
-    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine) void {
+    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine, sample: ?*bench.Search) void {
         const scratch = arena.allocator().alloc(?[*]u8, s.regex.scratch_len) catch |err| return s.fail(err);
         while (s.found.load(.acquire) < s.limit) {
             if (s.cancel) |c| if (c.load(.acquire)) return s.fail(error.Canceled);
             const i = s.next.fetchAdd(1, .acq_rel);
             if (i >= s.files.len) return;
-            const matches = s.scan(arena.allocator(), engine, s.files[i], scratch) catch |err| return s.fail(err);
+            const matches = s.scan(arena.allocator(), engine, s.files[i], scratch, sample) catch |err| return s.fail(err);
             s.slots[i] = matches;
             _ = s.found.fetchAdd(matches.len, .acq_rel);
         }
@@ -144,9 +168,22 @@ const Shared = struct {
         s.next.store(s.files.len, .release);
     }
 
-    fn scan(s: *Shared, a: std.mem.Allocator, engine: *regex.Engine, file: walk.File, scratch: []?[*]u8) ![]const Match {
-        const data = std.Io.Dir.cwd().readFileAlloc(s.io, file.absolute, s.gpa, .limited(max_file)) catch return &.{};
+    fn scan(s: *Shared, a: std.mem.Allocator, engine: *regex.Engine, file: walk.File, scratch: []?[*]u8, sample: ?*bench.Search) ![]const Match {
+        const data = read: {
+            const begin = bench.searchStart(s.io, sample);
+            defer bench.searchEnd(s.io, sample, begin, "read_ns");
+            if (comptime bench.enabled) if (sample) |p| {
+                p.files_scanned += 1;
+            };
+            break :read std.Io.Dir.cwd().readFileAlloc(s.io, file.absolute, s.gpa, .limited(max_file)) catch return &.{};
+        };
         defer s.gpa.free(data);
+        if (comptime bench.enabled) if (sample) |p| {
+            p.bytes_read += data.len;
+        };
+        const match_begin = bench.searchStart(s.io, sample);
+        var match_done = false;
+        defer if (!match_done) bench.searchEnd(s.io, sample, match_begin, "match_ns");
         if (std.mem.indexOfScalar(u8, data[0..@min(data.len, 8192)], 0) != null) return &.{};
 
         if (s.required_literal) |needle| {
@@ -165,6 +202,10 @@ const Shared = struct {
             try matchLines(u16, s.gpa, wide, s.limit, &lines, Pattern(u16){ .regex = s.regex, .engine = engine, .scratch = scratch });
         }
         if (lines.items.len == 0) return &.{};
+        bench.searchEnd(s.io, sample, match_begin, "match_ns");
+        match_done = true;
+        const materialize_begin = bench.searchStart(s.io, sample);
+        defer bench.searchEnd(s.io, sample, materialize_begin, "materialize_ns");
 
         var starts: std.ArrayList(usize) = .empty;
         defer starts.deinit(s.gpa);
