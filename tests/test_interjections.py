@@ -371,7 +371,7 @@ def test_escape_restores_draft(tmp):
         terminal.send("queued one\rqueued two\runsubmitted draft")
         wait_queued(terminal, "queued one", "queued two")
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         assert not second.received.is_set(), "Esc must not automatically resend"
         assert users(history(home)) == ["initial"], history(home)
         terminal.send("\r")

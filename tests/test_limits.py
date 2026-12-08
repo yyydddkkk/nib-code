@@ -49,7 +49,10 @@ class LlmLimits(unittest.TestCase):
         starts = self.starts()
         self.assertEqual(len(starts), 3, self.observed())
         run_end = next(event["run_end"] for event in events if "run_end" in event)
-        self.assertEqual(run_end["tool_summary"], {"counts": [{"name": "llm", "count": 3}], "omitted": 0, "failures": 0, "files": []})
+        summary = run_end["tool_summary"]
+        self.assertEqual({k: v for k, v in summary.items() if k != "operations"}, {"counts": [{"name": "llm", "count": 3}], "omitted": 0, "failures": 0, "files": []})
+        self.assertEqual([op["name"] for op in summary["operations"]], ["llm"] * 3)
+        self.assertTrue(all(not op["failed"] for op in summary["operations"]))
         self.assertEqual(max(e["active"] for e in starts), 2, self.observed())
         session = events[0]["start"]["session_id"]
         system = records(Path(self.env["NIB_HOME"]) / "sessions" / (session + ".jsonl"))[0]["messages"][0]["content"]

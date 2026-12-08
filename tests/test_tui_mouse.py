@@ -92,6 +92,7 @@ def test_scrollbar_drag(tmp):
         def thumb():
             return [i for i, row in enumerate(view()) if row.endswith('▐')]
 
+        terminal.wait_turn('line-079')
         wait_for(lambda: thumb() and any('line-079' in row for row in view()), 'bottom thumb')
         rows = thumb()
         assert 1 <= len(rows) <= 3

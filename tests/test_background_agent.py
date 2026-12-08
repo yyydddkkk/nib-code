@@ -622,7 +622,7 @@ class ChatTests(BackgroundTests, unittest.TestCase):
     def test_escape_cancels_max_steps_wait(self):
         mock, terminal, pids, root_log = self.start_limited_terminal()
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         self.assert_stopped(pids)
         self.assertEqual(len(mock.observed("initial")), 2)
         self.assertNotIn(b"stopped after 2 steps", terminal.read())
@@ -635,7 +635,7 @@ class ChatTests(BackgroundTests, unittest.TestCase):
         terminal.send("initial\r")
         pids = list(self.worker_pids())
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         self.assert_stopped(pids)
         self.assertFalse(self.completions(history(self.home)))
 

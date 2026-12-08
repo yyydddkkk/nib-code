@@ -910,7 +910,7 @@ class BackgroundRunTests(unittest.TestCase):
         try:
             terminal.send("initial\r")
             terminal.until(b"The provider request failed.")
-            terminal.until(b"mock refused request")
+            terminal.wait_frame("mock refused request")
             terminal.until(b"provider request failed")
             self.assertNotIn(b"model connection/request failed", terminal.output)
             terminal.until(b"type continue to resume")
@@ -926,7 +926,7 @@ class BackgroundRunTests(unittest.TestCase):
         terminal = Terminal(self.cwd, self.env)
         try:
             terminal.send("initial\r")
-            terminal.until(b"cyber_policy: mock request flagged")
+            terminal.wait_frame("cyber_policy: mock request flagged")
             terminal.until(b"type continue to resume")
             self.assertNotIn(b"model connection/request failed", terminal.output)
             self.assertEqual(len(self.server.requests), 1)
@@ -972,7 +972,7 @@ class BackgroundRunTests(unittest.TestCase):
             self.assertTrue(alive(pid))
             terminal.send("\x1b")
             wait_for(lambda: not alive(pid))
-            terminal.until(b"Canceled")
+            terminal.wait_frame("Canceled")
         finally:
             self.server.release.set()
             terminal.close()
