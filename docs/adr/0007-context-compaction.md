@@ -13,7 +13,7 @@ Summarize older history with the current Session model. Update the previous hand
 
 Preserve any trailing input not yet consumed by a complete Step. Append a `from=1` replacement record only when history shrinks, the compacted history fits within half the window, and the next estimated input stays below the automatic trigger. Write referenced files before the replacement record. This changes next-request context without deleting old records or re-executing tools.
 
-Run results retain roughly 16 KiB total head/tail plus a truncation notice. This is roughly 4K English tokens, a byte-scale estimate rather than tokenizer measurement.
+Run results retain up to 32 KiB by default, including truncation notices. This is roughly 8K English tokens, a byte-scale estimate rather than tokenizer measurement.
 
 **Why:** Fixed system stabilizes request prefixes and isolates resume from instruction changes. Summary requests reuse old message prefixes and append summarization instructions to use caches, rather than re-encoding history as one large text block. The replacement prefix invalidates subsequent caches, so targeting a short next input creates headroom before returning to append-only updates. A user summary avoids elevating model-generated content to system instructions. Complete Step boundaries preserve tool call/result pairing; recent verbatim context preserves work details. Append-only replacement records express new context without rewriting logs or introducing another store. Model context is resumable; external command/file effects are not rolled back.
 

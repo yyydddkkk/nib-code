@@ -59,7 +59,7 @@ Directories follow the concepts in [CONTEXT.md](CONTEXT.md). `x.zig` is a concep
 
 `tools.mcp("server.tool", args)` returns `{ok, content, structured?, error?}`; `tools.mcp_schema("server.tool")` returns its full input JSON Schema. Only enabled servers enter context; switches apply to new Sessions. Server failures are data, argument errors reject. MCP images share the view per-Run cap; calls share recording/replay.
 
-Tools return complete data to JS. Never silently truncate it or insert notices into content to protect model context: `read → JS replacement → write` would write truncation markers back into files, corrupting data. The whole Run shares a model-side display budget (default 16 KiB, configurable), without changing data inside the Run. See [docs/run-output.md](docs/run-output.md) for explicit tool pagination/bounds, console capture limits, and Run execution timeouts.
+Tools return complete data to JS. Never silently truncate it or insert notices into content to protect model context: `read → JS replacement → write` would write truncation markers back into files, corrupting data. The whole Run shares a model-side display budget (default 32 KiB, configurable), without changing data inside the Run. See [docs/run-output.md](docs/run-output.md) for explicit tool pagination/bounds, console capture limits, and Run execution timeouts.
 
 Prefer tools.grep/tools.glob for searches rather than rg/find/grep in bash. For file/command text containing backticks, `${`, or backslashes, use JSON-escaped double-quoted JS strings, not template strings or String.raw; sandbox tests verify tool-table examples byte for byte.
 

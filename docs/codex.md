@@ -149,7 +149,7 @@ Default Responses WebSocket configuration:
 transport = "websocket"
 ```
 
-`NIB_CODEX_TRANSPORT=sse` nib ask 'Task' or [codex] transport = "sse" forces HTTP POST/SSE; environment wins. Handshake/protocol failure falls back for Session. Defaults match validated v7 benchmarks: custom Run, 16 KiB, reasoning summaries off. Children inherit effective Config; each `tools.llm` call owns temporary state, never main sockets.
+`NIB_CODEX_TRANSPORT=sse` nib ask 'Task' or [codex] transport = "sse" forces HTTP POST/SSE; environment wins. Handshake/protocol failure falls back for Session. Defaults: custom Run, 32 KiB display budget, reasoning summaries off. Children inherit effective Config; each `tools.llm` call owns temporary state, never main sockets.
 
 ### Protocol and sources
 

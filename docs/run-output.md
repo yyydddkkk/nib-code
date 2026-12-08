@@ -4,7 +4,7 @@ Tool data returned to JS is never truncated for model context. read → JS repla
 
 ## What the model sees
 
-`src/session/output.zig` formats **the whole Run** into configured UTF-8 bytes (default 16 KiB), including headings/separators/omission markers. This exact text is shared by `run_end.output`, logged tool content, and next requests; not a separate budget per tool.
+`src/session/output.zig` formats **the whole Run** into configured UTF-8 bytes (default 32 KiB), including headings/separators/omission markers. This exact text is shared by `run_end.output`, logged tool content, and next requests; not a separate budget per tool.
 
 With `max_steps` set and at most 3 Steps remaining, append [N Steps left in this Turn] after formatting, outside budgets and never truncated. run_end/log/request share complete text. No cap means no hint.
 

@@ -17,7 +17,7 @@ Each image is copied into `<session>.images/` under a content-hash name (files 0
 
 ## `view` is separate from `read`
 
-`read` returns complete UTF-8 text to JS and its data must round-trip through `read → write`. An image has no such use in JS, so `view` returns only metadata and attaches the pixels to the Run's tool result for the next request. This keeps `read` semantics unchanged, keeps images out of the 16 KiB text display budget (capped at 4 per Run instead), and lets `{ ok: false, error }` report a model without vision as data. No prompt rule encourages screenshots; the tool description alone introduces it.
+`read` returns complete UTF-8 text to JS and its data must round-trip through `read → write`. An image has no such use in JS, so `view` returns only metadata and attaches the pixels to the Run's tool result for the next request. This keeps `read` semantics unchanged, keeps images out of the text display budget (32 KiB by default) (capped at 4 per Run instead), and lets `{ ok: false, error }` report a model without vision as data. No prompt rule encourages screenshots; the tool description alone introduces it.
 
 ## Wire encodings and capability
 

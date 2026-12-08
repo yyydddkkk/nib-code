@@ -369,7 +369,7 @@ class BackgroundTests:
         runs = [e["run_end"] for e in events if "run_end" in e]
         self.assertEqual(len(runs), 3)
         self.assertIn("bytes omitted]", runs[-1]["output"])
-        self.assertLessEqual(len(runs[-1]["output"].encode()), 16 * 1024)
+        self.assertLessEqual(len(runs[-1]["output"].encode()), 32 * 1024)
         logged = [m for r in self.log(events) for m in r.get("messages", []) if m.get("source") == "background" and m.get("background_kind") == "agent"]
         self.assertEqual([m["background_id"] for m in logged], ["a1"])
         self.assert_accounting(mock, events)
@@ -430,7 +430,7 @@ class BackgroundTests:
         mock = self.mock("long")
         events = self.finish(self.start())
         message = self.completions(mock.observed("initial")[-1]["messages"])[0]
-        self.assertLessEqual(len(content(message).encode()), 16 * 1024)
+        self.assertLessEqual(len(content(message).encode()), 32 * 1024)
         self.assertIn("bytes omitted]", content(message))
         self.assertIn("head:", content(message))
         self.assertIn(":tail", content(message))
