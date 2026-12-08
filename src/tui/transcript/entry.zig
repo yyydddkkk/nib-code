@@ -450,10 +450,7 @@ pub const Entry = struct {
 
     fn cachedHeight(e: *const Entry, win: vaxis.Window) ?u16 {
         const c = e.cached orelse return null;
-        if (c.width != win.width or c.len != e.layoutLen() or c.open != e.open) return null;
-        if (e.kind == .run) {
-            if (c.simple != e.simple or c.width_method != win.screen.width_method) return null;
-        } else if (e.simple) return null;
+        if (c.width != win.width or c.len != e.layoutLen() or c.open != e.open or c.simple != e.simple or c.width_method != win.screen.width_method) return null;
         return c.rows;
     }
 

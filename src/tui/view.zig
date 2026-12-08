@@ -52,6 +52,14 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         activity_status.new_output = scroll.new_output;
     }
     drawBody(win, body, entries, top, s);
+    if (win.width >= 3) {
+        if (@import("viewport.zig").Scrollbar.layout(entries, body, top)) |bar| {
+            for (0..body.height) |row| {
+                const thumb = row >= bar.first and row < bar.first + bar.rows;
+                put(win, win.width - 1, @intCast(row), if (thumb) "┃" else "│");
+            }
+        }
+    }
 
     if (s.signed_out and entries.len == 0 and body_h > 0) {
         _ = body.printSegment(.{ .text = "No provider · /provider to sign in", .style = .{ .dim = true } }, .{ .wrap = .none });
@@ -331,7 +339,10 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     try t.entries.items[1].text.appendSlice(gpa, "\nmore streamed text");
     try t.add(gpa, .info, "Run output");
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
-    try testing.expectEqualDeep(body_before, screen.buf[0 .. 19 * 100]);
+    for (0..19) |row| {
+        const start = row * 100;
+        try testing.expectEqualDeep(body_before[start .. start + 99], screen.buf[start .. start + 99]);
+    }
     for (0..16) |i| try input.buf.print(gpa, "input {d}\n", .{i});
     input.cursor = input.buf.items.len;
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
@@ -339,6 +350,38 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     try testing.expectEqual(@as(u16, 22), screen.cursor.row);
     try testing.expect(screen.cursor_vis);
     try testing.expectEqualStrings("i", screen.readCell(3, 15).?.char.grapheme);
+}
+
+test "scrollbar occupies only the right transcript margin and disappears when content fits" {
+    const a = testing.allocator;
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var screen = try vaxis.Screen.init(a, .{ .cols = width, .rows = 12, .x_pixel = 0, .y_pixel = 0 });
+        defer screen.deinit(a);
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 12, .screen = &screen };
+        var t: Transcript = .{};
+        defer t.deinit(a);
+        try t.add(a, .assistant, "Answer");
+        var input: Editor = .{};
+        defer input.deinit(a);
+        var scroll: Viewport = .{};
+        var text: status.Text = .{};
+        var cfg = mock_cfg;
+        for (0..12) |_| try t.add(a, .bill, "1s");
+        const bottom = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        try testing.expectEqual(width - 2, bottom.window.width);
+        try testing.expectEqualStrings("┃", screen.readCell(width - 1, bottom.window.height - 1).?.char.grapheme);
+        try testing.expectEqualStrings("│", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, bottom.window.height).?.char.grapheme);
+        scroll.pending = -100;
+        const top = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        try testing.expectEqualStrings("┃", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings("│", screen.readCell(width - 1, top.window.height - 1).?.char.grapheme);
+        try testing.expect(screen.readCell(width - 1, 0).?.style.dim);
+        cfg.simple = true;
+        const short = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        for (0..short.window.height) |row| try testing.expectEqualStrings(" ", screen.readCell(width - 1, @intCast(row)).?.char.grapheme);
+        try testing.expect(scroll.top == null);
+    }
 }
 
 fn snapshot(gpa: std.mem.Allocator, screen: *const vaxis.Screen) ![]u8 {

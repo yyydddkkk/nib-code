@@ -89,7 +89,10 @@ def test_background_report_and_user_card(tmp):
         terminal.send(mouse(64, 1, 1) * 40)
         def card():
             lines = screen(terminal.read(), 120, 32)
-            return lines[:3] if lines[1] == " ▎ mouse test" else None
+            if not lines[0].endswith("┃") or not all(row.endswith(("┃", "│")) for row in lines[:3]):
+                return None
+            card_rows = [row[:-1].rstrip() for row in lines[:3]]
+            return card_rows if card_rows[1] == " ▎ mouse test" else None
 
         assert wait_for(card, "three-row user card") == [" ▎", " ▎ mouse test", " ▎"]
         for color in ("0000/0000/0000", "ffff/ffff/ffff"):
@@ -353,7 +356,8 @@ def test_continue_restores_bash_rows(tmp):
             restored = screen(restarted.wait_frame("second done"), 120, 32)
             for text in expected:
                 row = next(row for row in restored if text in row)
-                assert row == next(row for row in live if text in row), (live, restored)
+                live_row = next(row for row in live if text in row)
+                assert row.rstrip(" ┃│") == live_row.rstrip(" ┃│"), (live, restored)
         finally:
             restarted.close()
 

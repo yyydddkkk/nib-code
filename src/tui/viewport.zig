@@ -12,6 +12,29 @@ pub const Anchor = struct {
     }
 };
 
+pub const Scrollbar = struct {
+    first: u16,
+    rows: u16,
+
+    pub fn layout(entries: []Entry, win: vaxis.Window, top: Anchor) ?Scrollbar {
+        if (win.height == 0) return null;
+        var total: u64 = 0;
+        var offset: u64 = top.row;
+        for (entries, 0..) |*entry, i| {
+            const rows = entry.extent(win);
+            total += rows;
+            if (i < top.entry) offset += rows;
+        }
+        total -|= 1; // Match bottom(), which excludes the trailing gap.
+        const visible: u64 = win.height;
+        if (total <= visible) return null;
+        const rows = @max(1, visible * visible / total);
+        const travel = visible - rows;
+        const first = @min(offset, total - visible) * travel / (total - visible);
+        return .{ .first = @intCast(first), .rows = @intCast(rows) };
+    }
+};
+
 /// Follows the bottom until scrolled up; then stays anchored to the top entry,
 /// so streamed output does not move what is on screen.
 pub const Viewport = struct {
@@ -127,6 +150,21 @@ test "viewport can traverse all 5000 entries and gaps in both directions" {
     view.pending = 100_000;
     try testing.expectEqualDeep(Viewport.bottom(entries, win), view.layout(entries, win));
     try testing.expect(view.top == null);
+}
+
+test "scrollbar tracks rendered rows, including gaps, and reaches both ends" {
+    var entries: [10]Entry = @splat(.{ .kind = .info });
+    var screen: vaxis.Screen = .{};
+    var win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 20, .height = 5, .screen = &screen };
+    try testing.expectEqualDeep(Scrollbar{ .first = 0, .rows = 1 }, Scrollbar.layout(&entries, win, .{}).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 2, .rows = 1 }, Scrollbar.layout(&entries, win, .{ .entry = 3, .row = 1 }).?);
+    try testing.expectEqualDeep(Scrollbar{ .first = 4, .rows = 1 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
+    win.height = 10;
+    try testing.expectEqualDeep(Scrollbar{ .first = 5, .rows = 5 }, Scrollbar.layout(&entries, win, Viewport.bottom(&entries, win)).?);
+    win.height = 19;
+    try testing.expect(Scrollbar.layout(&entries, win, .{}) == null);
+    win.height = 0;
+    try testing.expect(Scrollbar.layout(&entries, win, .{}) == null);
 }
 
 test "new output is sticky only while browsing history" {
