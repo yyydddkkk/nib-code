@@ -118,7 +118,7 @@ class ReplayTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_run_output_redaction_preserves_raw_js_and_artifact(self):
-        raw = "before: " + SYNTHETIC_TOKEN + " : " + "界" * 9000 + " :after\n"
+        raw = "before: " + SYNTHETIC_TOKEN + " : " + "界" * 12000 + " :after\n"
         for name in ("sample.txt", "copy.txt"):
             (self.cwd / name).write_text(raw)
         self.mock.reply(codes=[
