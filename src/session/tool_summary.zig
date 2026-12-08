@@ -64,14 +64,15 @@ pub const Summary = struct {
         for (calls) |call| {
             if (!call.dispatched or call.run_index != run_index) continue;
             const path = call.path orelse continue;
+            const timed = std.mem.eql(u8, call.name, "mcp") or std.mem.eql(u8, call.name, "wait");
             for (files.items) |file| {
-                if (!std.mem.eql(u8, call.name, "mcp") and std.mem.eql(u8, file.tool, call.name) and std.mem.eql(u8, file.path, path)) break;
+                if (!timed and std.mem.eql(u8, file.tool, call.name) and std.mem.eql(u8, file.path, path)) break;
             } else {
                 const tool = try gpa.dupe(u8, call.name);
                 errdefer gpa.free(tool);
                 const copy = try gpa.dupe(u8, path);
                 errdefer gpa.free(copy);
-                try files.append(gpa, .{ .tool = tool, .path = copy, .duration_ms = if (std.mem.eql(u8, call.name, "mcp")) call.end_ms -| call.start_ms else null, .failed = std.mem.eql(u8, call.name, "mcp") and !call.ok });
+                try files.append(gpa, .{ .tool = tool, .path = copy, .duration_ms = if (timed) call.end_ms -| call.start_ms else null, .failed = timed and !call.ok });
             }
         }
         const owned_files = try files.toOwnedSlice(gpa);
@@ -237,6 +238,20 @@ test "summary owns unique dispatched file facts" {
     defer copy.deinit(a);
     try std.testing.expectEqualDeep(&[_]File{ .{ .tool = "read", .path = "a.zig" }, .{ .tool = "grep", .path = "." } }, copy.files);
     try std.testing.expect(summary.files[0].path.ptr != copy.files[0].path.ptr);
+}
+
+test "wait summaries retain each invocation and its measured duration" {
+    const a = std.testing.allocator;
+    const calls = [_]timing.Call{
+        .{ .name = "wait", .path = "r1", .start_ms = 100, .end_ms = 2300, .ok = true, .run_index = 0 },
+        .{ .name = "wait", .path = "r1", .start_ms = 2400, .end_ms = 2401, .ok = true, .run_index = 0 },
+    };
+    const summary = try Summary.init(a, &calls, 0, 0);
+    defer summary.deinit(a);
+    try std.testing.expectEqualDeep(&[_]File{
+        .{ .tool = "wait", .path = "r1", .duration_ms = 2200 },
+        .{ .tool = "wait", .path = "r1", .duration_ms = 1 },
+    }, summary.files);
 }
 
 test "annotateViews labels viewed images with their dimensions" {

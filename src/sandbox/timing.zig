@@ -71,6 +71,10 @@ pub const Run = struct {
     pub fn describe(r: *Run, index: ?usize, name: []const u8, args: []const u8) !void {
         const a = r.detail_allocator orelse return;
         const i = index orelse return;
+        if (std.mem.eql(u8, name, "wait")) {
+            r.entries[i].path = try waitDetail(a, args);
+            return;
+        }
         if (std.mem.eql(u8, name, "mcp") or std.mem.eql(u8, name, "mcp_schema")) {
             const parsed = std.json.parseFromSlice(struct { name: []const u8 }, a, args, .{ .ignore_unknown_fields = true }) catch return;
             defer parsed.deinit();
@@ -108,11 +112,53 @@ pub const Run = struct {
     }
 };
 
+fn waitDetail(a: std.mem.Allocator, args: []const u8) !?[]const u8 {
+    const parsed = std.json.parseFromSlice(std.json.Value, a, args, .{}) catch return null;
+    defer parsed.deinit();
+    if (parsed.value == .object) return "all pending";
+    if (parsed.value != .array) return null;
+    const items = parsed.value.array.items;
+    if (items.len == 0) return "no tasks";
+    var ids: [4][]const u8 = undefined;
+    var show_ids = items.len <= ids.len;
+    for (items, 0..) |item, i| {
+        if (item != .string) return null;
+        const id = item.string;
+        if (id.len < 2 or id.len > 12 or std.mem.indexOfScalar(u8, "abr", id[0]) == null or std.mem.indexOfNone(u8, id[1..], "0123456789") != null) show_ids = false;
+        if (i < ids.len) ids[i] = id;
+    }
+    if (!show_ids) return try std.fmt.allocPrint(a, "{d} task{s}", .{ items.len, if (items.len == 1) "" else "s" });
+    return try std.mem.join(a, ", ", ids[0..items.len]);
+}
+
 fn stableName(name: []const u8) []const u8 {
     inline for (.{ "mcp", "mcp_schema", "read", "view", "write", "edit", "grep", "glob", "bash", "stop", "wait", "fetch", "search", "agent", "llm", "sleep" }) |known| {
         if (std.mem.eql(u8, name, known)) return known;
     }
     return "unknown";
+}
+
+test "wait timing labels requested tasks without changing arguments" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    var r: Run = .init(t.io, .now(t.io, .awake));
+    r.detail_allocator = arena.allocator();
+    const cases = .{
+        .{ "{}", "all pending" },
+        .{ "[]", "no tasks" },
+        .{ "[\"b1\",\"a2\",\"r3\"]", "b1, a2, r3" },
+        .{ "[\"b1\",\"b2\",\"b3\",\"b4\",\"b5\"]", "5 tasks" },
+        .{ "[\"not an id\\n\"]", "1 task" },
+    };
+    inline for (cases) |c| {
+        const i = r.reserve("wait").?;
+        try r.describe(i, "wait", c[0]);
+        try t.expectEqualStrings(c[1], r.entries[i].path.?);
+    }
+    const invalid = r.reserve("wait").?;
+    try r.describe(invalid, "wait", "[1]");
+    try t.expect(r.entries[invalid].path == null);
 }
 
 test "bounded calls retain dispatch order and count omitted invocations" {

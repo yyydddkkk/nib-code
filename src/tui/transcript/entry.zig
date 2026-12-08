@@ -131,10 +131,15 @@ pub const Entry = struct {
                 var buf: [512]u8 = undefined;
                 const used = if (e.tool_summary) |summary| actualToolSummary(summary, e.changes.file_count, &buf) else "";
                 if (e.tool_summary) |summary| for (summary.files) |file| {
-                    if (file.duration_ms) |ms| try e.file_suffixes.print(gpa, " · {d}.{d}s{s}\n", .{
-                        ms / 1000, ms % 1000 / 100,
-                        if (file.failed) " · failed" else "",
-                    });
+                    if (file.duration_ms) |ms| {
+                        if (std.mem.eql(u8, file.tool, "wait")) {
+                            var duration_buf: [64]u8 = undefined;
+                            try e.file_suffixes.print(gpa, " · {s}{s}\n", .{ @import("../format.zig").duration(&duration_buf, ms), if (file.failed) " · failed" else "" });
+                        } else try e.file_suffixes.print(gpa, " · {d}.{d}s{s}\n", .{
+                            ms / 1000, ms % 1000 / 100,
+                            if (file.failed) " · failed" else "",
+                        });
+                    }
                 };
                 const status_end = e.label.items.len;
                 if (used.len > 0) try e.label.print(gpa, " · {s}", .{used});
@@ -177,6 +182,7 @@ pub const Entry = struct {
             const suffix = if (file.duration_ms != null) suffixes.next().? else "";
             if (i > 0 or statuses.len > 0) try e.simple_title.append(gpa, .{ .text = " · ", .style = .{ .dim = true } });
             try label.appendFile(gpa, &e.simple_title, file);
+            if (std.mem.eql(u8, file.tool, "wait")) try e.simple_title.append(gpa, .{ .text = suffix, .style = .{ .dim = true } });
             if (e.title_wraps and i == 0) {
                 // Keep status and counts on the heading when a path replaces the fallback.
                 e.run_title.shrinkRetainingCapacity(1);

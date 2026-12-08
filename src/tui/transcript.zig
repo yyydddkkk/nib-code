@@ -2072,6 +2072,24 @@ fn entryText(a: std.mem.Allocator, e: *Entry, width: u16) ![]u8 {
     return text.toOwnedSlice(a);
 }
 
+test "wait titles show targets and elapsed time in both modes" {
+    const a = testing.allocator;
+    for ([_]u16{ 60, 120, 160 }) |width| for ([_]bool{ false, true }) |simple| {
+        var t: Transcript = .{};
+        defer t.deinit(a);
+        try t.startRun(a, "await tools.wait(['b1', 'a2'])");
+        try t.endRunWithSummary(a, true, "result", 2450, .{}, .{
+            .counts = &.{.{ .name = "wait", .count = 1 }},
+            .files = &.{.{ .tool = "wait", .path = "b1, a2", .duration_ms = 2450 }},
+        });
+        const e = &t.entries.items[0];
+        e.simple = simple;
+        const text = try entryText(a, e, width);
+        defer a.free(text);
+        try testing.expectEqualStrings("  wait b1, a2 · 2s", std.mem.trimEnd(u8, text, " \n"));
+    };
+}
+
 test "Run detail controls preserve siblings and mode state at narrow and wide widths" {
     const a = testing.allocator;
     for ([_]u16{ 60, 120, 160 }) |width| {
