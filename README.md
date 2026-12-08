@@ -7,8 +7,8 @@
 
 <h1 align="center">nib</h1>
 
-<p align="center"><strong>Distinct by design. Focused by choice.</strong></p>
-<p align="center">A coding agent pursuing quality, performance, and extreme lightness.<br>Built for a future where humans and AI work as peers.</p>
+<p align="center"><strong>A coding agent without compromise.</strong></p>
+<p align="center">Quality. Performance. Extreme lightness.<br>Built for a future where humans and AI work as peers.</p>
 <p align="center">English | <a href="README.zh-CN.md">中文</a></p>
 
 One static binary, with a complete toolchain, persistent sessions, and a terminal interface. Written in Zig, with an embedded JavaScript engine. No Node.js or Python runtime, no resident daemon.
