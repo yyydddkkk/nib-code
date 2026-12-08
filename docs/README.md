@@ -36,7 +36,7 @@ Tool descriptions and system prompts state facts and costs for models to weigh, 
 
 ## Index
 
-- [principles.md](principles.md): product principles — focused, small and refined, quiet, together
+- [principles.md](principles.md): design philosophy — quality, performance, lightness, partnership, and ten principles for building nib
 - [CONTEXT.md](../CONTEXT.md): shared terminology
 - [adr/](adr/): architecture decision records
   - [0001 Zig, from scratch](adr/0001-zig-from-scratch.md)

@@ -32,6 +32,11 @@ python3 scripts/idle_memory.py release=/path/to/nib-0.32.4 fast=zig-out/fast/bin
 python3 scripts/full_agent_memory.py release=/path/to/nib-0.32.4 fast=zig-out/fast/bin/nib mixed=zig-out/mixed/bin/nib --json-out zig-out/work.json
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-linux-memory-dark.svg">
+  <img src="assets/bench-linux-memory-light.svg" alt="Linux full-agent memory in MiB: release 0.32.4, development Fast and mixed builds. Idle RSS 4.33, 4.16, 3.56; working PSS 8.84, 8.91, 7.11." width="880">
+</picture>
+
 Raw trials: [idle](benchmarks/linux-memory-idle.json), [working](benchmarks/linux-memory-working.json). See [memory experiments](memory-experiments.md) for independent per-change comparisons, including unsuccessful prototypes. The comparisons have different workloads and baselines; their savings cannot be added together.
 
 ## Historical full-screen resource usage
@@ -46,7 +51,17 @@ The installed size is for the extracted, stripped binary from the checksum-verif
 
 **Ten concurrent idle `nib --lite` instances: 1,552 KiB (1.59 MB) total RSS.** The measurement is the median of five trials on Linux x86-64, using the stripped ReleaseFast musl build with `-Dlite-layout=true`. Each process ran signed out in an isolated 140×40 PTY, with no typed input or model requests. RSS was sampled one second after all ten prompts appeared; summed RSS can count shared pages more than once. This is a startup measurement of an experimental build, not the default release or the memory used during a Turn.
 
-The README's subpixel chart uses the ten-instance totals. Its inset enlarges the Lite bar's width 100× without altering the main scale. The waffle and nested squares use per-instance averages derived from those same totals. Their ratios show RSS equivalence, not how many processes can actually run in a memory budget. The other agents' measurements are historical; the comparison covers the listed agents, not every coding agent.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-lite-subpixel-dark.svg">
+  <img src="assets/bench-lite-subpixel-light.svg" alt="Ten idle instances at true linear scale: nib Lite 1.59 MB, pi 1,134 MB, Codex CLI 1,164 MB, prime-agent 1,460 MB, Claude Code 1,750 MB, pi with extensions 1,984 MB, dsh 5,459 MB. An inset magnifies the Lite bar 100 times." width="820">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-lite-waffle-dark.svg">
+  <img src="assets/bench-lite-waffle-light.svg" alt="A waffle grid shows Claude Code's average idle RSS as about 1,101 Lite units. Scaled nested squares compare dsh, Claude Code, and Lite." width="820">
+</picture>
+
+The subpixel chart uses the ten-instance totals. Its inset enlarges the Lite bar's width 100× without altering the main scale. The waffle and nested squares use per-instance averages derived from those same totals. Their ratios show RSS equivalence, not how many processes can actually run in a memory budget. The other agents' measurements are historical; the comparison covers the listed agents, not every coding agent.
 
 See [Lite measurement instructions](lite.md#linux-x86-64-measurement) to reproduce the build and measurement.
 
