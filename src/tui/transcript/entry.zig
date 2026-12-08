@@ -62,6 +62,7 @@ pub const Entry = struct {
     /// Collapsible entries share the transcript ctrl+o state.
     open: bool = false,
     details: run_details.State = .{},
+    operation_states: std.ArrayList(run_details.OperationState) = .empty,
     cached: ?struct {
         width: u16,
         len: usize,
@@ -97,6 +98,7 @@ pub const Entry = struct {
         e.run_title.deinit(gpa);
         e.simple_title.deinit(gpa);
         e.file_parts.deinit(gpa);
+        e.operation_states.deinit(gpa);
         e.changes.deinit(gpa);
         for (e.agents.items) |*p| p.deinit(gpa);
         e.agents.deinit(gpa);
@@ -106,6 +108,12 @@ pub const Entry = struct {
     }
 
     pub fn refreshLabel(e: *Entry, gpa: std.mem.Allocator) !void {
+        const count = if (run_details.ordered(e)) e.tool_summary.?.operations.len else 0;
+        if (e.operation_states.items.len != count) {
+            e.operation_states.clearRetainingCapacity();
+            try e.operation_states.resize(gpa, count);
+            @memset(e.operation_states.items, .{});
+        }
         e.label.clearRetainingCapacity();
         e.file_suffixes.clearRetainingCapacity();
         e.run_title.clearRetainingCapacity();
@@ -131,10 +139,15 @@ pub const Entry = struct {
                 var buf: [512]u8 = undefined;
                 const used = if (e.tool_summary) |summary| actualToolSummary(summary, e.changes.file_count, &buf) else "";
                 if (e.tool_summary) |summary| for (summary.files) |file| {
-                    if (file.duration_ms) |ms| try e.file_suffixes.print(gpa, " · {d}.{d}s{s}\n", .{
-                        ms / 1000, ms % 1000 / 100,
-                        if (file.failed) " · failed" else "",
-                    });
+                    if (file.duration_ms) |ms| {
+                        if (std.mem.eql(u8, file.tool, "wait")) {
+                            var duration_buf: [64]u8 = undefined;
+                            try e.file_suffixes.print(gpa, " · {s}{s}\n", .{ @import("../format.zig").duration(&duration_buf, ms), if (file.failed) " · failed" else "" });
+                        } else try e.file_suffixes.print(gpa, " · {d}.{d}s{s}\n", .{
+                            ms / 1000, ms % 1000 / 100,
+                            if (file.failed) " · failed" else "",
+                        });
+                    }
                 };
                 const status_end = e.label.items.len;
                 if (used.len > 0) try e.label.print(gpa, " · {s}", .{used});
@@ -165,8 +178,8 @@ pub const Entry = struct {
         try e.run_title.append(gpa, .{ .text = "" });
         try e.simple_title.append(gpa, .{ .text = "" });
         if (!named_tools and files.len == 0) {
-            try e.run_title.append(gpa, .{ .text = "Run" });
-            try e.simple_title.append(gpa, .{ .text = "Run" });
+            try e.run_title.append(gpa, .{ .text = "Run", .style = .{ .dim = true } });
+            try e.simple_title.append(gpa, .{ .text = "Run", .style = .{ .dim = true } });
         }
         try e.run_title.append(gpa, .{ .text = if (named_tools) statusesWithoutSeparator(statuses) else statuses });
         try e.simple_title.append(gpa, .{ .text = if (named_tools or files.len > 0) statusesWithoutSeparator(statuses) else statuses });
@@ -177,6 +190,7 @@ pub const Entry = struct {
             const suffix = if (file.duration_ms != null) suffixes.next().? else "";
             if (i > 0 or statuses.len > 0) try e.simple_title.append(gpa, .{ .text = " · ", .style = .{ .dim = true } });
             try label.appendFile(gpa, &e.simple_title, file);
+            if (std.mem.eql(u8, file.tool, "wait")) try e.simple_title.append(gpa, .{ .text = suffix, .style = .{ .dim = true } });
             if (e.title_wraps and i == 0) {
                 // Keep status and counts on the heading when a path replaces the fallback.
                 e.run_title.shrinkRetainingCapacity(1);
@@ -192,8 +206,8 @@ pub const Entry = struct {
 
         try label.appendTools(gpa, &e.run_title, if (named_tools and statuses.len == 0) statusesWithoutSeparator(tools) else tools);
         try label.appendTools(gpa, &e.simple_title, if (named_tools and statuses.len == 0 and files.len == 0) statusesWithoutSeparator(tools) else tools);
-        try e.run_title.append(gpa, .{ .text = tail });
-        try e.simple_title.append(gpa, .{ .text = tail });
+        try e.run_title.append(gpa, .{ .text = tail, .style = .{ .dim = true } });
+        try e.simple_title.append(gpa, .{ .text = tail, .style = .{ .dim = true } });
     }
 
     fn statusesWithoutSeparator(text: []const u8) []const u8 {
@@ -247,9 +261,11 @@ pub const Entry = struct {
         if (e.simple and (e.kind == .bill or e.kind == .changes)) return 0;
         if (e.kind == .run) {
             const rows = e.height(win);
-            if (commit) {
+            if (commit and e.operation_states.items.len > 0) {
+                _ = run_details.drawOrdered(e, win, true);
+            } else if (commit) {
                 const prefix_rows = e.printRunPrefix(win, true);
-                if (e.open) _ = run_details.draw(e, win, true, prefix_rows);
+                _ = run_details.draw(e, win, true, prefix_rows);
             }
             return rows;
         }
@@ -286,15 +302,16 @@ pub const Entry = struct {
     fn printRunPrefix(e: *Entry, win: vaxis.Window, commit: bool) u16 {
         var segs: [max_segments]vaxis.Segment = undefined;
         const shown = e.segments(&segs);
-        const simple_title = e.simple and !e.open;
+        const simple_title = e.simple and !e.details.expanded(e) and e.changes.files.len == 0;
         const title = if (simple_title) e.simple_title.items else e.run_title.items;
         if (title.len > 0) title[0] = shown[0];
         const heading = win.print(if (title.len > 0) title else shown, .{ .wrap = if (!simple_title and e.title_wraps) .word else .none, .commit = commit });
         var rows = if (!simple_title and e.title_wraps) @max(1, heading.row +| @intFromBool(heading.col > 0)) else 1;
         if (!commit) e.title_rows = rows;
-        if (e.simple and !e.open and e.run != .running) return rows;
-        if (e.simple and !e.open) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
-        if (!e.open and e.changes.summary.len > 0) {
+        rows = run_details.drawFiles(e, win, commit, rows);
+        if (simple_title and e.run != .running) return rows;
+        if (simple_title) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
+        if (!e.details.expanded(e) and e.changes.files.len == 0 and e.changes.summary.len > 0) {
             const r = win.child(.{ .x_off = 2, .y_off = rows }).printSegment(.{ .text = e.changes.summary, .style = .{ .dim = true } }, .{ .wrap = .word, .commit = commit });
             rows +|= @max(1, r.row +| @intFromBool(r.col > 0));
         }
@@ -310,15 +327,43 @@ pub const Entry = struct {
         return rows;
     }
 
-    pub const Control = struct { first: u16, rows: u16, action: ?run_details.Action = null };
+    pub const Control = struct { first: u16, rows: u16, action: ?run_details.Action = null, group: ?usize = null };
+
+    pub fn disclosure(e: *Entry, win: vaxis.Window, c: Control) ?run_details.State.Disclosure {
+        const h = e.height(win);
+        if (c.action) |action| return e.details.disclosure(e, action, h);
+        if (e.kind != .run) {
+            if (!e.open or !e.collapsible()) return null;
+            return .{ .heading = .{ .first = 0, .count = e.toggleRows(win) }, .end = h };
+        }
+        const open = if (e.changesOnly()) blk: {
+            for (e.changes.files) |f| if (f.expanded()) break :blk true;
+            break :blk false;
+        } else e.details.expanded(e);
+        if (!open) return null;
+        const heading: run_details.Rows = if (c.group) |i| blk: {
+            if (i >= e.operation_states.items.len) return null;
+            break :blk e.operation_states.items[i].heading_rows;
+        } else .{ .first = 0, .count = e.title_rows };
+        return .{ .heading = heading, .end = h };
+    }
 
     pub fn control(e: *Entry, win: vaxis.Window, row: u16) ?Control {
         if (e.kind == .run) {
             // Viewport layout has already measured the entry at this width.
             const rows = e.cachedHeight(win) orelse return null;
-            const parent_rows = if (e.open) e.title_rows else rows;
+            if (e.operation_states.items.len > 0) {
+                if (row >= rows) return null;
+                for (e.operation_states.items, 0..) |state, i| {
+                    if (state.rows.count != 0 and row >= state.rows.first and row < state.rows.first +| state.rows.count) return .{ .first = state.rows.first, .rows = state.rows.count, .action = .{ .bash = i } };
+                    if (state.heading_rows.count != 0 and row >= state.heading_rows.first and row < state.heading_rows.first +| state.heading_rows.count) return .{ .first = state.heading_rows.first, .rows = state.heading_rows.count, .group = i };
+                }
+                const hit = e.details.hit(e.changes.files, row) orelse return null;
+                return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
+            }
+            const parent_rows = if (e.details.expanded(e) or e.changes.files.len > 0) e.title_rows else rows;
             if (row < parent_rows) return .{ .first = 0, .rows = parent_rows };
-            if (!e.open or row >= rows) return null;
+            if (row >= rows) return null;
             const hit = e.details.hit(e.changes.files, row) orelse return null;
             return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
         }
@@ -327,7 +372,23 @@ pub const Entry = struct {
     }
 
     pub fn toggleControl(e: *Entry, control_hit: Control) void {
-        if (control_hit.action) |action| e.details.toggle(e, action) else e.open = !e.open;
+        if (control_hit.action) |action| {
+            e.details.toggle(e, action);
+        } else {
+            e.toggleParent();
+        }
+        e.cached = null;
+    }
+
+    pub fn toggleParent(e: *Entry) void {
+        if (e.kind == .run) {
+            if (e.changesOnly() and e.changes.files.len > 0) {
+                const expand = for (e.changes.files) |f| {
+                    if (f.expanded()) break false;
+                } else true;
+                for (e.changes.files) |*f| f.open = expand;
+            } else e.details.toggle(e, .details);
+        } else e.open = !e.open;
         e.cached = null;
     }
 
@@ -408,10 +469,7 @@ pub const Entry = struct {
 
     fn cachedHeight(e: *const Entry, win: vaxis.Window) ?u16 {
         const c = e.cached orelse return null;
-        if (c.width != win.width or c.len != e.layoutLen() or c.open != e.open) return null;
-        if (e.kind == .run) {
-            if (c.simple != e.simple or c.width_method != win.screen.width_method) return null;
-        } else if (e.simple) return null;
+        if (c.width != win.width or c.len != e.layoutLen() or c.open != e.open or c.simple != e.simple or c.width_method != win.screen.width_method) return null;
         return c.rows;
     }
 
@@ -419,9 +477,9 @@ pub const Entry = struct {
         if (e.cachedHeight(win)) |rows| return rows;
         var measure = win;
         measure.height = std.math.maxInt(u16);
-        const rows = if (e.kind == .run) blk: {
+        const rows = if (e.operation_states.items.len > 0) run_details.drawOrdered(e, measure, false) else if (e.kind == .run) blk: {
             const prefix_rows = e.printRunPrefix(measure, false);
-            break :blk if (e.open) run_details.draw(e, measure, false, prefix_rows) else prefix_rows;
+            break :blk run_details.draw(e, measure, false, prefix_rows);
         } else e.print(measure, false);
         e.cached = .{
             .width = win.width,
@@ -461,17 +519,17 @@ pub const Entry = struct {
             },
             .background => {
                 segs[0] = if (e.run == .warning) .{ .text = "! ", .style = .{ .fg = .{ .index = 3 } } } else if (e.run == .superseded) .{ .text = "  ", .style = dim } else .{ .text = if (e.run == .ok) "✓ " else "✗ ", .style = .{ .fg = .{ .index = if (e.run == .ok) 2 else 1 } } };
-                segs[1] = .{ .text = e.label.items };
+                segs[1] = .{ .text = e.label.items, .style = dim };
                 if (!e.open) return segs[0..2];
                 segs[2] = .{ .text = "\n" };
-                segs[3] = .{ .text = e.text.items, .style = dim };
+                segs[3] = .{ .text = e.text.items };
                 return segs[0..4];
             },
             .failure => {
                 segs[0] = .{ .text = e.label.items, .style = .{ .fg = .{ .index = if (e.run == .warning) 3 else 1 } } };
                 if (!e.open) return segs[0..1];
-                segs[1] = .{ .text = "\nDetails\n", .style = dim };
-                segs[2] = .{ .text = e.text.items, .style = dim };
+                segs[1] = .{ .text = "\n" };
+                segs[2] = .{ .text = e.text.items };
                 return segs[0..3];
             },
             .info, .bill => segs[0] = .{ .text = e.text.items, .style = dim },
@@ -530,8 +588,9 @@ test "expanded edit and write Runs show only changes without hiding failures or 
             for (0..rows) |row| for (0..win.width) |col| {
                 try text.appendSlice(std.testing.allocator, screen.readCell(@intCast(col), @intCast(row)).?.char.grapheme);
             };
-            try std.testing.expect(std.mem.indexOf(u8, text.items, "Changes") != null);
-            try std.testing.expect(std.mem.indexOf(u8, text.items, "+after") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "Changes") == null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "a.zig") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "+after") == null);
             for ([_][]const u8{ "Result", "Script", "edit-result", "edit-script" }) |body| {
                 try std.testing.expectEqual(!c.changes_only, std.mem.indexOf(u8, text.items, body) != null);
             }

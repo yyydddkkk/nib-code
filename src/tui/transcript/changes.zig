@@ -111,9 +111,10 @@ pub const ChangeText = struct {
         diff: []u8,
         open: ?bool = null,
         heading_rows: @import("run_details.zig").Rows = .{},
+        body_end: u16 = 0,
 
-        pub fn expanded(f: FileDiff, single: bool) bool {
-            return f.open orelse (single and @import("run_details.zig").lineCount(f.diff) <= 20);
+        pub fn expanded(f: FileDiff) bool {
+            return f.open orelse false;
         }
     };
 

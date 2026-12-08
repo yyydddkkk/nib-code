@@ -51,7 +51,22 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         scroll.observe(s.revision, saved_scroll.top != null);
         activity_status.new_output = scroll.new_output;
     }
-    drawBody(win, body, entries, top, s);
+    drawBody(body, entries, top, s);
+    const sticky = scroll.sticky(entries, body, top);
+    if (sticky) |header| {
+        const e = &entries[header.anchor.entry];
+        const strip = body.child(.{ .height = header.rows });
+        strip.clear();
+        _ = e.print(strip.child(.{ .y_off = -@as(i17, header.anchor.row) }), true);
+        if (s.hovered == header.anchor.entry and s.hovered_row == header.anchor.row) shadeRows(strip, 0, header.rows, if (e.kind == .run) s.run_hover_bg else s.hover_bg);
+    }
+    const scrollbar = if (win.width >= 3) @import("viewport.zig").Scrollbar.layout(entries, body, top) else null;
+    if (scrollbar) |bar| {
+        const style: vaxis.Style = if (scroll.scrollbar_grab != null or s.hover_bg == .default) .{ .dim = true } else .{ .fg = s.hover_bg };
+        for (bar.first..bar.first + bar.rows) |row| {
+            win.writeCell(win.width - 1, @intCast(row), .{ .char = .{ .grapheme = "▐", .width = 1 }, .style = style });
+        }
+    } else scroll.scrollbar_grab = null;
 
     if (s.signed_out and entries.len == 0 and body_h > 0) {
         _ = body.printSegment(.{ .text = "No provider · /provider to sign in", .style = .{ .dim = true } }, .{ .wrap = .none });
@@ -66,11 +81,8 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     const input_y = body_h + activity_h;
     const menu_y = input_y + input_h + borders;
     text.menu_start = menu_y;
-    var menu_row: usize = 0;
-    for (menu_layout.first..menu_layout.end) |i| {
-        if (groupHeader(menu, i, menu_layout.first) != null) menu_row += 1;
-        text.menu_indices[menu_row] = i;
-        menu_row += 1;
+    for (menu_layout.first..menu_layout.end, 0..) |i, row| {
+        text.menu_indices[row] = i;
     }
     drawMenu(win, menu_y, menu, menu_sel, menu_layout, s);
     if (framed) {
@@ -104,7 +116,7 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     if (s.cfg.simple) input.placeholder = "";
     defer input.placeholder = placeholder;
     input.draw(win.child(.{ .x_off = x, .y_off = input_y + @as(u16, if (framed) 1 else 0), .width = input_w, .height = input_h }));
-    return .{ .top = top, .window = body };
+    return .{ .top = top, .window = body, .sticky = sticky, .scrollbar = scrollbar };
 }
 
 /// Framed terminals of 8+ rows always reserve the status row so the input never moves; while the line has text it also reserves a blank row above it, keeping the line off the transcript. Smaller ones reserve the text row only while it has text.
@@ -119,11 +131,12 @@ fn prepareEntries(entries: []Entry, simple: bool) void {
         e.simple = simple;
         const hidden = simple and (e.kind == .bill or e.kind == .changes);
         const joined = e.kind == .bill and i + 1 < entries.len and entries[i + 1].kind == .changes;
-        e.gap = if (hidden or joined) 0 else 1;
+        const consecutive_runs = e.kind == .run and i + 1 < entries.len and entries[i + 1].kind == .run;
+        e.gap = if (hidden or joined or consecutive_runs) 0 else 1;
     }
 }
 
-fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
+fn drawBody(body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
     const body_h = body.height;
     var y: i32 = -@as(i32, top.row);
     for (entries[top.entry..], top.entry..) |*e, index| {
@@ -137,16 +150,20 @@ fn drawBody(win: vaxis.Window, body: vaxis.Window, entries: []Entry, top: @impor
             const first = if (control_hit) |c| c.first else 0;
             const rows = if (control_hit) |c| c.rows else 0;
             const bg = if (e.kind == .run) s.run_hover_bg else s.hover_bg;
-            for (0..body_h) |row| {
-                if (@as(i32, @intCast(row)) < y + first or @as(i32, @intCast(row)) >= y + first + rows) continue;
-                for (0..body.width) |col| {
-                    const cell = &win.screen.buf[(@as(usize, @intCast(body.y_off)) + row) * win.screen.width + col + @as(usize, @intCast(body.x_off))];
-                    cell.style.bg = bg;
-                    cell.default = false;
-                }
-            }
+            shadeRows(body, y + first, rows, bg);
         }
         y += e.extent(body);
+    }
+}
+
+fn shadeRows(body: vaxis.Window, first: i32, rows: u16, bg: vaxis.Color) void {
+    for (0..body.height) |row| {
+        if (@as(i32, @intCast(row)) < first or @as(i32, @intCast(row)) >= first + rows) continue;
+        for (0..body.width) |col| {
+            const cell = &body.screen.buf[(@as(usize, @intCast(body.y_off)) + row) * body.screen.width + col + @as(usize, @intCast(body.x_off))];
+            cell.style.bg = bg;
+            cell.default = false;
+        }
     }
 }
 
@@ -162,10 +179,6 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
     }
     for (menu_layout.first..menu_layout.end) |i| {
         const c = menu[i];
-        if (groupHeader(menu, i, menu_layout.first)) |group| {
-            _ = win.child(.{ .x_off = 2, .y_off = menu_y, .height = 1 }).printSegment(.{ .text = commands.groupName(group), .style = .{ .bold = true, .dim = true } }, .{ .wrap = .none });
-            menu_y += 1;
-        }
         const chosen = i == menu_sel;
         const row = win.child(.{ .x_off = 2, .y_off = menu_y, .height = 1 });
         if (c.service) |service| {
@@ -196,30 +209,11 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
 
 const MenuLayout = struct { first: usize = 0, end: usize = 0, rows: u16 = 0 };
 
-fn groupHeader(menu: []const commands.Candidate, index: usize, first: usize) ?commands.Group {
-    const group = menu[index].group() orelse return null;
-    return if (index == first or menu[index - 1].group() != group) group else null;
-}
-
 fn menuLayout(menu: []const commands.Candidate, selected: usize, limit: u16) MenuLayout {
     if (menu.len == 0 or limit == 0) return .{};
-    var first = selected;
-    var needed: u16 = if (menu[selected].group() == null) 1 else 2;
-    while (first > 0) {
-        const group = menu[first - 1].group();
-        const added: u16 = if (group != null and group != menu[first].group()) 2 else 1;
-        if (needed + added > limit) break;
-        needed += added;
-        first -= 1;
-    }
-    var layout: MenuLayout = .{ .first = first, .end = first };
-    while (layout.end < menu.len) {
-        const rows: u16 = 1 + @as(u16, @intFromBool(groupHeader(menu, layout.end, first) != null));
-        if (layout.rows + rows > limit) break;
-        layout.rows += rows;
-        layout.end += 1;
-    }
-    return layout;
+    const first = @min(selected, menu.len - 1) -| (limit - 1);
+    const end = @min(first + limit, menu.len);
+    return .{ .first = first, .end = end, .rows = @intCast(end - first) };
 }
 
 fn printActivity(win: vaxis.Window, label: []const u8, s: status.Status, text: *status.Text) void {
@@ -356,7 +350,10 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     try t.entries.items[1].text.appendSlice(gpa, "\nmore streamed text");
     try t.add(gpa, .info, "Run output");
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
-    try testing.expectEqualDeep(body_before, screen.buf[0 .. 19 * 100]);
+    for (0..19) |row| {
+        const start = row * 100;
+        try testing.expectEqualDeep(body_before[start .. start + 99], screen.buf[start .. start + 99]);
+    }
     for (0..16) |i| try input.buf.print(gpa, "input {d}\n", .{i});
     input.cursor = input.buf.items.len;
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
@@ -364,6 +361,78 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     try testing.expectEqual(@as(u16, 22), screen.cursor.row);
     try testing.expect(screen.cursor_vis);
     try testing.expectEqualStrings("i", screen.readCell(3, 15).?.char.grapheme);
+}
+
+test "clicked long detail sticks at the top with the original heading hit target" {
+    const a = testing.allocator;
+    var screen = try vaxis.Screen.init(a, .{ .cols = 60, .rows = 12, .x_pixel = 0, .y_pixel = 0 });
+    defer screen.deinit(a);
+    const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 60, .height = 12, .screen = &screen };
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.startRun(a, "script");
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(a);
+    for (0..40) |i| try lines.print(a, "body-{d}\n", .{i});
+    try t.endRun(a, true, lines.items, 1, .{});
+    try t.add(a, .info, lines.items);
+    const e = &t.entries.items[0];
+    e.details.open = true;
+    e.details.full_result = true;
+    var input: Editor = .{};
+    defer input.deinit(a);
+    var scroll: Viewport = .{ .top = .{ .row = 0 } };
+    var text: status.Text = .{};
+    const initial = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?;
+    const control = e.control(initial.window, 1).?;
+    try testing.expect(control.action.? == .result);
+    scroll.disclosure = .{ .entry = 0, .control = control };
+    const region = e.disclosure(initial.window, control).?;
+    scroll.top = .{ .row = 10 };
+    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?;
+    try testing.expectEqualStrings("R", screen.readCell(5, 0).?.char.grapheme);
+    try testing.expectEqualDeep(@as(?Viewport.Sticky, .{ .anchor = .{ .row = 1 }, .rows = 1 }), frame.sticky);
+    const history = @import("selection/history.zig");
+    try testing.expectEqualDeep(history.Position{ .entry = 0, .row = 1, .col = 5 }, history.position(frame, t.entries.items, 5, 0).?);
+    try testing.expectEqualDeep(history.Position{ .entry = 0, .row = 11, .col = 7 }, history.position(frame, t.entries.items, 7, 1).?);
+    scroll.top = .{ .row = region.end };
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky == null);
+    scroll.top = .{ .row = 10 };
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky != null);
+    e.toggleControl(control);
+    try testing.expect(drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg }, &text).?.sticky == null);
+}
+
+test "scrollbar occupies only the right transcript margin and disappears when content fits" {
+    const a = testing.allocator;
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var screen = try vaxis.Screen.init(a, .{ .cols = width, .rows = 12, .x_pixel = 0, .y_pixel = 0 });
+        defer screen.deinit(a);
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 12, .screen = &screen };
+        var t: Transcript = .{};
+        defer t.deinit(a);
+        try t.add(a, .assistant, "Answer");
+        var input: Editor = .{};
+        defer input.deinit(a);
+        var scroll: Viewport = .{};
+        var text: status.Text = .{};
+        var cfg = mock_cfg;
+        for (0..12) |_| try t.add(a, .bill, "1s");
+        const bottom = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        try testing.expectEqual(width - 2, bottom.window.width);
+        try testing.expectEqualStrings("▐", screen.readCell(width - 1, bottom.window.height - 1).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, bottom.window.height).?.char.grapheme);
+        scroll.pending = -100;
+        const top = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        try testing.expectEqualStrings("▐", screen.readCell(width - 1, 0).?.char.grapheme);
+        try testing.expectEqualStrings(" ", screen.readCell(width - 1, top.window.height - 1).?.char.grapheme);
+        try testing.expect(screen.readCell(width - 1, 0).?.style.dim);
+        cfg.simple = true;
+        const short = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
+        for (0..short.window.height) |row| try testing.expectEqualStrings(" ", screen.readCell(width - 1, @intCast(row)).?.char.grapheme);
+        try testing.expect(scroll.top == null);
+    }
 }
 
 fn snapshot(gpa: std.mem.Allocator, screen: *const vaxis.Screen) ![]u8 {
@@ -415,14 +484,14 @@ test "layout snapshots: normal, short, tiny, narrow, menu, busy and history" {
         const candidates = [_]commands.Candidate{.{ .command = .help, .label = "/help", .detail = "show help" }};
         draw(win, t.entries.items, &input, &viewport, if (c.menu) &candidates else &.{}, 0, .{ .cfg = mock_cfg, .busy = if (c.busy) .{ .phase = .thinking, .ms = 1200 } else null, .notice = if (c.notice) "copied 3 chars" else null }, &text);
         try testing.expect(screen.cursor_vis);
-        try testing.expectEqual(@as(u16, if (c.menu) c.h - 4 else if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
+        try testing.expectEqual(@as(u16, if (c.menu) c.h - 3 else if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
         const image = try snapshot(gpa, &screen);
         defer gpa.free(image);
         try images.print(gpa, "--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (testing.environ.getPosix("NIB_TUI_SNAPSHOTS") != null) std.debug.print("\n--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (c.h >= 6) {
-            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
-            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
+            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1 - @as(u16, if (c.menu) 1 else 0)).?.char.grapheme);
+            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1 - @as(u16, if (c.menu) 1 else 0)).?.char.grapheme);
         } else try testing.expect(std.mem.indexOf(u8, image, "› Ask about this project · / for commands") != null);
         if (c.busy) try testing.expect(std.mem.indexOf(u8, image, "Waiting for model · turn <1s") != null);
 
@@ -558,14 +627,42 @@ test "minimal terminal dimensions retain an input cursor" {
     };
 }
 
-test "grouped menus keep the selected command visible within their row budget" {
-    var buf: [16]commands.Candidate = undefined;
+test "menus fill their row budget and keep the selected command visible" {
+    var buf: [32]commands.Candidate = undefined;
     const menu = commands.candidates("/", &.{}, &.{}, &.{}, &.{}, &buf);
-    for (2..12) |limit| for (0..menu.len) |selected| {
+    for (1..12) |limit| for (0..menu.len) |selected| {
         const layout = menuLayout(menu, selected, @intCast(limit));
-        try testing.expect(layout.rows <= limit);
+        try testing.expectEqual(limit, layout.rows);
+        try testing.expectEqual(limit, layout.end - layout.first);
         try testing.expect(layout.first <= selected and layout.end > selected);
     };
+}
+
+test "slash menu shows only command rows with matching mouse indices" {
+    const a = testing.allocator;
+    var buf: [32]commands.Candidate = undefined;
+    const menu = commands.candidates("/", &.{}, &.{}, &.{}, &.{}, &buf);
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var screen = try vaxis.Screen.init(a, .{ .cols = width, .rows = 28, .x_pixel = 0, .y_pixel = 0 });
+        defer screen.deinit(a);
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 28, .screen = &screen };
+        var input: Editor = .{};
+        defer input.deinit(a);
+        var scroll: Viewport = .{};
+        var text: status.Text = .{};
+        for ([_]usize{ 0, menu.len - 1 }) |selected| {
+            draw(win, &.{}, &input, &scroll, menu, selected, .{ .cfg = mock_cfg }, &text);
+            const image = try snapshot(a, &screen);
+            defer a.free(image);
+            var rows = std.mem.splitScalar(u8, image, '\n');
+            for (0..text.menu_start) |_| _ = rows.next();
+            const first = selected -| (max_menu_rows - 1);
+            for (0..max_menu_rows) |row| {
+                try testing.expectEqual(@as(?usize, first + row), text.menu_indices[row]);
+                try testing.expect(std.mem.startsWith(u8, std.mem.trimStart(u8, rows.next().?, " "), menu[first + row].label));
+            }
+        }
+    }
 }
 
 test "empty screen has one guidance line and no zero statistics" {
@@ -693,14 +790,14 @@ test "hover covers full summary width and leaves expanded details unchanged" {
     try t.startRun(a, "console.log('details')");
     const entry = &t.entries.items[0];
     try entry.file_parts.append(a, .{ .text = "read example.zig" });
-    entry.open = true;
+    entry.details.open = true;
     var input: Editor = .{};
     defer input.deinit(a);
     var scroll: Viewport = .{};
     var text: status.Text = .{};
     const color: vaxis.Color = .{ .rgb = .{ 8, 8, 8 } };
     const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .run_hover_bg = color }, &text).?;
-    const rows = entry.toggleRows(frame.window);
+    const rows = entry.control(frame.window, 0).?.rows;
     try testing.expectEqual(@as(u16, 1), rows);
     for (0..rows) |row| for (1..79) |col| {
         try testing.expectEqualDeep(color, screen.readCell(@intCast(col), @intCast(row)).?.style.bg);
@@ -776,6 +873,8 @@ test "Simple Run marks and selection preserve details" {
     cfg.simple = true;
     for ([_]@FieldType(Entry, "run"){ .ok, .failed, .running, .warning }) |state| {
         e.run = state;
+        e.details.open = false;
+        e.cached = null;
         try e.refreshLabel(gpa);
         const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg, .hovered = 0, .run_hover_bg = .{ .rgb = .{ 8, 8, 8 } } }, &text).?;
         try testing.expectEqual(@as(u16, 1), e.height(frame.window));
@@ -793,14 +892,14 @@ test "Simple Run marks and selection preserve details" {
         try testing.expectEqual(@as(u16, 0), p.row);
         try testing.expectEqualDeep(vaxis.Color{ .rgb = .{ 8, 8, 8 } }, screen.readCell(11, 0).?.style.bg);
         try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(0, 0).?.style.bg);
-        e.open = true;
+        e.toggleParent();
         const expanded = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
         try testing.expect(e.height(expanded.window) > 1);
         const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 0, .col = 0 }, .end = .{ .entry = 0, .row = 0, .col = 119 } };
         const copied = try history.text(gpa, expanded, t.entries.items);
         defer gpa.free(copied);
         try testing.expect(!std.mem.startsWith(u8, copied, "          "));
-        e.open = false;
+        e.toggleParent();
     }
 }
 
@@ -815,7 +914,6 @@ test "resize and mode transitions match a fresh frame" {
         .{ .path = "src/a.zig", .added = 1, .removed = 1, .diff = "-old\n+new\n" },
         .{ .path = "src/b.zig", .added = 1, .removed = 0, .diff = "+second\n" },
     }));
-    t.entries.items[2].open = true;
     t.entries.items[2].details.open = true;
     t.entries.items[2].details.script_open = true;
     t.entries.items[2].details.result_open = false;
@@ -854,7 +952,7 @@ test "resize and mode transitions match a fresh frame" {
         const after = try snapshot(a, &fresh_screen);
         defer a.free(after);
         try testing.expectEqualStrings(after, before);
-        try testing.expect(t.entries.items[2].open);
+        try testing.expect(t.entries.items[2].details.open.?);
         try testing.expect(t.entries.items[2].details.script_open);
         try testing.expect(!t.entries.items[2].details.result_open.?);
         try testing.expect(t.entries.items[2].changes.files[0].open.?);
@@ -895,6 +993,27 @@ test "title line shows on an empty transcript, also in Simple mode, never when s
     try testing.expect(std.mem.indexOf(u8, used, "nibcode") == null);
 }
 
+test "consecutive Runs share a compact region without joining their controls" {
+    const a = testing.allocator;
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.add(a, .assistant, "Checking");
+    try t.startRun(a, "read");
+    try t.endRun(a, true, "first", 1, .{});
+    try t.startRun(a, "read again");
+    try t.endRun(a, true, "second", 1, .{});
+    try t.add(a, .assistant, "Done");
+    for ([_]bool{ false, true }) |simple| {
+        var cfg = mock_cfg;
+        cfg.simple = simple;
+        const rendered = try drawText(a, &t, cfg, "", false, 60);
+        defer a.free(rendered);
+        try testing.expect(std.mem.startsWith(u8, rendered, " Checking\n\n   Run\n   Run\n\n Done"));
+        try testing.expectEqual(@as(u16, 0), t.entries.items[1].gap);
+        try testing.expectEqual(@as(u16, 1), t.entries.items[2].gap);
+    }
+}
+
 test "changes and elapsed time share a footer and are hidden in Simple mode" {
     const a = testing.allocator;
     var t: Transcript = .{};
@@ -932,7 +1051,6 @@ test "nested Run hover highlights only its heading and output stays readable" {
     try t.startRun(a, "script-body");
     try t.endRun(a, true, "output-body", 1, .{});
     const e = &t.entries.items[0];
-    e.open = true;
     e.details.open = true;
     e.details.script_open = true;
     var input: Editor = .{};
@@ -940,15 +1058,15 @@ test "nested Run hover highlights only its heading and output stays readable" {
     var scroll: Viewport = .{};
     var text: status.Text = .{};
     const color: vaxis.Color = .{ .rgb = .{ 8, 8, 8 } };
-    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .hovered_row = 2, .run_hover_bg = color }, &text).?;
-    try testing.expectEqualDeep(color, screen.readCell(3, 2).?.style.bg);
+    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .hovered_row = 1, .run_hover_bg = color }, &text).?;
+    try testing.expectEqualDeep(color, screen.readCell(3, 1).?.style.bg);
     try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(3, 0).?.style.bg);
-    try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(7, 3).?.style.bg);
-    try testing.expectEqualStrings("o", screen.readCell(7, 3).?.char.grapheme);
-    try testing.expect(!screen.readCell(7, 3).?.style.dim);
-    try testing.expectEqualStrings("s", screen.readCell(7, 5).?.char.grapheme);
-    try testing.expect(!screen.readCell(7, 5).?.style.dim);
-    const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 3, .col = 7 }, .end = .{ .entry = 0, .row = 3, .col = 17 } };
+    try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(7, 2).?.style.bg);
+    try testing.expectEqualStrings("o", screen.readCell(7, 2).?.char.grapheme);
+    try testing.expect(!screen.readCell(7, 2).?.style.dim);
+    try testing.expectEqualStrings("s", screen.readCell(7, 4).?.char.grapheme);
+    try testing.expect(!screen.readCell(7, 4).?.style.dim);
+    const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 2, .col = 7 }, .end = .{ .entry = 0, .row = 2, .col = 17 } };
     const copied = try history.text(a, frame, t.entries.items);
     defer a.free(copied);
     try testing.expectEqualStrings("output-body", copied);

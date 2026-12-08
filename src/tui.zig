@@ -218,7 +218,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
         const old_hover = app.hovered;
         const old_hover_row = app.hovered_row;
         const old_link = app.link;
-        const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active;
+        const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active and app.scroll.scrollbar_grab == null;
         if (!buffering_paste and !motion and event.flushesVisible()) app.transcript.flushVisible();
         if (!try app.handle(event) or app.reload) break;
         if (buffering_paste) continue;
@@ -399,6 +399,7 @@ pub const App = struct {
                 app.paste_buf.clearRetainingCapacity();
             },
             .mouse => |m| {
+                if (app.scrollbarMouse(m)) return true;
                 if (app.menu_visible and m.row >= app.status_text.menu_start and m.row < @as(i32, app.status_text.menu_start) + @as(i32, app.status_text.menu_indices.len)) {
                     if (app.status_text.menu_indices[@intCast(m.row - @as(i32, app.status_text.menu_start))]) |index| {
                         if (m.type == .press and m.button == .left) {
@@ -502,6 +503,7 @@ pub const App = struct {
             },
             .winsize => |ws| {
                 app.selection.clear();
+                app.scroll.scrollbar_grab = null;
                 try app.vx.resize(gpa, app.w, ws);
             },
             .step => |s| {
@@ -949,6 +951,7 @@ pub const App = struct {
         defer arena.deinit();
         const cwd = try std.process.currentPathAlloc(app.io, arena.allocator());
         const files = try app.session.tools.recovery.files(arena.allocator(), app.io, cwd);
+        if (app.transcript.repeatsSingleChangeRun(app.turn_runs, files)) return;
         try app.transcript.addChanges(app.gpa, try @import("tui/transcript/changes.zig").turnChanges(app.gpa, files));
     }
 
@@ -1049,7 +1052,7 @@ pub const App = struct {
         const rows_only = switch (e.kind) {
             .assistant => false,
             .changes => e.open and entry_row >= 1,
-            .run => e.open,
+            .run => e.open or e.changes.files.len > 0,
             else => return null,
         };
         var grs: [512]open.Gr = undefined;
@@ -1098,6 +1101,26 @@ pub const App = struct {
         return title.compose(&app.title_buf, project, app.title_branch, app.cfg.model, app.cfg.effectiveEffort(), app.cfg.codexServiceTier() != null);
     }
 
+    fn scrollbarMouse(app: *App, m: vaxis.Mouse) bool {
+        if (app.scroll.scrollbar_grab != null) {
+            if ((m.type == .drag or m.type == .motion) and m.button == .left or m.type == .release) {
+                if (app.body) |frame| if (frame.scrollbar) |bar| app.scroll.dragScrollbar(bar, frame.window, frame.top, m.row);
+                if (m.type == .release) app.scroll.scrollbar_grab = null;
+            }
+            return true;
+        }
+        if (m.type != .press or m.button != .left) return false;
+        const frame = app.body orelse return false;
+        const bar = frame.scrollbar orelse return false;
+        const row = @as(i32, m.row) - frame.window.y_off;
+        if (m.col != frame.window.x_off + frame.window.width or row < bar.first or row >= bar.first + bar.rows) return false;
+        app.scroll.scrollbar_grab = @intCast(row - bar.first);
+        app.selection.clear();
+        app.hovered = null;
+        app.link = null;
+        return true;
+    }
+
     pub fn resetViewport(app: *App) void {
         app.scroll = .{};
         app.body = null;
@@ -1110,6 +1133,16 @@ pub const App = struct {
         const control_hit = e.control(frame.window, row) orelse return;
         e.toggleControl(control_hit);
         app.scroll.toggled(frame.top, control_hit.action == null and app.transcript.latestDetails() == entry);
+        if (e.disclosure(frame.window, control_hit) != null) {
+            app.scroll.disclosure = .{ .entry = entry, .control = control_hit };
+        } else {
+            if (frame.sticky) |header| {
+                if (header.anchor.entry == entry and header.anchor.row == control_hit.first) app.scroll.top = header.anchor;
+            }
+            if (app.scroll.disclosure) |target| {
+                if (target.entry == entry and std.meta.eql(target.control.action, control_hit.action) and target.control.group == control_hit.group) app.scroll.disclosure = null;
+            }
+        }
     }
 
     pub fn toggleSimple(app: *App) !void {
@@ -2025,22 +2058,22 @@ test "click toggles only the Run title row under the pointer across wrapped line
 
     _ = try app.handle(mouseEvent(3, first_run + 1, .press));
     _ = try app.handle(mouseEvent(3, first_run + 1, .release));
-    try std.testing.expect(!items[1].open and !items[2].open);
+    try std.testing.expect(!items[1].details.expanded(&items[1]) and !items[2].details.expanded(&items[2]));
     _ = try app.handle(mouseEvent(3, first_run, .press));
     _ = try app.handle(mouseEvent(3, first_run, .release));
-    try std.testing.expect(items[1].open and !items[2].open);
+    try std.testing.expect(items[1].details.expanded(&items[1]) and !items[2].details.expanded(&items[2]));
     try std.testing.expectEqual(@as(?@TypeOf(app.scroll.top.?), .{}), app.scroll.top);
 
     _ = try app.handle(mouseEvent(0, 0, .press));
     _ = try app.handle(mouseEvent(0, 0, .release));
-    try std.testing.expect(items[1].open and !items[2].open);
+    try std.testing.expect(items[1].details.expanded(&items[1]) and !items[2].details.expanded(&items[2]));
 
     app.transcript.toggle(1);
     app.body.?.top = .{ .entry = 1 };
     const shifted = second_run - first_run;
     _ = try app.handle(mouseEvent(2, shifted, .press));
     _ = try app.handle(mouseEvent(2, shifted, .release));
-    try std.testing.expect(!items[1].open and items[2].open);
+    try std.testing.expect(!items[1].details.expanded(&items[1]) and items[2].details.expanded(&items[2]));
 }
 
 test "a drag across a Run title selects instead of toggling" {
@@ -2095,7 +2128,7 @@ test "toggling pins the view unless following the latest details entry" {
     try std.testing.expectEqual(@as(?usize, 1), app.transcript.latestDetails());
     app.toggleEntry(1);
     try std.testing.expect(app.scroll.top == null);
-    try std.testing.expect(app.transcript.entries.items[1].open);
+    try std.testing.expect(app.transcript.entries.items[1].details.open.?);
 }
 
 test "hover changes only between toggleable entries and summary clicks exclude details" {
@@ -2125,9 +2158,9 @@ test "hover changes only between toggleable entries and summary clicks exclude d
     app.selection.clear();
     const rows = app.transcript.entries.items[0].toggleRows(app.body.?.window);
     app.clickEntry(0, rows - 1);
-    try std.testing.expect(app.transcript.entries.items[0].open);
+    try std.testing.expect(app.transcript.entries.items[0].details.open.?);
     app.clickEntry(0, rows);
-    try std.testing.expect(app.transcript.entries.items[0].open);
+    try std.testing.expect(app.transcript.entries.items[0].details.open.?);
     _ = try app.handle(.{ .mouse = .{ .col = 3, .row = 8, .type = .motion, .button = .none, .mods = .{} } });
     try std.testing.expectEqual(@as(?usize, null), app.hovered);
 }
@@ -2276,7 +2309,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         app.gpa = t.allocator;
         app.io = t.io;
         app.flow = .{ .gpa = t.allocator };
-        const top = @import("tui/viewport.zig").Anchor{ .row = 3 + heading_rows - 1 };
+        const top = @import("tui/viewport.zig").Anchor{ .row = 1 + heading_rows - 1 };
         clickApp(&app, &vx, top, top);
         app.hovered = null;
         app.status_text = .{};
@@ -2289,13 +2322,12 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         const later: [30][6]u8 = @splat("later\n".*);
         try app.transcript.add(t.allocator, .info, std.mem.asBytes(&later));
         const e = &app.transcript.entries.items[0];
-        e.open = true;
 
         Frame.draw(&app);
         try t.expectEqual(top, app.body.?.top);
         _ = try app.handle(mouseEvent(7, 0, .motion));
         try t.expectEqual(@as(?usize, 0), app.hovered);
-        try t.expectEqual(@as(?u16, 3), app.hovered_row);
+        try t.expectEqual(@as(?u16, 1), app.hovered_row);
         Frame.draw(&app);
         try t.expectEqualDeep(Frame.color, vx.screen.readCell(width - 2, 0).?.style.bg);
         try t.expectEqualDeep(vaxis.Color.default, vx.screen.readCell(width - 2, 1).?.style.bg);
@@ -2304,7 +2336,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         try @import("tui/selection/history.zig").appendRow(&heading, t.allocator, &vx.screen, 0, 0, width - 1);
         try t.expect(std.mem.indexOf(u8, heading.items, "last-file.zig") != null);
         try Frame.click(&app, 0);
-        try t.expect(e.open and e.changes.files[0].open.?);
+        try t.expect(e.changes.files[0].open.?);
         try t.expect(e.changes.files[1].open == null);
 
         Frame.draw(&app);
@@ -2319,24 +2351,24 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         app.selection.clear();
         try Frame.click(&app, 1);
         try t.expect(e.changes.files[0].open.?);
-        try Frame.click(&app, 3); // Details
+        app.transcript.toggle(0);
         Frame.draw(&app);
-        try Frame.click(&app, 4); // Result
+        try Frame.click(&app, 3); // Result
         Frame.draw(&app);
-        try Frame.click(&app, 6); // Script, now after the Result body
+        try Frame.click(&app, 5); // Script, now after the Result body
         try t.expect(e.details.open.? and e.details.result_open.? and e.details.script_open);
 
         app.scroll.top = .{};
         Frame.draw(&app);
         try Frame.click(&app, 0);
-        try t.expect(!e.open);
+        try t.expect(!e.details.open.?);
         app.cfg.simple = true;
         Frame.draw(&app);
         try Frame.click(&app, 0);
         Frame.draw(&app);
-        try t.expect(e.open and e.changes.files[0].open.?);
+        try t.expect(e.changes.files[0].open.?);
         try t.expect(e.details.open.? and e.details.result_open.? and e.details.script_open);
-        try t.expectEqualStrings("s", vx.screen.readCell(7, top.row + 7).?.char.grapheme);
+        try t.expectEqualStrings("s", vx.screen.readCell(7, top.row + 6).?.char.grapheme);
     }
 }
 

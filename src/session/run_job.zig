@@ -67,6 +67,7 @@ pub const Job = struct {
         }
         var host = job.scope.host();
         job.timing.detail_allocator = job.input_arena.allocator();
+        job.timing.run_cwd = job.scope.cwd;
         host.timing = &job.timing;
         host.waiting = &job.waiting;
         if (job.recorder) |*r| host.record = r;

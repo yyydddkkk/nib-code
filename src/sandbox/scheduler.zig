@@ -157,6 +157,7 @@ pub const State = struct {
             recorder.settle(call.creation_index, call.name, call.args, result);
             st.mark(call, "record_end");
         }
+        if (std.mem.eql(u8, call.name, "bash")) if (st.host.?.timing) |t| t.captureBash(st.gpa, call.timing_index, result);
         st.recordResult(call.timing_index, switch (result) {
             inline else => |bytes| bytes.len,
         });

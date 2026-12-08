@@ -64,6 +64,10 @@ pub const Menu = struct {
         return m.pinned.len > 0;
     }
 
+    pub fn isSkillMenu(m: Menu) bool {
+        return m.isPinned() and m.pinned[0].command == .skills;
+    }
+
     pub fn pin(m: *Menu, rows: []const commands.Candidate) !void {
         m.unpin();
         const a = m.pin_arena.allocator();

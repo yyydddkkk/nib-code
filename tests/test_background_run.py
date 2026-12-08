@@ -539,6 +539,9 @@ class BackgroundRunTests(unittest.TestCase):
         self.assertNotIn("continuing in background", runs[1]["output"])
         self.assertIsNone(runs[1].get("background_id"))
         self.assertEqual(runs[1]["tool_summary"]["counts"], [{"name": "wait", "count": 1}])
+        detail, = runs[1]["tool_summary"]["files"]
+        self.assertEqual((detail["tool"], detail["path"]), ("wait", "all pending"))
+        self.assertGreaterEqual(detail["duration_ms"], 0)
         self.assertEqual([e["background"]["state"] for e in events if e.get("background", {}).get("kind") == "run"], ["started", "finished"])
         self.assertEqual([r["id"] for r in self.finished_records(rows)], ["r1"])
         self.assertEqual(self.results(rows), [])
@@ -633,7 +636,9 @@ class BackgroundRunTests(unittest.TestCase):
         self.server.case = "wait-ids"
         self.env["NIB_TUNE"] = "delivery=tool"
         events, rows, _ = self.finish(self.launch())
-        output = [e["run_end"]["output"] for e in events if "run_end" in e][1]
+        run = [e["run_end"] for e in events if "run_end" in e][1]
+        output = run["output"]
+        self.assertEqual([f["path"] for f in run["tool_summary"]["files"]], ["r9", "r1"])
         self.assertIn('"none":{"ok":true,"results":[],"not_pending":["r9"]}', output)
         self.assertIn('"ids":["r1"]', output)
 
@@ -905,7 +910,7 @@ class BackgroundRunTests(unittest.TestCase):
         try:
             terminal.send("initial\r")
             terminal.until(b"The provider request failed.")
-            terminal.until(b"mock refused request")
+            terminal.wait_frame("mock refused request")
             terminal.until(b"provider request failed")
             self.assertNotIn(b"model connection/request failed", terminal.output)
             terminal.until(b"type continue to resume")
@@ -921,7 +926,7 @@ class BackgroundRunTests(unittest.TestCase):
         terminal = Terminal(self.cwd, self.env)
         try:
             terminal.send("initial\r")
-            terminal.until(b"cyber_policy: mock request flagged")
+            terminal.wait_frame("cyber_policy: mock request flagged")
             terminal.until(b"type continue to resume")
             self.assertNotIn(b"model connection/request failed", terminal.output)
             self.assertEqual(len(self.server.requests), 1)
@@ -967,7 +972,7 @@ class BackgroundRunTests(unittest.TestCase):
             self.assertTrue(alive(pid))
             terminal.send("\x1b")
             wait_for(lambda: not alive(pid))
-            terminal.until(b"Canceled")
+            terminal.wait_frame("Canceled")
         finally:
             self.server.release.set()
             terminal.close()

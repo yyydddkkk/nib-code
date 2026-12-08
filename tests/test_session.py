@@ -358,12 +358,19 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
                 ("run_summary_overflow", {"counts": [{"name": "read", "count": 200}], "omitted": 3, "failures": 0, "files": [{"tool": "read", "path": "summary.txt"}]})]:
             summary_events = events(ask("--json", prompt, overrides={"NIB_HOME": str(summary_home)}))
             run_end = next(event["run_end"] for event in summary_events if "run_end" in event)
-            assert run_end["tool_summary"] == expected, run_end
+            summary = run_end["tool_summary"]
+            assert {k: v for k, v in summary.items() if k != "operations"} == expected, run_end
+            ops = summary["operations"]
+            if prompt == "run_summary_test":
+                assert [(op["name"], op["detail"]) for op in ops] == [("edit", "summary.txt"), ("bash", "true")], ops
+                assert ops[1]["exit_code"] == 0 and ops[1]["output"] == "", ops
+            else:
+                assert len(ops) == 200 and all(op["name"] == "read" and op["detail"] == "summary.txt" for op in ops), ops
             summary_id = summary_events[0]["start"]["session_id"]
             summary_records = replay(summary_home / "sessions" / f"{summary_id}.jsonl")[1]
             step = next(record for record in summary_records if record.get("calls"))
             assert step["run_results"][0]["calls_omitted"] == expected["omitted"], step
-            assert step["messages"][-1]["tool_summary"] == expected, step
+            assert step["messages"][-1]["tool_summary"] == summary, step
         print("Run summary E2E passed: source text ignored, actual calls and bounded overflow")
 
         streamed = events(ask("--json", "-", input=b"stdin prompt\nsecond line"))

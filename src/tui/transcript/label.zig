@@ -11,7 +11,7 @@ pub fn appendTools(a: std.mem.Allocator, parts: *std.ArrayList(vaxis.Segment), t
     while (fields.next()) |field| {
         if (field.len > 0 and field[0] != '+') {
             const end = std.mem.indexOfScalar(u8, field, ' ') orelse field.len;
-            try parts.append(a, .{ .text = field[0..end], .style = object });
+            try parts.append(a, .{ .text = field[0..end], .style = dim });
             if (end < field.len) try parts.append(a, .{ .text = field[end..], .style = dim });
         } else if (field.len > 0) try parts.append(a, .{ .text = field, .style = dim });
         if (fields.peek() != null) try parts.append(a, .{ .text = " · ", .style = dim });
@@ -19,13 +19,13 @@ pub fn appendTools(a: std.mem.Allocator, parts: *std.ArrayList(vaxis.Segment), t
 }
 
 pub fn appendFile(a: std.mem.Allocator, parts: *std.ArrayList(vaxis.Segment), file: File) !void {
-    try parts.append(a, .{ .text = file.tool, .style = object });
+    try parts.append(a, .{ .text = file.tool, .style = dim });
     try parts.append(a, .{ .text = " " });
     const detail = if (std.mem.eql(u8, file.tool, "view")) std.mem.lastIndexOf(u8, file.path, " · ") orelse file.path.len else file.path.len;
     const path = file.path[0..detail];
     const leaf = if (file.duration_ms != null) 0 else if (std.mem.lastIndexOfAny(u8, path, "/\\")) |at| at + 1 else 0;
     if (leaf > 0) try parts.append(a, .{ .text = path[0..leaf], .style = dim });
-    try parts.append(a, .{ .text = path[leaf..], .style = object });
+    try parts.append(a, .{ .text = path[leaf..], .style = if (std.mem.eql(u8, file.tool, "bash")) .{} else dim });
     if (detail < file.path.len) try parts.append(a, .{ .text = file.path[detail..], .style = dim });
 }
 const ToolSummary = @import("../../session/tool_summary.zig").Summary;

@@ -139,7 +139,7 @@ class Terminal:
                 visible = "\n".join(screen(self.output, cols, rows))
                 start = visible.rfind(text)
                 return (start >= 0 and
-                        re.search(r"(?m)^ *(?:\d+ files? changed(?: · [^\n]*?)? +)?(?:<1s|(?:\d+h)?(?:\d+m)?\d+s) *$",
+                        re.search(r"(?m)^ *(?:\d+ files? changed(?: · [^\n]*?)? +)?(?:<1s|(?:\d+h)?(?:\d+m)?\d+s) *▐?$",
                                   visible[start + len(text):]))
             if not self.output_changed.wait_for(rendered, timeout=10):
                 rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(self.master, termios.TIOCGWINSZ, b"\0" * 8))
@@ -371,7 +371,7 @@ def test_escape_restores_draft(tmp):
         terminal.send("queued one\rqueued two\runsubmitted draft")
         wait_queued(terminal, "queued one", "queued two")
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         assert not second.received.is_set(), "Esc must not automatically resend"
         assert users(history(home)) == ["initial"], history(home)
         terminal.send("\r")

@@ -561,7 +561,7 @@ class BackgroundBashTests:
         terminal.send("hold\r")
         wait_for(lambda: len(mock.observed()) == 3)
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         wait_for(lambda: all(not alive(pid) for pid in pids))
         mock.child_gate.set()
 
@@ -1437,7 +1437,7 @@ class ChatTests(BackgroundBashTests, unittest.TestCase):
     def test_escape_cancels_max_steps_wait(self):
         mock, terminal, pid, root_log = self.start_limited_terminal()
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         wait_for(lambda: not alive(pid))
         self.assertEqual(len(mock.observed()), 5)
         self.assertNotIn(b"stopped after 5 steps", terminal.read())
@@ -1453,7 +1453,7 @@ class ChatTests(BackgroundBashTests, unittest.TestCase):
         wait_for(lambda: path.exists())
         pid = int(path.read_text())
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         wait_for(lambda: not alive(pid))
         self.assertFalse(any(m.get("source") == "background" for m in history(self.home)))
 

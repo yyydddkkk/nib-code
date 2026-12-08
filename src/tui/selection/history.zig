@@ -3,7 +3,7 @@ const vaxis = @import("vaxis");
 const Entry = @import("../transcript.zig").Entry;
 const Anchor = @import("../viewport.zig").Anchor;
 
-pub const Frame = struct { top: Anchor, window: vaxis.Window };
+pub const Frame = struct { top: Anchor, window: vaxis.Window, sticky: ?@import("../viewport.zig").Viewport.Sticky = null, scrollbar: ?@import("../viewport.zig").Scrollbar = null };
 pub const Position = struct {
     entry: usize,
     row: u16,
@@ -20,6 +20,9 @@ pub fn position(frame: Frame, entries: []Entry, col: u16, row: u16) ?Position {
     if (frame.window.height == 0) return null;
     const y: u16 = @intCast(frame.window.y_off);
     if (row < y) return null;
+    if (frame.sticky) |sticky| {
+        if (row - y < sticky.rows) return .{ .entry = sticky.anchor.entry, .row = sticky.anchor.row + row - y, .col = col };
+    }
     var remaining: u32 = @as(u32, frame.top.row) + @min(row - y, frame.window.height - 1);
     if (frame.top.entry >= entries.len) return null;
     for (entries[frame.top.entry..], frame.top.entry..) |*entry, i| {

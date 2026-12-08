@@ -72,7 +72,7 @@ def tui_toggles():
     import fcntl
     import struct
     import termios
-    from test_interjections import Reply, fixture, wait_for, screen
+    from test_interjections import Reply, fixture, wait_for, screen, users
 
     with tempfile.TemporaryDirectory() as temp:
         for width in (60, 120, 160):
@@ -82,12 +82,18 @@ def tui_toggles():
                 fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 32, width, 0, 0))
                 skill = directory / ".agents/skills/example/SKILL.md"
                 skill.parent.mkdir(parents=True)
-                skill.write_text("---\nname: example\ndescription: Example task\n---")
-                terminal.send("/skills\r")
-                terminal.until(b"Example task")
-                terminal.until(b"[ ]")
-                terminal.send("example\r")
+                skill.write_text("---\nname: example\ndescription: Example task\n---\nEXAMPLE-BODY")
+                manual = skill.parent.parent / "manual/SKILL.md"
+                manual.parent.mkdir()
+                manual.write_text("---\ndescription: Manual task\ndisable-model-invocation: true\n---\nMANUAL-BODY")
                 config = home / "config.toml"
+
+                def visible():
+                    return "\n".join(screen(terminal.read(), width, 32))
+
+                terminal.send("/skills\r")
+                wait_for(lambda: "[ ] example" in visible(), "skill menu")
+                terminal.send("example ")
                 wait_for(lambda: config.exists() and "example = true" in config.read_text(), "skill enabled")
                 wait_for(lambda: "[✓] example" in "\n".join(screen(terminal.read(), width, 32)), "enabled checkbox")
                 terminal.send("\x1b")
@@ -95,10 +101,24 @@ def tui_toggles():
                 terminal.send("/new\r/status\r")
                 wait_for(lambda: "Skills: 1 on" in "\n".join(screen(terminal.read(), width, 32)), "new session skill count")
                 terminal.send("/skills off example\r")
+                wait_for(lambda: "example = false" in config.read_text(), "explicit disable")
+                terminal.send("/skills on example\r")
+                wait_for(lambda: "example = true" in config.read_text(), "explicit enable")
+                terminal.send("/skills\r")
+                wait_for(lambda: "[✓] example" in visible(), "reopened skill menu")
+                terminal.send(" ")
                 wait_for(lambda: "example = false" in config.read_text(), "skill disabled")
+                wait_for(lambda: "[ ] example" in visible(), "disabled checkbox")
+                terminal.send("\x1b[B ")
+                terminal.send("\r")
+                wait_for(lambda: "$manual " in visible() and "Space toggle" not in visible(), "manual skill inserted")
+                assert not reply.received.is_set(), "Enter must not send"
+                assert "manual =" not in config.read_text()
                 terminal.send("check current session\r")
                 terminal.until(reply.text.encode())
                 assert "<available_skills>" in reply.messages[0]["content"], reply.messages
+                assert users(reply.messages)[-1].startswith("$manual check current session")
+                assert "MANUAL-BODY" in users(reply.messages)[-1]
             print(f"skills TUI {width} columns: passed")
 
 

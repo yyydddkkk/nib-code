@@ -89,7 +89,7 @@ Dependency-free TOML subset: blank lines, # comments, single-line double-quoted 
 
 Skills default off. Keys are names; only true enables, false/absence disables. Enabled missing files stay outside the prompt index; `/status` shows missing. No environment/project switches.
 
-TUI `/skills` opens a toggle menu (Space or Enter switches a row); `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
+TUI `/skills` opens a toggle menu (Space switches a row, Enter or Tab inserts a skill mention); `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
 
 ## [sandbox]
 

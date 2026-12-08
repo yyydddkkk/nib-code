@@ -176,7 +176,7 @@ def test_cancelled_turn(tmp):
         terminal.send("edit and wait\r")
         wait_for(lambda: (tmp / "a").read_text() == "changed", "edit before cancellation")
         terminal.send("\x1b")
-        terminal.until(b"Canceled")
+        terminal.wait_frame("Canceled")
         undo(terminal, home, "restored:")
         assert (tmp / "a").read_text() == "old"
 
