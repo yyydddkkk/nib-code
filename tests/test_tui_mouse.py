@@ -171,7 +171,7 @@ def test_click_and_ctrl_o_open_single_runs(tmp):
         wait_for(lambda: not output("out-one"), "first command closed independently")
         assert output("out-two")
         terminal.send("\x0f")
-        wait_for(lambda: "Run details" in view(), "latest Run details opened by Ctrl+O")
+        wait_for(lambda: "Result ·" in view(), "latest Run details opened by Ctrl+O")
         click("Script")
         wait_for(lambda: "script-two" in view(), "latest Script opened separately")
         terminal.send("\x0f")
@@ -192,7 +192,7 @@ def test_edit_run_shows_only_diff(tmp):
             return "\n".join(screen(terminal.read(), 120, 32))
 
         shown = view()
-        assert "sample.txt" in shown and "Changes" not in shown, shown
+        assert "sample.txt" in shown and "Changes" not in shown and "file changed" not in shown, shown
         assert "after-edit" not in shown and "before-edit" not in shown, shown
         row = next(i for i, line in enumerate(shown.split("\n")) if "sample.txt" in line)
         terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
@@ -231,7 +231,11 @@ def test_mixed_run_orders_edit_and_bash(tmp):
 
         shown = view()
         assert shown.index("read sample.txt") < shown.index("grep before") < shown.index("edit 1 file") < shown.index("sample.txt", shown.index("edit 1 file")) < shown.index("bash") < shown.index("printf first-output") < shown.index("printf second-output"), shown
-        assert "Details" not in shown and "▸" not in shown, shown
+        assert not any(mark in shown for mark in ("Details", "▸", "▾", "├─", "└─")), shown
+        click("grep before")
+        wait_for(lambda: "Result ·" in view(), "operation heading opens Run result")
+        click("grep before")
+        wait_for(lambda: "Result ·" not in view(), "operation heading closes Run result")
         click("printf second-output")
         wait_for(lambda: output("second-output"), "second command output")
         assert not output("first-output"), view()
@@ -387,9 +391,9 @@ def test_simple_mode(tmp):
         row = next(i for i, line in enumerate(view().split("\n")) if "echo done" in line)
         terminal.send(mouse(0, 15, row) + mouse(0, 15, row, release=True))
         wait_for(lambda: any(line.strip() == "done" for line in view().splitlines()), "bash opens by click")
-        assert "Run details" not in view() and "Script" not in view(), view()
+        assert "Result ·" not in view() and "Script" not in view(), view()
         terminal.send("\x0f")
-        wait_for(lambda: "Run details" in view(), "Run details open by Ctrl+O")
+        wait_for(lambda: "Result ·" in view(), "Run result opens by Ctrl+O")
         assert "simple-script" not in view(), view()
         row = next(i for i, line in enumerate(view().split("\n")) if "Script" in line)
         terminal.send(mouse(0, 5, row) + mouse(0, 5, row, release=True))

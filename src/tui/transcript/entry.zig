@@ -178,8 +178,8 @@ pub const Entry = struct {
         try e.run_title.append(gpa, .{ .text = "" });
         try e.simple_title.append(gpa, .{ .text = "" });
         if (!named_tools and files.len == 0) {
-            try e.run_title.append(gpa, .{ .text = "Run" });
-            try e.simple_title.append(gpa, .{ .text = "Run" });
+            try e.run_title.append(gpa, .{ .text = "Run", .style = .{ .dim = true } });
+            try e.simple_title.append(gpa, .{ .text = "Run", .style = .{ .dim = true } });
         }
         try e.run_title.append(gpa, .{ .text = if (named_tools) statusesWithoutSeparator(statuses) else statuses });
         try e.simple_title.append(gpa, .{ .text = if (named_tools or files.len > 0) statusesWithoutSeparator(statuses) else statuses });
@@ -206,8 +206,8 @@ pub const Entry = struct {
 
         try label.appendTools(gpa, &e.run_title, if (named_tools and statuses.len == 0) statusesWithoutSeparator(tools) else tools);
         try label.appendTools(gpa, &e.simple_title, if (named_tools and statuses.len == 0 and files.len == 0) statusesWithoutSeparator(tools) else tools);
-        try e.run_title.append(gpa, .{ .text = tail });
-        try e.simple_title.append(gpa, .{ .text = tail });
+        try e.run_title.append(gpa, .{ .text = tail, .style = .{ .dim = true } });
+        try e.simple_title.append(gpa, .{ .text = tail, .style = .{ .dim = true } });
     }
 
     fn statusesWithoutSeparator(text: []const u8) []const u8 {
@@ -265,7 +265,7 @@ pub const Entry = struct {
                 _ = run_details.drawOrdered(e, win, true);
             } else if (commit) {
                 const prefix_rows = e.printRunPrefix(win, true);
-                if (e.open or e.changes.files.len > 0) _ = run_details.draw(e, win, true, prefix_rows);
+                _ = run_details.draw(e, win, true, prefix_rows);
             }
             return rows;
         }
@@ -302,16 +302,16 @@ pub const Entry = struct {
     fn printRunPrefix(e: *Entry, win: vaxis.Window, commit: bool) u16 {
         var segs: [max_segments]vaxis.Segment = undefined;
         const shown = e.segments(&segs);
-        const simple_title = e.simple and !e.open and e.changes.files.len == 0;
+        const simple_title = e.simple and !e.details.expanded(e) and e.changes.files.len == 0;
         const title = if (simple_title) e.simple_title.items else e.run_title.items;
         if (title.len > 0) title[0] = shown[0];
         const heading = win.print(if (title.len > 0) title else shown, .{ .wrap = if (!simple_title and e.title_wraps) .word else .none, .commit = commit });
         var rows = if (!simple_title and e.title_wraps) @max(1, heading.row +| @intFromBool(heading.col > 0)) else 1;
         if (!commit) e.title_rows = rows;
-        if (e.open or e.changes.files.len > 0) rows = run_details.drawFiles(e, win, commit, rows);
+        rows = run_details.drawFiles(e, win, commit, rows);
         if (simple_title and e.run != .running) return rows;
         if (simple_title) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
-        if (!e.open and e.changes.files.len == 0 and e.changes.summary.len > 0) {
+        if (!e.details.expanded(e) and e.changes.files.len == 0 and e.changes.summary.len > 0) {
             const r = win.child(.{ .x_off = 2, .y_off = rows }).printSegment(.{ .text = e.changes.summary, .style = .{ .dim = true } }, .{ .wrap = .word, .commit = commit });
             rows +|= @max(1, r.row +| @intFromBool(r.col > 0));
         }
@@ -337,13 +337,14 @@ pub const Entry = struct {
                 if (row >= rows) return null;
                 for (e.operation_states.items, 0..) |state, i| {
                     if (state.rows.count != 0 and row >= state.rows.first and row < state.rows.first +| state.rows.count) return .{ .first = state.rows.first, .rows = state.rows.count, .action = .{ .bash = i } };
+                    if (state.heading_rows.count != 0 and row >= state.heading_rows.first and row < state.heading_rows.first +| state.heading_rows.count) return .{ .first = state.heading_rows.first, .rows = state.heading_rows.count };
                 }
                 const hit = e.details.hit(e.changes.files, row) orelse return null;
                 return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
             }
-            const parent_rows = if (e.open or e.changes.files.len > 0) e.title_rows else rows;
+            const parent_rows = if (e.details.expanded(e) or e.changes.files.len > 0) e.title_rows else rows;
             if (row < parent_rows) return .{ .first = 0, .rows = parent_rows };
-            if ((!e.open and e.changes.files.len == 0) or row >= rows) return null;
+            if (row >= rows) return null;
             const hit = e.details.hit(e.changes.files, row) orelse return null;
             return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
         }
@@ -353,7 +354,7 @@ pub const Entry = struct {
 
     pub fn toggleControl(e: *Entry, control_hit: Control) void {
         if (control_hit.action) |action| {
-            if (e.operation_states.items.len > 0 and action == .details) e.open = !e.open else e.details.toggle(e, action);
+            e.details.toggle(e, action);
         } else {
             e.toggleParent();
         }
@@ -361,10 +362,8 @@ pub const Entry = struct {
     }
 
     pub fn toggleParent(e: *Entry) void {
-        if (e.operation_states.items.len > 0) {
-            e.open = !e.open;
-        } else if (e.kind == .run and e.changes.files.len > 0) {
-            if (e.changesOnly()) {
+        if (e.kind == .run) {
+            if (e.changesOnly() and e.changes.files.len > 0) {
                 const expand = for (e.changes.files) |f| {
                     if (f.expanded()) break false;
                 } else true;
@@ -464,7 +463,7 @@ pub const Entry = struct {
         measure.height = std.math.maxInt(u16);
         const rows = if (e.operation_states.items.len > 0) run_details.drawOrdered(e, measure, false) else if (e.kind == .run) blk: {
             const prefix_rows = e.printRunPrefix(measure, false);
-            break :blk if (e.open or e.changes.files.len > 0) run_details.draw(e, measure, false, prefix_rows) else prefix_rows;
+            break :blk run_details.draw(e, measure, false, prefix_rows);
         } else e.print(measure, false);
         e.cached = .{
             .width = win.width,
@@ -504,17 +503,17 @@ pub const Entry = struct {
             },
             .background => {
                 segs[0] = if (e.run == .warning) .{ .text = "! ", .style = .{ .fg = .{ .index = 3 } } } else if (e.run == .superseded) .{ .text = "  ", .style = dim } else .{ .text = if (e.run == .ok) "✓ " else "✗ ", .style = .{ .fg = .{ .index = if (e.run == .ok) 2 else 1 } } };
-                segs[1] = .{ .text = e.label.items };
+                segs[1] = .{ .text = e.label.items, .style = dim };
                 if (!e.open) return segs[0..2];
                 segs[2] = .{ .text = "\n" };
-                segs[3] = .{ .text = e.text.items, .style = dim };
+                segs[3] = .{ .text = e.text.items };
                 return segs[0..4];
             },
             .failure => {
                 segs[0] = .{ .text = e.label.items, .style = .{ .fg = .{ .index = if (e.run == .warning) 3 else 1 } } };
                 if (!e.open) return segs[0..1];
-                segs[1] = .{ .text = "\nDetails\n", .style = dim };
-                segs[2] = .{ .text = e.text.items, .style = dim };
+                segs[1] = .{ .text = "\n" };
+                segs[2] = .{ .text = e.text.items };
                 return segs[0..3];
             },
             .info, .bill => segs[0] = .{ .text = e.text.items, .style = dim },

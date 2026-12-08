@@ -116,7 +116,8 @@ fn prepareEntries(entries: []Entry, simple: bool) void {
         e.simple = simple;
         const hidden = simple and (e.kind == .bill or e.kind == .changes);
         const joined = e.kind == .bill and i + 1 < entries.len and entries[i + 1].kind == .changes;
-        e.gap = if (hidden or joined) 0 else 1;
+        const consecutive_runs = e.kind == .run and i + 1 < entries.len and entries[i + 1].kind == .run;
+        e.gap = if (hidden or joined or consecutive_runs) 0 else 1;
     }
 }
 
@@ -695,14 +696,14 @@ test "hover covers full summary width and leaves expanded details unchanged" {
     try t.startRun(a, "console.log('details')");
     const entry = &t.entries.items[0];
     try entry.file_parts.append(a, .{ .text = "read example.zig" });
-    entry.open = true;
+    entry.details.open = true;
     var input: Editor = .{};
     defer input.deinit(a);
     var scroll: Viewport = .{};
     var text: status.Text = .{};
     const color: vaxis.Color = .{ .rgb = .{ 8, 8, 8 } };
     const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .run_hover_bg = color }, &text).?;
-    const rows = entry.toggleRows(frame.window);
+    const rows = entry.control(frame.window, 0).?.rows;
     try testing.expectEqual(@as(u16, 1), rows);
     for (0..rows) |row| for (1..79) |col| {
         try testing.expectEqualDeep(color, screen.readCell(@intCast(col), @intCast(row)).?.style.bg);
@@ -778,6 +779,8 @@ test "Simple Run marks and selection preserve details" {
     cfg.simple = true;
     for ([_]@FieldType(Entry, "run"){ .ok, .failed, .running, .warning }) |state| {
         e.run = state;
+        e.details.open = false;
+        e.cached = null;
         try e.refreshLabel(gpa);
         const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg, .hovered = 0, .run_hover_bg = .{ .rgb = .{ 8, 8, 8 } } }, &text).?;
         try testing.expectEqual(@as(u16, 1), e.height(frame.window));
@@ -795,14 +798,14 @@ test "Simple Run marks and selection preserve details" {
         try testing.expectEqual(@as(u16, 0), p.row);
         try testing.expectEqualDeep(vaxis.Color{ .rgb = .{ 8, 8, 8 } }, screen.readCell(11, 0).?.style.bg);
         try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(0, 0).?.style.bg);
-        e.open = true;
+        e.toggleParent();
         const expanded = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = cfg }, &text).?;
         try testing.expect(e.height(expanded.window) > 1);
         const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 0, .col = 0 }, .end = .{ .entry = 0, .row = 0, .col = 119 } };
         const copied = try history.text(gpa, expanded, t.entries.items);
         defer gpa.free(copied);
         try testing.expect(!std.mem.startsWith(u8, copied, "          "));
-        e.open = false;
+        e.toggleParent();
     }
 }
 
@@ -817,7 +820,6 @@ test "resize and mode transitions match a fresh frame" {
         .{ .path = "src/a.zig", .added = 1, .removed = 1, .diff = "-old\n+new\n" },
         .{ .path = "src/b.zig", .added = 1, .removed = 0, .diff = "+second\n" },
     }));
-    t.entries.items[2].open = true;
     t.entries.items[2].details.open = true;
     t.entries.items[2].details.script_open = true;
     t.entries.items[2].details.result_open = false;
@@ -856,7 +858,7 @@ test "resize and mode transitions match a fresh frame" {
         const after = try snapshot(a, &fresh_screen);
         defer a.free(after);
         try testing.expectEqualStrings(after, before);
-        try testing.expect(t.entries.items[2].open);
+        try testing.expect(t.entries.items[2].details.open.?);
         try testing.expect(t.entries.items[2].details.script_open);
         try testing.expect(!t.entries.items[2].details.result_open.?);
         try testing.expect(t.entries.items[2].changes.files[0].open.?);
@@ -897,6 +899,27 @@ test "title line shows on an empty transcript, also in Simple mode, never when s
     try testing.expect(std.mem.indexOf(u8, used, "nibcode") == null);
 }
 
+test "consecutive Runs share a compact region without joining their controls" {
+    const a = testing.allocator;
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.add(a, .assistant, "Checking");
+    try t.startRun(a, "read");
+    try t.endRun(a, true, "first", 1, .{});
+    try t.startRun(a, "read again");
+    try t.endRun(a, true, "second", 1, .{});
+    try t.add(a, .assistant, "Done");
+    for ([_]bool{ false, true }) |simple| {
+        var cfg = mock_cfg;
+        cfg.simple = simple;
+        const rendered = try drawText(a, &t, cfg, "", false, 60);
+        defer a.free(rendered);
+        try testing.expect(std.mem.startsWith(u8, rendered, " Checking\n\n   Run\n   Run\n\n Done"));
+        try testing.expectEqual(@as(u16, 0), t.entries.items[1].gap);
+        try testing.expectEqual(@as(u16, 1), t.entries.items[2].gap);
+    }
+}
+
 test "changes and elapsed time share a footer and are hidden in Simple mode" {
     const a = testing.allocator;
     var t: Transcript = .{};
@@ -934,7 +957,6 @@ test "nested Run hover highlights only its heading and output stays readable" {
     try t.startRun(a, "script-body");
     try t.endRun(a, true, "output-body", 1, .{});
     const e = &t.entries.items[0];
-    e.open = true;
     e.details.open = true;
     e.details.script_open = true;
     var input: Editor = .{};
@@ -942,15 +964,15 @@ test "nested Run hover highlights only its heading and output stays readable" {
     var scroll: Viewport = .{};
     var text: status.Text = .{};
     const color: vaxis.Color = .{ .rgb = .{ 8, 8, 8 } };
-    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .hovered_row = 2, .run_hover_bg = color }, &text).?;
-    try testing.expectEqualDeep(color, screen.readCell(3, 2).?.style.bg);
+    const frame = drawFrame(win, t.entries.items, &input, &scroll, &.{}, 0, .{ .cfg = mock_cfg, .hovered = 0, .hovered_row = 1, .run_hover_bg = color }, &text).?;
+    try testing.expectEqualDeep(color, screen.readCell(3, 1).?.style.bg);
     try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(3, 0).?.style.bg);
-    try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(7, 3).?.style.bg);
-    try testing.expectEqualStrings("o", screen.readCell(7, 3).?.char.grapheme);
-    try testing.expect(!screen.readCell(7, 3).?.style.dim);
-    try testing.expectEqualStrings("s", screen.readCell(7, 5).?.char.grapheme);
-    try testing.expect(!screen.readCell(7, 5).?.style.dim);
-    const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 3, .col = 7 }, .end = .{ .entry = 0, .row = 3, .col = 17 } };
+    try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(7, 2).?.style.bg);
+    try testing.expectEqualStrings("o", screen.readCell(7, 2).?.char.grapheme);
+    try testing.expect(!screen.readCell(7, 2).?.style.dim);
+    try testing.expectEqualStrings("s", screen.readCell(7, 4).?.char.grapheme);
+    try testing.expect(!screen.readCell(7, 4).?.style.dim);
+    const history: @import("selection/history.zig").History = .{ .anchor = .{ .entry = 0, .row = 2, .col = 7 }, .end = .{ .entry = 0, .row = 2, .col = 17 } };
     const copied = try history.text(a, frame, t.entries.items);
     defer a.free(copied);
     try testing.expectEqualStrings("output-body", copied);

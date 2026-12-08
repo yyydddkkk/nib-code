@@ -21,7 +21,7 @@ pub const Tree = struct {
         try next.rows.ensureTotalCapacity(gpa, count);
         for (agents) |p| {
             if (p.kind == .run) continue;
-            next.rows.appendAssumeCapacity(try Row.init(gpa, p, next.rows.items.len + 1 == count));
+            next.rows.appendAssumeCapacity(try Row.init(gpa, p));
         }
         tree.deinit(gpa);
         tree.* = next;
@@ -45,10 +45,10 @@ const Row = struct {
     prompt_omitted: bool,
     status_style: vaxis.Style,
 
-    fn init(gpa: std.mem.Allocator, p: Progress, last: bool) !Row {
+    fn init(gpa: std.mem.Allocator, p: Progress) !Row {
         var text: std.ArrayList(u8) = .empty;
         errdefer text.deinit(gpa);
-        try text.print(gpa, "  {s} {s}{s} ", .{ if (last) "└─" else "├─", p.id, if (p.fork) " fork" else "" });
+        try text.print(gpa, "    {s}{s} ", .{ p.id, if (p.fork) " fork" else "" });
         const prompt_start = text.items.len;
         var end: usize = 0;
         var chars: usize = 0;
@@ -110,12 +110,11 @@ const Row = struct {
         const prompt = fit(win, row.text[row.prompt_start..row.prompt_end], win.width -| fixed, row.prompt_omitted);
         const files = fit(win, row.text[row.tools_end..], win.width -| (fixed +| width(win, prompt.text) +| width(win, prompt.suffix)), false);
         const dim: vaxis.Style = .{ .dim = true };
-        const object = @import("transcript/label.zig").object;
         const word_end = @min(row.command_word_len, prompt.text.len);
         _ = win.print(&.{
             .{ .text = prefix, .style = dim },
-            .{ .text = prompt.text[0..word_end], .style = object },
-            .{ .text = prompt.text[word_end..], .style = dim },
+            .{ .text = prompt.text[0..word_end] },
+            .{ .text = prompt.text[word_end..], .style = if (row.command_word_len > 0) .{} else dim },
             .{ .text = prompt.suffix, .style = dim },
             .{ .text = status, .style = row.status_style },
             .{ .text = used.text, .style = dim },
@@ -160,7 +159,6 @@ fn expectLine(screen: *vaxis.Screen, y: u16, expected: []const u8) !void {
         const bytes = g.bytes(expected);
         const cell = screen.readCell(x, y).?;
         try testing.expectEqualStrings(bytes, cell.char.grapheme);
-        try testing.expect(cell.style.dim or std.meta.eql(cell.style.fg, @import("transcript/label.zig").object.fg));
         x += vaxis.gwidth.gwidth(bytes, screen.width_method);
     }
     while (x < screen.width) : (x += 1) try testing.expectEqualStrings(" ", screen.readCell(x, y).?.char.grapheme);
@@ -179,20 +177,20 @@ test "tree rows fit Unicode prompts and files around state step and tools" {
         .{ .id = "a3", .prompt = "test", .state = .failed, .step = 38, .files = &.{"docs/config.md"} },
     });
     try testing.expectEqual(@as(u16, 3), tree.print(win, true));
-    try expectLine(&screen, 0, "  ├─ a1 修复登录流程，补充测试 · running · step 56 · edit, bash src/auth.zig");
-    try expectLine(&screen, 1, "  ├─ a2 check config · completed · step 27 · grep, read");
-    try expectLine(&screen, 2, "  └─ a3 test · failed · step 38 · docs/config.md");
+    try expectLine(&screen, 0, "    a1 修复登录流程，补充测试 · running · step 56 · edit, bash src/auth.zig");
+    try expectLine(&screen, 1, "    a2 check config · completed · step 27 · grep, read");
+    try expectLine(&screen, 2, "    a3 test · failed · step 38 · docs/config.md");
     try expectLine(&screen, 3, "");
 
     win.clear();
-    win.width = 48;
+    win.width = 47;
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  ├─ a1 修复登… · running · step 56 · edit, bash");
+    try expectLine(&screen, 0, "    a1 修复登… · running · step 56 · edit, bash");
     win.width = 120;
     win.clear();
-    win.width = 75;
+    win.width = 74;
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  ├─ a1 修复登录流程，补充测试 · running · step 56 · edit, bash src/auth.z…");
+    try expectLine(&screen, 0, "    a1 修复登录流程，补充测试 · running · step 56 · edit, bash src/auth.z…");
 }
 
 test "tree previews sanitize control bytes and cap prompts without wrapping" {
@@ -207,8 +205,8 @@ test "tree previews sanitize control bytes and cap prompts without wrapping" {
         .{ .id = "a2", .prompt = "12345678901234567890123456789012345678901234567890", .state = .timed_out, .step = 4 },
     });
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  ├─ a1 line next    · queued · step 0 · a b");
-    try expectLine(&screen, 1, "  └─ a2 1234567890123456789012345678901234567890… · timed out · step 4");
+    try expectLine(&screen, 0, "    a1 line next    · queued · step 0 · a b");
+    try expectLine(&screen, 1, "    a2 1234567890123456789012345678901234567890… · timed out · step 4");
     try expectLine(&screen, 2, "");
     for (0..121) |columns| {
         win.width = 120;
@@ -238,9 +236,9 @@ test "mixed task ids retain input order and background hides terminal states unt
         .{ .id = "b2", .kind = .bash, .prompt = "echo ready", .background = true, .state = .done, .elapsed_ms = 192_900 },
         .{ .id = "a2", .prompt = "last", .background = true, .state = .failed, .step = 7 },
     });
-    try testing.expectEqualStrings("  ├─ a10 first · running · step 2", tree.rows.items[0].text);
-    try testing.expectEqualStrings("  ├─ b2 echo ready · 3m12s · waiting", tree.rows.items[1].text);
-    try testing.expectEqualStrings("  └─ a2 last · failed · step 7", tree.rows.items[2].text);
+    try testing.expectEqualStrings("    a10 first · running · step 2", tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b2 echo ready · 3m12s · waiting", tree.rows.items[1].text);
+    try testing.expectEqualStrings("    a2 last · failed · step 7", tree.rows.items[2].text);
 }
 
 test "bash elapsed formatting at the minute boundary" {
@@ -261,7 +259,7 @@ test "bash elapsed formatting at the minute boundary" {
     }
 }
 
-test "numbered bash rows color only the first command word" {
+test "numbered bash rows use normal foreground for the command" {
     const gpa = testing.allocator;
     var screen = try vaxis.Screen.init(gpa, .{ .cols = 70, .rows = 4, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(gpa);
@@ -276,18 +274,17 @@ test "numbered bash rows color only the first command word" {
     });
     _ = tree.print(win, true);
     const lines = [_][]const u8{
-        "  ├─ b12 git status --short · <1s · running",
-        "  ├─ b13 gh pr list · <1s · running",
-        "  ├─ b14 set -eu printf ready · <1s · running",
-        "  └─ b15 bash -n script.sh · <1s · running",
+        "    b12 git status --short · <1s · running",
+        "    b13 gh pr list · <1s · running",
+        "    b14 set -eu printf ready · <1s · running",
+        "    b15 bash -n script.sh · <1s · running",
     };
-    const word_lengths = [_]u16{ 3, 2, 3, 4 };
-    const cyan = @import("transcript/label.zig").object.fg;
-    for (lines, word_lengths, 0..) |line, len, y| {
+    for (lines, 0..) |line, y| {
         try expectLine(&screen, @intCast(y), line);
         for (0..screen.width) |x| {
             const cell = screen.readCell(@intCast(x), @intCast(y)).?;
-            try testing.expectEqual(x >= 9 and x < 9 + len, std.meta.eql(cell.style.fg, cyan));
+            try testing.expectEqual(vaxis.Color.default, cell.style.fg);
+            if (x == 8) try testing.expect(!cell.style.dim);
         }
     }
 }
@@ -296,7 +293,7 @@ test "narrow bash rows preserve id duration and delivery state before command" {
     const gpa = testing.allocator;
     var screen = try vaxis.Screen.init(gpa, .{ .cols = 60, .rows = 3, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(gpa);
-    const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 36, .height = 3, .screen = &screen };
+    const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 35, .height = 3, .screen = &screen };
     var tree: Tree = .{};
     defer tree.deinit(gpa);
     try tree.update(gpa, &.{
@@ -304,8 +301,8 @@ test "narrow bash rows preserve id duration and delivery state before command" {
         .{ .id = "b3", .kind = .bash, .prompt = "abcdefghijklmnopqrstuvwxyz", .background = true, .state = .done, .elapsed_ms = 192_000 },
     });
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  ├─ b2 abcdefghijk… · 42s · running");
-    try expectLine(&screen, 1, "  └─ b3 abcdefghi… · 3m12s · waiting");
+    try expectLine(&screen, 0, "    b2 abcdefghijk… · 42s · running");
+    try expectLine(&screen, 1, "    b3 abcdefghi… · 3m12s · waiting");
     try expectLine(&screen, 2, "");
 }
 
@@ -313,16 +310,16 @@ test "narrow agent rows reserve state and step before long tool and file names" 
     const gpa = testing.allocator;
     var screen = try vaxis.Screen.init(gpa, .{ .cols = 60, .rows = 2, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(gpa);
-    var win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 32, .height = 2, .screen = &screen };
+    var win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 31, .height = 2, .screen = &screen };
     var tree: Tree = .{};
     defer tree.deinit(gpa);
     try tree.update(gpa, &.{.{ .id = "a2", .prompt = "a long prompt", .step = 12, .tools = &.{ "read", "edit", "write" }, .files = &.{"src/a_very_long_path.zig"} }});
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  └─ a2  · running · step 12 · …");
+    try expectLine(&screen, 0, "    a2  · running · step 12 · …");
     win.clear();
-    win.width = 28;
+    win.width = 27;
     _ = tree.print(win, true);
-    try expectLine(&screen, 0, "  └─ a2  · running · step 12");
+    try expectLine(&screen, 0, "    a2  · running · step 12");
     try expectLine(&screen, 1, "");
 }
 
@@ -336,15 +333,15 @@ test "detached shows terminal states while ordinary background waits for deliver
         .{ .id = "b3", .kind = .bash, .prompt = "exit", .background = true, .detached = true, .state = .done },
         .{ .id = "b4", .kind = .bash, .prompt = "stop", .background = true, .detached = true, .state = .canceled },
     });
-    try testing.expectEqualStrings("  ├─ b1 server · <1s · running · detached", tree.rows.items[0].text);
-    try testing.expectEqualStrings("  ├─ b2 test · <1s · running", tree.rows.items[1].text);
-    try testing.expectEqualStrings("  ├─ b3 exit · <1s · completed · detached", tree.rows.items[2].text);
-    try testing.expectEqualStrings("  └─ b4 stop · <1s · canceled · detached", tree.rows.items[3].text);
+    try testing.expectEqualStrings("    b1 server · <1s · running · detached", tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b2 test · <1s · running", tree.rows.items[1].text);
+    try testing.expectEqualStrings("    b3 exit · <1s · completed · detached", tree.rows.items[2].text);
+    try testing.expectEqualStrings("    b4 stop · <1s · canceled · detached", tree.rows.items[3].text);
 }
 
 test "fork label follows task id" {
     var tree: Tree = .{};
     defer tree.deinit(testing.allocator);
     try tree.update(testing.allocator, &.{.{ .id = "a3", .fork = true, .prompt = "child" }});
-    try testing.expectEqualStrings("  └─ a3 fork child · running · step 0", tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a3 fork child · running · step 0", tree.rows.items[0].text);
 }

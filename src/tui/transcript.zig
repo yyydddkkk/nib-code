@@ -51,6 +51,25 @@ pub const Transcript = struct {
         try t.entries.append(gpa, e);
     }
 
+    pub fn repeatsSingleChangeRun(t: *const Transcript, turn_runs: usize, files: []const @import("../tools/changes.zig").Recovery.File) bool {
+        if (files.len == 0 or turn_runs == 0) return false;
+        const before = t.next_run -| turn_runs;
+        var single: ?*const Entry = null;
+        for (t.entries.items) |*e| {
+            if (e.kind != .run or e.run_number <= before or e.changes.file_count == 0) continue;
+            if (single != null) return false;
+            single = e;
+        }
+        const e = single orelse return false;
+        if (e.changes.files.len != files.len) return false;
+        for (files) |file| {
+            for (e.changes.files) |f| {
+                if (std.mem.eql(u8, f.header[0..f.path_len], file.path) and f.added == file.added and f.removed == file.removed) break;
+            } else return false;
+        }
+        return true;
+    }
+
     /// The line under a Turn footer; null `changes` adds nothing.
     pub fn addChanges(t: *Transcript, gpa: std.mem.Allocator, changes: ?@import("transcript/changes.zig").TurnChanges) !void {
         const c = changes orelse return;
@@ -680,9 +699,10 @@ const testing = std.testing;
 
 fn toggleAll(t: *Transcript) void {
     var any = false;
-    for (t.entries.items) |e| any = any or (e.collapsible() and e.open);
+    for (t.entries.items) |e| any = any or (e.collapsible() and (if (e.kind == .run) e.details.expanded(&e) else e.open));
     for (t.entries.items) |*e| if (e.collapsible()) {
-        e.open = !any;
+        if (e.kind == .run) e.details.open = !any else e.open = !any;
+        e.cached = null;
     };
 }
 
@@ -750,7 +770,7 @@ test "turn cleanup removes background working rows without removing delivered re
     try testing.expectEqual(@as(usize, 2), t.entries.items[0].agents.items.len);
     try t.clearBackgroundProgress(gpa);
     try testing.expectEqual(@as(usize, 1), t.entries.items[0].agents.items.len);
-    try testing.expectEqualStrings("  └─ b2 echo done · <1s · completed", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b2 echo done · <1s · completed", t.entries.items[0].agent_tree.rows.items[0].text);
     try testing.expectEqualStrings("Run", t.entries.items[0].label.items);
     try testing.expectEqualStrings("b2 bash · completed · exit 0", t.entries.items[1].label.items);
 }
@@ -776,7 +796,7 @@ test "background bash shows command and elapsed time until its result arrives" {
     try testing.expectEqualStrings("Run · b1 running", t.entries.items[0].label.items);
     toggleAll(&t);
     var segs: [max_segments]vaxis.Segment = undefined;
-    try testing.expectEqualStrings("  └─ b1 sleep 2 echo done · 1s · running", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b1 sleep 2 echo done · 1s · running", t.entries.items[0].agent_tree.rows.items[0].text);
     try t.backgroundResult(gpa, .bash, "b1", true, "{\"exit_code\":0,\"output\":\"done\\n\"}");
     try testing.expectEqualStrings("Run", t.entries.items[0].label.items);
     try testing.expectEqualStrings("b1 bash · completed · exit 0", t.entries.items[1].label.items);
@@ -809,7 +829,7 @@ test "runs fold to one line until expanded" {
     var segs: [max_segments]vaxis.Segment = undefined;
     try testing.expectEqualStrings("Run", e.segments(&segs)[2].text);
     toggleAll(&t);
-    try testing.expectEqual(@as(u16, 2), e.height(win));
+    try testing.expectEqual(@as(u16, 5), e.height(win));
 }
 
 test "entry height cache reuses measurements and invalidates on width or append" {
@@ -863,7 +883,7 @@ test "restored waiting replies are notices rather than answers" {
     try testing.expect(t.lastAnswer() == null);
 }
 
-test "Run and background titles use the normal foreground while file directories stay dim" {
+test "Run and background titles and directories are dim" {
     const gpa = testing.allocator;
     var screen = try vaxis.Screen.init(gpa, .{ .cols = 60, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(gpa);
@@ -876,7 +896,7 @@ test "Run and background titles use the normal foreground while file directories
     const e = &t.entries.items[0];
     _ = e.print(win, true);
     try testing.expectEqualStrings("R", screen.readCell(2, 0).?.char.grapheme);
-    try testing.expect(!screen.readCell(2, 0).?.style.dim);
+    try testing.expect(screen.readCell(2, 0).?.style.dim);
     try testing.expect(screen.readCell(4, 1).?.style.dim);
     var segs: [max_segments]vaxis.Segment = undefined;
     var b: Entry = .{ .kind = .background, .run = .failed };
@@ -884,7 +904,7 @@ test "Run and background titles use the normal foreground while file directories
     try b.label.appendSlice(gpa, "b1 failed");
     const shown = b.segments(&segs);
     try testing.expectEqual(@as(u8, 1), shown[0].style.fg.index);
-    try testing.expect(!shown[1].style.dim);
+    try testing.expect(shown[1].style.dim);
 }
 
 test "a Run lists changed files directly with diffs closed" {
@@ -901,13 +921,13 @@ test "a Run lists changed files directly with diffs closed" {
     try t.endRun(gpa, true, "", 300, try .init(gpa, &changes));
     const e = &t.entries.items[0];
     try testing.expectEqualStrings("Run", e.label.items);
-    try testing.expectEqual(@as(u16, 4), e.height(win));
+    try testing.expectEqual(@as(u16, 3), e.height(win));
     const text_view = try entryText(gpa, e, 60);
     defer gpa.free(text_view);
     try testing.expect(std.mem.indexOf(u8, text_view, "src/a.zig   +1 −1") != null);
     try testing.expect(std.mem.indexOf(u8, text_view, "b.md (new)  +1") != null);
     try testing.expect(std.mem.indexOf(u8, text_view, "-old") == null);
-    try testing.expectEqual(@as(u16, 4), e.height(win));
+    try testing.expectEqual(@as(u16, 3), e.height(win));
 
     var many: [3]Change = undefined;
     for (&many) |*c| c.* = .{ .path = "x", .added = 2, .removed = 1, .diff = "" };
@@ -959,7 +979,7 @@ test "agent tree stays visible folded, expanded and after Run ends" {
     try testing.expectEqualStrings("Run · running", e.segments(&segs)[2].text);
     try testing.expectEqualStrings("", e.segments(&segs)[1].text);
     toggleAll(&t);
-    try testing.expectEqualStrings("  └─ a1 fix it · running · step 3 · edit src/x.zig", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 fix it · running · step 3 · edit src/x.zig", e.agent_tree.rows.items[0].text);
     try testing.expect(!e.details.script_open);
     try t.progress(gpa, .{ .id = "a1", .prompt = "fix it", .state = .done, .step = 3, .tools = &.{"edit"}, .files = &.{"src/x.zig"} });
     try t.endRun(gpa, true, "done", 1234, .{});
@@ -967,9 +987,9 @@ test "agent tree stays visible folded, expanded and after Run ends" {
     try testing.expectEqualStrings("", e.segments(&segs)[1].text);
     const opened = try entryText(gpa, e, 120);
     defer gpa.free(opened);
-    try testing.expect(std.mem.indexOf(u8, opened, "Details") != null);
-    try testing.expect(std.mem.indexOf(u8, opened, "done") == null);
-    try testing.expectEqualStrings("  └─ a1 fix it · completed · step 3 · edit src/x.zig", e.agent_tree.rows.items[0].text);
+    try testing.expect(std.mem.indexOf(u8, opened, "Details") == null);
+    try testing.expect(std.mem.indexOf(u8, opened, "done") != null);
+    try testing.expectEqualStrings("    a1 fix it · completed · step 3 · edit src/x.zig", e.agent_tree.rows.items[0].text);
     try t.progress(gpa, .{ .id = "a1", .prompt = "late" });
     try testing.expectEqualStrings("Run", e.label.items);
 }
@@ -987,9 +1007,9 @@ test "multiple child progress keeps creation order, is replaced and summed witho
     try testing.expectEqualStrings("Run · running", e.segments(&segs)[2].text);
     toggleAll(&t);
     try testing.expectEqual(@as(usize, 3), e.agent_tree.rows.items.len);
-    try testing.expectEqualStrings("  ├─ a3 third · running · step 1", e.agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  ├─ a1 first · completed · step 2 · read", e.agent_tree.rows.items[1].text);
-    try testing.expectEqualStrings("  └─ a2 second · running · step 3 · edit a.zig", e.agent_tree.rows.items[2].text);
+    try testing.expectEqualStrings("    a3 third · running · step 1", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 first · completed · step 2 · read", e.agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    a2 second · running · step 3 · edit a.zig", e.agent_tree.rows.items[2].text);
     try t.progress(gpa, .{ .id = "a3", .prompt = "third", .state = .timed_out, .step = 1, .usage = .{ .prompt_tokens = 40000 } });
     try testing.expectEqual(@as(usize, 3), e.agents.items.len);
     try testing.expectEqualStrings("Run · a3 timed out · running", e.label.items);
@@ -1005,7 +1025,7 @@ test "child prompt preview uses forty Unicode characters and one logical line" {
     const prompt = "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中" ++ "\nnot shown";
     try t.progress(gpa, .{ .id = "a1", .prompt = prompt, .state = .queued });
     const e = &t.entries.items[0];
-    try testing.expectEqualStrings("  └─ a1 " ++ "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中" ++ "  · queued · step 0", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 " ++ "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中" ++ "  · queued · step 0", e.agent_tree.rows.items[0].text);
     e.cached = .{ .width = 80, .len = e.text.items.len, .open = false, .rows = 10 };
     try t.progress(gpa, .{ .id = "a1", .prompt = prompt, .state = .working });
     try testing.expect(e.cached == null);
@@ -1188,28 +1208,28 @@ test "agent rows have stable heights across folding resizing completion and scro
         try testing.expectEqual(@as(u16, 3), e.print(win, false));
     }
     _ = e.print(win, true);
-    try testing.expectEqualStrings("├", screen.readCell(2, 1).?.char.grapheme);
-    try testing.expectEqualStrings("└", screen.readCell(2, 2).?.char.grapheme);
+    try testing.expectEqualStrings("a", screen.readCell(4, 1).?.char.grapheme);
+    try testing.expectEqualStrings("a", screen.readCell(4, 2).?.char.grapheme);
     try testing.expectEqualStrings(" ", screen.readCell(0, 3).?.char.grapheme);
     toggleAll(&t);
     e.details.open = true;
     e.cached = null;
-    try testing.expectEqual(@as(u16, 7), e.height(win));
+    try testing.expectEqual(@as(u16, 6), e.height(win));
     _ = e.print(win, true);
-    try testing.expectEqualStrings("R", screen.readCell(6, 4).?.char.grapheme);
+    try testing.expectEqualStrings("R", screen.readCell(4, 3).?.char.grapheme);
     try t.progress(gpa, .{ .id = "a2", .prompt = "second", .state = .failed, .step = 4, .tools = &.{"bash"} });
-    try testing.expectEqual(@as(u16, 7), e.height(win));
+    try testing.expectEqual(@as(u16, 6), e.height(win));
     try t.endRun(gpa, true, "result", 2000, .{});
-    try testing.expectEqual(@as(u16, 7), e.height(win));
+    try testing.expectEqual(@as(u16, 6), e.height(win));
     _ = e.print(win, true);
-    try testing.expectEqualStrings("r", screen.readCell(6, 5).?.char.grapheme);
-    try testing.expectEqualStrings("  ├─ a2 second · failed · step 4 · bash", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("r", screen.readCell(6, 4).?.char.grapheme);
+    try testing.expectEqualStrings("    a2 second · failed · step 4 · bash", e.agent_tree.rows.items[0].text);
     toggleAll(&t);
     try testing.expectEqual(@as(u16, 3), e.height(win));
     win.clear();
     _ = e.print(win.child(.{ .y_off = -1 }), true);
-    try testing.expectEqualStrings("├", screen.readCell(2, 0).?.char.grapheme);
-    try testing.expectEqualStrings("└", screen.readCell(2, 1).?.char.grapheme);
+    try testing.expectEqualStrings("a", screen.readCell(4, 0).?.char.grapheme);
+    try testing.expectEqualStrings("a", screen.readCell(4, 1).?.char.grapheme);
     try testing.expectEqualStrings(" ", screen.readCell(0, 2).?.char.grapheme);
     try t.startRun(gpa, "1 + 1");
     try testing.expectEqual(@as(u16, 1), t.entries.items[1].height(win));
@@ -1325,9 +1345,9 @@ test "restored bash rows show recorded commands and outcomes on their own Runs" 
     const second = &restored.entries.items[1];
     try testing.expectEqual(@as(usize, 2), first.agents.items.len);
     try testing.expectEqual(@as(usize, 1), second.agents.items.len);
-    try testing.expectEqualStrings("  ├─ b1 echo first · 4s · completed", first.agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ b2 exit 7 · <1s · failed ✗ exit 7", first.agent_tree.rows.items[1].text);
-    try testing.expectEqualStrings("  └─ b3 sleep 10 · 2s · timed out", second.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b1 echo first · 4s · completed", first.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b2 exit 7 · <1s · failed ✗ exit 7", first.agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    b3 sleep 10 · 2s · timed out", second.agent_tree.rows.items[0].text);
     const rendered = try entryText(a, first, 120);
     try testing.expect(std.mem.indexOf(u8, rendered, "b1 echo first") != null);
     try testing.expect(std.mem.indexOf(u8, rendered, "b2 exit 7") != null);
@@ -1446,21 +1466,21 @@ test "mixed ids replace in creation order and settle only when delivered" {
     try testing.expectEqualStrings("a10", t.entries.items[0].agents.items[0].id);
     try testing.expectEqualStrings("b2", t.entries.items[0].agents.items[1].id);
     try testing.expectEqualStrings("a2", t.entries.items[0].agents.items[2].id);
-    try testing.expectEqualStrings("  ├─ a10 updated · running · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  ├─ b2 echo ready · 3m12s · waiting", t.entries.items[0].agent_tree.rows.items[1].text);
-    try testing.expectEqualStrings("  └─ a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
+    try testing.expectEqualStrings("    a10 updated · running · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b2 echo ready · 3m12s · waiting", t.entries.items[0].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
     try t.endRun(gpa, true, "started", 100, .{});
     try t.startRun(gpa, "tools.read({})");
     try t.progress(gpa, .{ .id = "b2", .kind = .bash, .prompt = "echo ready", .background = true, .state = .done, .elapsed_ms = 192_000 });
     try testing.expectEqual(@as(usize, 0), t.entries.items[1].agents.items.len);
     try t.backgroundResult(gpa, .bash, "b2", true, "{\"exit_code\":0,\"output\":\"ready\"}");
-    try testing.expectEqualStrings("  ├─ b2 echo ready · 3m12s · completed", t.entries.items[0].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    b2 echo ready · 3m12s · completed", t.entries.items[0].agent_tree.rows.items[1].text);
     try testing.expect(t.entries.items[0].agents.items[2].background);
     try t.lostBackground(gpa, .agent, "a2", "[background agent a2 lost: process ended]");
-    try testing.expectEqualStrings("  └─ a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
+    try testing.expectEqualStrings("    a2 last · failed · step 2", t.entries.items[0].agent_tree.rows.items[2].text);
     try t.progress(gpa, .{ .id = "a2", .run = 1, .prompt = "last", .background = true, .state = .done, .step = 4 });
     try testing.expect(!t.entries.items[0].agents.items[2].background);
-    try testing.expectEqualStrings("  └─ a2 last · failed · step 4", t.entries.items[0].agent_tree.rows.items[2].text);
+    try testing.expectEqualStrings("    a2 last · failed · step 4", t.entries.items[0].agent_tree.rows.items[2].text);
     try testing.expectEqualStrings("b2 bash · completed · exit 0", t.entries.items[2].label.items);
     try testing.expectEqualStrings("a2 agent · lost", t.entries.items[3].label.items);
 }
@@ -1510,8 +1530,8 @@ test "delivered failures retain terminal cancellation and timeout states" {
     try t.progress(gpa, .{ .id = "a2", .run = 1, .prompt = "timed out", .background = true, .state = .timed_out });
     try t.backgroundResult(gpa, .agent, "a1", false, "{}");
     try t.backgroundResult(gpa, .agent, "a2", false, "{}");
-    try testing.expectEqualStrings("  ├─ a1 canceled · canceled · step 0", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ a2 timed out · timed out · step 0", t.entries.items[0].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    a1 canceled · canceled · step 0", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a2 timed out · timed out · step 0", t.entries.items[0].agent_tree.rows.items[1].text);
 }
 
 test "session IDs route progress across repeated Turn Run numbers and late terminal events" {
@@ -1529,7 +1549,7 @@ test "session IDs route progress across repeated Turn Run numbers and late termi
     try t.progress(gpa, .{ .id = "b1", .run = 1, .kind = .bash, .prompt = "sleep 30", .elapsed_ms = 4000 });
     try t.endRun(gpa, false, "stop", 4000, .{});
     try t.progress(gpa, .{ .id = "b1", .run = 1, .kind = .bash, .prompt = "sleep 30", .elapsed_ms = 4100, .state = .canceled });
-    try testing.expectEqualStrings("  └─ b1 sleep 30 · 4s · canceled", t.entries.items[1].agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("    b1 sleep 30 · 4s · canceled", t.entries.items[1].agent_tree.rows.items[1].text);
 }
 
 test "background Bash heading survives truncation and Session restoration" {
@@ -1587,13 +1607,13 @@ test "foreground agent reuse creates a new Run row and late progress stays in th
     try t.progress(gpa, .{ .id = "a1", .run = 2, .prompt = "resume", .step = 1 });
     try testing.expectEqual(@as(usize, 1), t.entries.items[0].agents.items.len);
     try testing.expectEqual(@as(usize, 1), t.entries.items[1].agents.items.len);
-    try testing.expectEqualStrings("  └─ a1 first · completed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 first · completed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
     try t.progress(gpa, .{ .id = "a1", .run = 1, .prompt = "first", .state = .done, .step = 3 });
-    try testing.expectEqualStrings("  └─ a1 first · completed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 first · completed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
     try t.progress(gpa, .{ .id = "a1", .run = 2, .prompt = "resume", .state = .done, .step = 4 });
-    try testing.expectEqualStrings("  └─ a1 resume · completed · step 4", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · completed · step 4", t.entries.items[1].agent_tree.rows.items[0].text);
 }
 
 test "delivered background agent results do not settle foreground or background reuse" {
@@ -1607,21 +1627,21 @@ test "delivered background agent results do not settle foreground or background 
         try t.backgroundResult(gpa, .agent, "a1", false, "{}");
         try t.startRun(gpa, "tools.agent({resume:'a1'})");
         try t.progress(gpa, .{ .id = "a1", .run = 2, .prompt = "resume", .background = background, .step = 1 });
-        try testing.expectEqualStrings("  └─ a1 first · failed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
+        try testing.expectEqualStrings("    a1 first · failed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
         try testing.expectEqual(@as(usize, 1), t.entries.items[2].agents.items.len);
         try testing.expectEqual(.working, t.entries.items[2].agents.items[0].state);
         try testing.expectEqual(background, t.entries.items[2].agents.items[0].background);
         try t.progress(gpa, .{ .id = "a1", .run = 1, .prompt = "first", .background = true, .state = .done, .step = 3 });
-        try testing.expectEqualStrings("  └─ a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+        try testing.expectEqualStrings("    a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
         try testing.expect(!t.entries.items[0].agents.items[0].background);
         try testing.expectEqual(@as(u32, 1), t.entries.items[2].agents.items[0].step);
         try testing.expectEqual(.working, t.entries.items[2].agents.items[0].state);
         if (background) {
             try t.backgroundResult(gpa, .agent, "a1", true, "{}");
             try t.progress(gpa, .{ .id = "a1", .run = 2, .prompt = "resume", .background = true, .step = 4 });
-            try testing.expectEqualStrings("  └─ a1 resume · completed · step 4", t.entries.items[2].agent_tree.rows.items[0].text);
+            try testing.expectEqualStrings("    a1 resume · completed · step 4", t.entries.items[2].agent_tree.rows.items[0].text);
             try testing.expect(!t.entries.items[2].agents.items[0].background);
-            try testing.expectEqualStrings("  └─ a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+            try testing.expectEqualStrings("    a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
         }
     }
 }
@@ -1641,13 +1661,13 @@ test "delayed background results settle only the oldest undelivered invocation o
     try testing.expect(t.entries.items[1].agents.items[0].background);
     try testing.expectEqual(.working, t.entries.items[1].agents.items[0].state);
     try t.progress(gpa, .{ .id = "a1", .run = 1, .prompt = "first", .background = true, .state = .done, .step = 3 });
-    try testing.expectEqualStrings("  └─ a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · running · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
     try t.backgroundResult(gpa, .agent, "a1", true, "{}");
-    try testing.expectEqualStrings("  └─ a1 resume · completed · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
-    try testing.expectEqualStrings("  └─ a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · completed · step 1", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 first · failed · step 3", t.entries.items[0].agent_tree.rows.items[0].text);
     try t.progress(gpa, .{ .id = "a1", .run = 2, .prompt = "resume", .background = true, .state = .done, .step = 5 });
-    try testing.expectEqualStrings("  └─ a1 resume · completed · step 5", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · completed · step 5", t.entries.items[1].agent_tree.rows.items[0].text);
 }
 
 test "restored background results cannot settle a reused ID in a new Run" {
@@ -1659,7 +1679,7 @@ test "restored background results cannot settle a reused ID in a new Run" {
     try t.progress(gpa, .{ .id = "a1", .run = 1, .prompt = "resume", .background = true });
     try testing.expect(t.entries.items[1].agents.items[0].background);
     try testing.expectEqual(.working, t.entries.items[1].agents.items[0].state);
-    try testing.expectEqualStrings("  └─ a1 resume · running · step 0", t.entries.items[1].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 resume · running · step 0", t.entries.items[1].agent_tree.rows.items[0].text);
 }
 
 test "same Run foreground and background reuse keep invocation results separate from the latest row" {
@@ -1680,7 +1700,7 @@ test "same Run foreground and background reuse keep invocation results separate 
             try testing.expectEqualStrings("second", t.entries.items[0].agents.items[0].prompt);
             if (second_background) try t.backgroundResult(gpa, .agent, "a1", true, "{}");
             try t.progress(gpa, .{ .id = "a1", .invocation = 2, .run = 1, .prompt = "second", .background = second_background, .state = .done, .step = 2 });
-            try testing.expectEqualStrings("  └─ a1 second · completed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
+            try testing.expectEqualStrings("    a1 second · completed · step 2", t.entries.items[0].agent_tree.rows.items[0].text);
             try testing.expect(!t.entries.items[0].agents.items[0].background);
         }
     }
@@ -1747,7 +1767,7 @@ test "two coalesced background invocations in one drain register before ID only 
     try testing.expectEqual(@as(?bool, null), t.entries.items[0].invocations.items[1].result);
     try testing.expect(t.entries.items[0].agents.items[0].background);
     try t.backgroundResult(gpa, .agent, id, false, "{}");
-    try testing.expectEqualStrings("  └─ a1 second · failed · step 0", t.entries.items[0].agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    a1 second · failed · step 0", t.entries.items[0].agent_tree.rows.items[0].text);
     try testing.expect(!t.entries.items[0].agents.items[0].background);
 }
 
@@ -1851,7 +1871,6 @@ test "Run detail previews retain complete results and per-file diffs" {
     try testing.expectEqualStrings(result.items, e.output.items);
     try testing.expectEqualStrings(diff.items, e.changes.files[0].diff);
     try testing.expectEqualStrings("Diff preview · 60 of 241 lines\n", e.changes.preview);
-    toggleAll(&t);
     const collapsed = try entryText(a, e, 120);
     defer a.free(collapsed);
     try testing.expect(std.mem.indexOf(u8, collapsed, "result 0") == null);
@@ -1933,7 +1952,7 @@ test "foreground command facts remain attached after their Run moves to backgrou
     try t.backgroundResult(a, .run, "r1", true, "script returned");
     const e = &t.entries.items[0];
     try testing.expectEqual(@as(usize, 1), e.agents.items.len);
-    try testing.expectEqualStrings("  └─ b1 zig build test · <1s · failed ✗ exit 1", e.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("    b1 zig build test · <1s · failed ✗ exit 1", e.agent_tree.rows.items[0].text);
     try testing.expect(e.hasWarning());
 }
 
@@ -2044,12 +2063,11 @@ test "Simple collapsed Run shows path facts on its title row" {
         defer gpa.free(row);
         const expected = if (simple) c.simple else c.normal;
         try testing.expectEqualStrings(expected, std.mem.trimEnd(u8, row, " "));
-        const cyan = @import("transcript/label.zig").object.fg;
-        try testing.expectEqual(cyan, screen.readCell(2, 0).?.style.fg);
+        try testing.expect(screen.readCell(2, 0).?.style.dim);
         const filename: u16 = if (c.changed == 0) 10 else 11;
         if (c.changed == 0) {
             try testing.expectEqual(.default, screen.readCell(filename - 1, 0).?.style.fg);
-            try testing.expectEqual(cyan, screen.readCell(filename, 0).?.style.fg);
+            try testing.expect(screen.readCell(filename, 0).?.style.dim);
         }
     };
 }
@@ -2161,13 +2179,13 @@ test "read-only Runs omit Changes and failed edits expose output without exposin
     try t.startRun(a, "private-script");
     try t.endRun(a, true, "read-result", 1, .{});
     const e = &t.entries.items[0];
-    e.open = true;
+    e.details.open = true;
     const read_view = try entryText(a, e, 60);
     defer a.free(read_view);
     try testing.expect(std.mem.indexOf(u8, read_view, "Changes") == null);
-    try testing.expect(std.mem.indexOf(u8, read_view, "Details") != null);
-    try testing.expect(std.mem.indexOf(u8, read_view, "Result") == null);
-    try testing.expect(std.mem.indexOf(u8, read_view, "read-result") == null);
+    try testing.expect(std.mem.indexOf(u8, read_view, "Details") == null);
+    try testing.expect(std.mem.indexOf(u8, read_view, "Result") != null);
+    try testing.expect(std.mem.indexOf(u8, read_view, "read-result") != null);
     try testing.expect(std.mem.indexOf(u8, read_view, "private-script") == null);
     e.changes = try .init(a, &.{.{ .path = "a", .added = 1, .removed = 0, .diff = "+small-diff\n" }});
     e.run = .failed;
@@ -2187,16 +2205,15 @@ test "Details hides successful output and preserves nested choices when closed" 
         try t.startRun(a, "private-script");
         try t.endRun(a, true, "private-output", 1, .{});
         const e = &t.entries.items[0];
-        e.open = true;
         var screen: vaxis.Screen = .{};
         const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 40, .screen = &screen };
         const closed = try entryText(a, e, width);
         defer a.free(closed);
-        try testing.expect(std.mem.indexOf(u8, closed, "▸ Details") != null);
+        try testing.expect(std.mem.indexOf(u8, closed, "Details") == null);
         try testing.expect(std.mem.indexOf(u8, closed, "Result") == null);
         try testing.expect(std.mem.indexOf(u8, closed, "Script") == null);
-        const details = e.control(win, 1).?;
-        try testing.expect(details.action.? == .details);
+        const details = e.control(win, 0).?;
+        try testing.expect(details.action == null);
         e.toggleControl(details);
         const opened = try entryText(a, e, width);
         defer a.free(opened);
@@ -2221,6 +2238,23 @@ test "Details hides successful output and preserves nested choices when closed" 
         try testing.expect(std.mem.indexOf(u8, restored, "private-script") != null);
         try testing.expectEqualStrings("private-output", e.output.items);
     }
+}
+
+test "Turn summary is redundant only when one current Run displays matching changes" {
+    const a = testing.allocator;
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    const files: []const @import("../tools/changes.zig").Recovery.File = &.{.{ .path = "a.zig", .added = 1, .removed = 0 }};
+    try t.startRun(a, "edit");
+    try t.endRun(a, true, "", 1, try .init(a, &.{.{ .path = "a.zig", .added = 1, .removed = 0, .diff = "+x\n" }}));
+    try t.startRun(a, "read");
+    try t.endRun(a, true, "", 1, .{});
+    try testing.expect(t.repeatsSingleChangeRun(2, files));
+    try testing.expect(!t.repeatsSingleChangeRun(1, files));
+    try testing.expect(!t.repeatsSingleChangeRun(2, &.{.{ .path = "a.zig", .added = 2, .removed = 0 }}));
+    try t.startRun(a, "edit again");
+    try t.endRun(a, true, "", 1, try .init(a, &.{.{ .path = "a.zig", .added = 1, .removed = 0, .diff = "+y\n" }}));
+    try testing.expect(!t.repeatsSingleChangeRun(3, files));
 }
 
 test "file rows align counts by display width and distinguish paths from filenames" {

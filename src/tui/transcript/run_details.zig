@@ -5,7 +5,7 @@ const FileDiff = @import("changes.zig").ChangeText.FileDiff;
 
 pub const preview_lines = 20;
 pub const Action = union(enum) { details, result, full_result, script, file: usize, bash: usize };
-pub const OperationState = struct { open: bool = false, rows: Rows = .{}, label: [128]u8 = undefined };
+pub const OperationState = struct { open: bool = false, rows: Rows = .{}, heading_rows: Rows = .{}, label: [128]u8 = undefined };
 pub const Rows = struct {
     first: u16 = 0,
     count: u16 = 0,
@@ -23,7 +23,6 @@ pub const Hit = struct { action: Action, rows: Rows };
 
 const Layout = struct {
     columns: Columns = .{},
-    details: Rows = .{},
     result: Rows = .{},
     preview: Rows = .{},
     output: Rows = .{},
@@ -45,7 +44,7 @@ pub const State = struct {
     preview_label: [100]u8 = undefined,
 
     pub fn hit(s: *const State, files: []const FileDiff, row: u16) ?Hit {
-        inline for (.{ .details, .result, .full_result, .script }) |action| {
+        inline for (.{ .result, .full_result, .script }) |action| {
             const rows = @field(s.layout, @tagName(action));
             if (rows.contains(row)) return .{ .action = action, .rows = rows };
         }
@@ -56,7 +55,7 @@ pub const State = struct {
     }
 
     pub fn expanded(s: *const State, e: anytype) bool {
-        return s.open orelse needsAttention(e);
+        return s.open orelse (e.run != .running and e.run != .background and needsAttention(e));
     }
 
     fn needsAttention(e: anytype) bool {
@@ -131,8 +130,8 @@ const Painter = struct {
         return p.win.child(.{ .x_off = x, .y_off = row, .height = height }).print(segments, .{ .wrap = .grapheme, .commit = p.commit });
     }
 
-    fn heading(p: *Painter, text: []const u8, expanded: bool, placement: *Rows, indent: u16) void {
-        p.line(indent, &.{ .{ .text = if (expanded) "▾ " else "▸ ", .style = .{ .dim = true } }, .{ .text = text, .style = .{ .dim = true } } }, placement);
+    fn heading(p: *Painter, text: []const u8, placement: *Rows, indent: u16) void {
+        p.line(indent, &.{.{ .text = text, .style = .{ .dim = true } }}, placement);
     }
 
     fn file(p: *Painter, f: *FileDiff, expanded: bool, columns: Columns) void {
@@ -283,7 +282,7 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
                 count += 1;
             };
             const title = std.fmt.bufPrint(&state.label, "edit {d} file{s}", .{ count, if (count == 1) "" else "s" }) catch unreachable;
-            p.line(2, &.{.{ .text = title, .style = @import("label.zig").object }}, null);
+            p.heading(title, &state.heading_rows, 2);
             for (e.changes.files) |*f| {
                 if (groups > 1 and editGroup(ops, f.header[0..f.path_len]) != i) continue;
                 p.file(f, f.expanded(), e.details.layout.columns);
@@ -294,20 +293,19 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
             continue;
         }
         if (std.mem.eql(u8, op.name, "bash")) {
-            p.line(2, &.{.{ .text = "bash", .style = @import("label.zig").object }}, null);
+            const single = i + 1 == ops.len or !std.mem.eql(u8, ops[i + 1].name, "bash");
+            if (!single) p.heading("bash", &state.heading_rows, 2);
             while (i < ops.len and std.mem.eql(u8, ops[i].name, "bash")) : (i += 1) {
                 const b = ops[i];
                 const s = &e.operation_states.items[i];
-                const last = i + 1 == ops.len or !std.mem.eql(u8, ops[i + 1].name, "bash");
                 const cmd = std.mem.sliceTo(b.detail.?, '\n');
-                const word = std.mem.indexOfAny(u8, cmd, " \t") orelse cmd.len;
                 var duration: [64]u8 = undefined;
                 const elapsed = @import("../format.zig").duration(&duration, b.duration_ms);
                 const suffix = if (b.timed_out) std.fmt.bufPrint(&s.label, " · {s} · timed out", .{elapsed}) catch unreachable else if (b.exit_code != null and b.exit_code.? != 0) std.fmt.bufPrint(&s.label, " · {s} · exit {d}", .{ elapsed, b.exit_code.? }) catch unreachable else std.fmt.bufPrint(&s.label, " · {s}", .{elapsed}) catch unreachable;
-                p.line(4, &.{ .{ .text = if (last) "└─ " else "├─ ", .style = .{ .dim = true } }, .{ .text = b.id orelse "", .style = .{ .dim = true } }, .{ .text = if (b.id != null) " " else "" }, .{ .text = cmd[0..word], .style = @import("label.zig").object }, .{ .text = cmd[word..] }, .{ .text = suffix, .style = .{ .dim = true, .fg = if (b.timed_out) .{ .index = 3 } else if (b.exit_code != null and b.exit_code.? != 0) .{ .index = 1 } else .default } } }, &s.rows);
+                p.line(if (single) 2 else 4, &.{ .{ .text = if (single) "bash " else "", .style = .{ .dim = true } }, .{ .text = b.id orelse "", .style = .{ .dim = true } }, .{ .text = if (b.id != null) " " else "" }, .{ .text = cmd }, .{ .text = suffix, .style = .{ .dim = true, .fg = if (b.timed_out) .{ .index = 3 } else if (b.exit_code != null and b.exit_code.? != 0) .{ .index = 1 } else .default } } }, &s.rows);
                 if (s.open) {
-                    p.line(7, &.{.{ .text = if (b.output.?.len == 0) "No output" else std.mem.trimEnd(u8, b.output.?, "\n") }}, null);
-                    if (b.truncated) p.line(7, &.{.{ .text = "Output preview truncated", .style = .{ .dim = true } }}, null);
+                    p.line(if (single) 4 else 6, &.{.{ .text = if (b.output.?.len == 0) "No output" else std.mem.trimEnd(u8, b.output.?, "\n") }}, null);
+                    if (b.truncated) p.line(if (single) 4 else 6, &.{.{ .text = "Output preview truncated", .style = .{ .dim = true } }}, null);
                 }
             }
             continue;
@@ -317,12 +315,12 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
         while (end < ops.len and std.mem.eql(u8, ops[end].name, op.name)) : (end += 1) {}
         var segments: [1001]vaxis.Segment = undefined;
         var n: usize = 1;
-        segments[0] = .{ .text = op.name, .style = @import("label.zig").object };
+        segments[0] = .{ .text = op.name, .style = .{ .dim = true } };
         for (ops[i..end], 0..) |item, j| {
             segments[n] = .{ .text = if (j == 0) " " else " · ", .style = .{ .dim = true } };
             n += 1;
             if (item.query) |query| {
-                segments[n] = .{ .text = query };
+                segments[n] = .{ .text = query, .style = .{ .dim = true } };
                 n += 1;
                 segments[n] = .{ .text = " · ", .style = .{ .dim = true } };
                 n += 1;
@@ -331,19 +329,13 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
             const leaf = if (std.mem.lastIndexOfAny(u8, path, "/\\")) |at| at + 1 else 0;
             segments[n] = .{ .text = path[0..leaf], .style = .{ .dim = true } };
             n += 1;
-            segments[n] = .{ .text = path[leaf..], .style = @import("label.zig").object };
+            segments[n] = .{ .text = path[leaf..], .style = .{ .dim = true } };
             n += 1;
         }
-        p.line(2, segments[0..n], null);
+        p.line(2, segments[0..n], &state.heading_rows);
         i = end;
     }
-    if (e.open) {
-        p.heading("Run details", true, &e.details.layout.details, 2);
-        p.line(4, &.{.{ .text = e.output.items }}, null);
-        p.heading("Script", e.details.script_open, &e.details.layout.script, 2);
-        if (e.details.script_open) p.line(4, &.{.{ .text = e.text.items }}, null);
-    }
-    return p.row;
+    return draw(e, win, commit, p.row);
 }
 
 pub fn drawFiles(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
@@ -361,14 +353,12 @@ pub fn draw(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
     const s = &e.details;
     const layout = &s.layout;
     if (e.changesOnly()) return p.row;
-    const expanded = s.expanded(e);
-    p.heading("Details", expanded, &layout.details, 4);
-    if (!expanded) return p.row;
+    if (!s.expanded(e)) return p.row;
     const output = std.mem.trimEnd(u8, e.output.items, "\n");
     const count = lineCount(output);
     const result_open = s.resultExpanded(e);
     const result_title = std.fmt.bufPrint(&s.result_label, "Result · {d} {s}", .{ count, if (count == 1) "line" else "lines" }) catch unreachable;
-    p.heading(result_title, result_open, &layout.result, 4);
+    p.heading(result_title, &layout.result, 4);
     if (result_open) {
         const limited = count > preview_lines and !s.full_result;
         if (limited) {
@@ -376,10 +366,10 @@ pub fn draw(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
             p.line(6, &.{.{ .text = label, .style = .{ .dim = true } }}, &layout.preview);
         }
         p.line(6, &.{.{ .text = if (output.len == 0) "No result" else if (limited) preview(output) else output }}, &layout.output);
-        if (count > preview_lines) p.heading(if (limited) "Show full result" else "Show preview", !limited, &layout.full_result, 6);
+        if (count > preview_lines) p.heading(if (limited) "Show full result" else "Show preview", &layout.full_result, 6);
     }
     const script_title = std.fmt.bufPrint(&s.script_label, "Script · {d} {s}", .{ lineCount(e.text.items), if (lineCount(e.text.items) == 1) "line" else "lines" }) catch unreachable;
-    p.heading(script_title, s.script_open, &layout.script, 4);
+    p.heading(script_title, &layout.script, 4);
     if (s.script_open) p.line(6, &.{.{ .text = std.mem.trimEnd(u8, e.text.items, "\n") }}, &layout.script_body);
     return p.row;
 }
