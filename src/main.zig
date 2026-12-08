@@ -340,10 +340,10 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
 
     // Capture the on-disk path before the binary can be replaced by a build or update.
     const a = init.arena.allocator();
-    const executable = if (windows) "" else try std.process.executablePathAlloc(init.io, a);
+    const reload_path = if (windows) "" else try std.process.executablePathAlloc(init.io, a);
     if (try tui.run(init, &session)) {
         const id = try a.dupe(u8, session.id);
-        reload.* = try a.dupe([]const u8, if (effort) |value| &.{ executable, "--resume", id, "--effort", value } else &.{ executable, "--resume", id });
+        reload.* = try a.dupe([]const u8, if (effort) |value| &.{ reload_path, "--resume", id, "--effort", value } else &.{ reload_path, "--resume", id });
     }
 }
 
