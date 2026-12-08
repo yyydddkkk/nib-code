@@ -7,161 +7,151 @@
 
 <h1 align="center">nib</h1>
 
+<p align="center"><strong>一个不妥协的 Coding Agent。</strong></p>
+<p align="center">质量。性能。极致轻量。<br>为人与 AI 平等协作的未来而设计。</p>
 <p align="center"><a href="README.md">English</a> | 中文</p>
 
-**一个完整、轻量的 coding agent。**
+一个静态二进制，包含完整工具链、持久化会话与终端界面。使用 Zig 编写，内嵌 JavaScript 引擎。无需 Node.js、Python 运行时或常驻 daemon。
 
-一个静态二进制，包含工具链、会话管理和终端界面；无需 Node.js、Python 运行时或常驻 daemon。
+| **4.16 MiB** | **5.65 MiB** | **8.91 MiB** |
+| :---: | :---: | :---: |
+| 空闲全屏 TUI RSS | 二进制体积 | 三轮实际工作后 PSS |
 
-nib 以 Run 为工作单位：模型写一段 JavaScript，一步完成读取、修改和验证。界面展示实际发生的操作，而不是让模型再描述一遍。
-
-在 Linux x86-64 上，当前开发版全屏 TUI 的空闲 RSS 为 **4.16 MiB**；可选的体积优化构建完成三轮实际工具任务后，PSS 为 **7.11 MiB**。[实测数据与背后的迭代过程](#内存从空闲到实际工作)。
+<sub>Linux x86-64，源码 <code>68f0c1b</code>，默认 ReleaseFast 构建。<a href="docs/benchmarks.md#linux-memory-iteration">测量详情</a>。</sub>
 
 ## 安装
 
-支持 Linux（x86_64、arm64）和 macOS（Apple 芯片）：
+Linux（x86_64、arm64）和 macOS（Apple 芯片）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yyydddkkk/nib-code/main/install.sh | sh
 ```
 
-安装到 `~/.local/bin`，`nib update` 原地升级。`NIB_VERSION` 指定版本，`NIB_INSTALL_DIR` 更换目录。
+```sh
+cd your-project
+nib
+```
 
-Windows x64 预览版（在 PowerShell 中运行）：
+使用 `/provider` 登录，`/model` 选择模型。支持 Codex、Claude、OpenAI、DeepSeek、Grok 或[自己的站点](docs/providers.md)。
+
+<details>
+<summary>Windows 预览版、更新与源码构建</summary>
+
+Windows x64 预览版（PowerShell）：
 
 ```powershell
 irm https://raw.githubusercontent.com/yyydddkkk/nib-code/main/install.ps1 | iex
 ```
 
-安装到 `%LOCALAPPDATA%\nib\bin`。把该目录加入用户 `PATH`，或用完整路径运行 `nib.exe`。平台限制见 [Windows 预览版](docs/windows-cli-preview.md)。
+安装到 `%LOCALAPPDATA%\nib\bin`。把该目录加入用户 `PATH`，或用完整路径运行 `nib.exe`。参见[预览版限制](docs/windows-cli-preview.md)。
 
-从源码构建（Zig 0.17）：`zig build -Doptimize=ReleaseFast --prefix ~/.local`
+Linux 和 macOS 安装到 `~/.local/bin`，`nib update` 原地升级。`NIB_VERSION` 指定版本，`NIB_INSTALL_DIR` 更换目录。
 
-日常开发又不想替换正式版时，可[从本地 dev 安装 `nib-dev`](docs/developing.md)。
+从源码构建（Zig 0.17）：`zig build -Doptimize=ReleaseFast --prefix ~/.local`。日常开发可[从本地 dev 安装 `nib-dev`](docs/developing.md)。
 
-## 使用
+</details>
 
-按 Ctrl+S 或输入 `/simple`，可在 Normal 和更安静的 Simple 视图之间切换。
+## 为什么是 nib
 
-可选的沙箱内 `after_edit` 和 `turn_end` 命令：[hooks 配置](docs/config.md#hooks)。
+**程序化执行。** 模型编写 JavaScript，在一个 Run 内自由组合工具。一次 Step 完成读取、判断、修改和验证，按需并发。赋予模型能力，而非限定工作流程。
 
-```sh
-cd your-project
-nib                          # 交互界面
-nib ask                      # 在 nib > 输入一句，执行完就回到 shell
-nib ask '讲讲这个项目的入口'
-nib -c                       # 继续本目录上次的会话
-```
+**极致轻量。** 珍惜内存、CPU、启动时间、二进制体积和 Token。减少浪费，而非削减能力。
 
-运行 `nib`，用 `/provider` 登录；`/model` 选模型。支持 Codex、Claude、OpenAI、DeepSeek、Grok 或[自己的站点](docs/providers.md)。
+**上下文洁净。** 保持提示词精简。Skills、Plugins、MCP 和 Hooks 按需启用；安装扩展并不意味着自动向模型注入第三方内容。
 
-Enter 发送，Shift+Enter 换行，Esc 取消。输入 `/` 查看指令：`/provider`、`/model`、`/effort`、`/undo`、`/tasks`、`/skills`、`/status`。`@` 补全文件路径。
+**平等协作。** 与具有独立判断力的 Agent 一起工作。看到它实际读了什么、改了什么、执行了什么，按需介入。界面从执行中获取事实，而不是让模型复述。
 
-执行任务时，使用 `/btw <问题>` 单独提问，不调用工具；Esc 关闭侧栏，不中断当前任务。
-
-`/mcp` 启用 config.toml 中配置的 MCP 服务器。[插件](docs/plugins.md)可以打包 skills、命令和 MCP 服务器：先执行 `nib plugin install <path-or-git-url>`，再用 `/plugins on <name>` 启用。安装的插件默认关闭。
-
-不带参数的 `nib ask` 从终端读一行，只保留最终回答或错误。执行中，状态在 stderr 的同一行刷新。如果 shell 里没有 `n` 命令，可以用 `alias n='nib ask'` 缩短入口。
-
-在 Linux x86-64 上，`nib --lite` 打开实验性的行式界面，用终端自带的滚动历史，不改变默认全屏 TUI。[指令、测量与移植说明 →](docs/lite.md)
-
-项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。
-
-## 一个 Run
+### 一个 Run
 
 ```text
-  Run · edit 2 files · bash
-    src/grep.zig +38 −9 · src/tools.zig +2 −1
-    read src/grep.zig · read src/tools.zig · grep src
-    └─ b1 zig build test · 1s · completed ✓ exit 0
+  ▎ Fix the addition function and verify it.
 
-  1 Run · 2 steps · 41s · 6.6k tokens
+   read math.js
+   edit 1 file
+     math.js  +1 −1
+   bash b1 test "$(cat math.js)" = "export const add = (a, b) => a + b;" · <1s
+
+ Fixed the addition operator in math.js. The check passes.
 ```
 
-每个脚本一个块：改了什么、读了什么、跑了什么。点击某个 Run 查看 diff、结果和脚本；Ctrl+O 打开最近一个。
+<sub>摘自 nib 0.34.0 的实际 TUI 输出，使用本地 mock Provider 与真实文件、Shell 工具。</sub>
 
-## 安全
+一个脚本，一个工作单元。点击操作或按 Ctrl+O 查看 Run 内容，点击文件行查看真实 diff。无需为每个工具单独发起模型请求。
 
-nib 像你自己一样，以你的权限运行模型写的代码。bash 拒绝明显危险的命令；`[sandbox] mode = "workspace"` 将写入限制在项目、临时目录和构建缓存中（Linux 用 Landlock，macOS 用 sandbox-exec）。开始前先提交。会话日志保存在本机 `~/.nib/sessions`（权限 0600）。默认不全文录制工具参数与返回值；设置 `NIB_RECORD=on` 可开启[离线 replay](docs/replay.md)。
+## 性能
 
-## 内存：从空闲到实际工作
+我们测量完整 Agent，而非仅仅测量启动，也关注提示词开销与任务执行效率。以下是已记录的基线，版本与测量条件随结果标注。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-linux-memory-dark.svg">
-  <img src="docs/assets/bench-linux-memory-light.svg" alt="Linux 全功能 Agent 内存对比（MiB）：正式版 0.32.4、开发版 Fast、混合构建。空闲 RSS 4.33、4.16、3.56；三轮工作后 PSS 8.84、8.91、7.11。" width="880">
-</picture>
-
-| Linux x86-64，MiB | 正式版 0.32.4 | 当前开发版 Fast | 当前开发版混合构建 |
-| --- | ---: | ---: | ---: |
-| 二进制大小 | 5.64 | 5.65 | 3.65 |
-| 单个空闲全屏 TUI RSS | 4.33 | 4.16 | **3.56** |
-| 十个空闲 TUI PSS 合计 | 14.08 | **11.83** | 12.28 |
-| 三轮工具任务完成后 PSS | 8.84 | 8.91 | **7.11** |
-| 工具任务 Agent 峰值 RSS | 13.49 | 13.49 | **10.26** |
-| 大终端长历史任务完成后 PSS | 9.77 | 9.13 | **7.27** |
-
-五次空闲、七次实际工作测试中位数。工作负载包含文件读写、搜索、Shell 和并发子 Agent；本地 HTTPS mock，不依赖模型速度。PSS 按比例分摊共享常驻页，峰值 RSS 是采样值。开发版指未发布的源码构建 `68f0c1b`。Fast 为默认编译策略；混合构建使用 ReleaseSmall 主程序和 ReleaseFast QuickJS，节省工作内存但部分渲染、解析会变慢。[完整数据与复现方法 →](docs/benchmarks.md#linux-memory-iteration)
-
-### 小不是一次优化的结果
-
-我们持续测量空闲、工作、长历史、断线重连和大输出，而不是只优化启动数字。完整工具链、历史、图片和渲染能力始终保留。
-
-- **少留一份数据：** 将 Run 参数、源代码日志和流式 JSON 的临时内存限制在真正需要的生命周期内。三次长脚本任务结束后节省约 1 MiB。
-- **控制峰值，而非丢弃历史：** Chat Completions 逐条编码图片历史，采样峰值从 20.5 MiB 降至 11.0 MiB；发送完成后提前释放请求体，等待模型期间再减少约 4 MiB。
-- **压缩每个屏幕单元格：** 短字形内联、完整色彩与样式紧凑存储。大终端滚动测试产生的 56,910 字节输出完全一致，RSS 减少 756 KiB（两次独立迭代）。
-- **验证代价：** 测过 ReleaseSmall、混合编译和无用备用信号栈；保留默认 Fast，记录较慢的路径和未达到预期的实验。普通短任务的 Fast 稳态内存基本不变。
-
-[内存实验记录 →](docs/memory-experiments.md) · [完整 Agent 测量方法 →](docs/full-agent-memory.md)
-
-### 十个空闲全屏 TUI 对比
-
-开发版 Fast 的十实例 RSS 合计 **43.6 MB**（非 Lite）；其他 agent 保留历史测量值，未重新测试。这里使用十进制 MB，以保持历史图表口径。
+### 内存
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-memory-dark.svg">
-  <img src="docs/assets/bench-memory-light.svg" alt="十个空闲全屏实例 RSS：nib 开发版 Fast 43.6 MB；其他 agent 为历史数据。" width="880">
+  <img src="docs/assets/bench-memory-light.svg" alt="十个空闲全屏 TUI：nib ReleaseFast RSS 合计 43.6 MB；其他 Agent 为历史测量值。" width="880">
 </picture>
 
-## 历史基准
+十个空闲全屏 nib 实例的 RSS 合计 **43.6 MB**（十进制 MB）。其他 Agent 沿用历史测量值。默认 Fast 构建完成三轮实际工作后 PSS 为 8.91 MiB，可选混合构建为 7.11 MiB，但部分渲染与解析路径更慢。PSS 按比例分摊共享常驻页。
 
-### 实验性 Lite：十个空闲实例
+[完整工作内存数据](docs/benchmarks.md#linux-memory-iteration) · [内存实验记录](docs/memory-experiments.md) · [实验性 Lite](docs/benchmarks.md#lite-startup-memory)
 
-**十个 nib Lite 空闲实例，RSS 合计 1.59 MB。** 在 Linux x86-64 上使用实验链接布局测得的启动数据；其他 agent 沿用历史数据。[测量方法 →](docs/benchmarks.md#lite-startup-memory)
+### 上下文
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-subpixel-dark.svg">
-  <img src="docs/assets/bench-lite-subpixel-light.svg" alt="十个空闲实例的总 RSS（线性比例）：nib Lite 1.59 MB、pi 1,134 MB、Codex CLI 1,164 MB、prime-agent 1,460 MB、Claude Code 1,750 MB、pi 扩展版 1,984 MB、dsh 5,459 MB。插图将 Lite 的柱宽放大 100 倍。" width="820">
-</picture>
+nib 0.19.0 的五个模型测试配置每次请求固定输入估算为 **1,882–2,039 tokens**，含实际请求工具定义。仅通用提示词为 1,493 tokens。测试无项目指令、历史记录或已启用扩展。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-lite-waffle-dark.svg">
-  <img src="docs/assets/bench-lite-waffle-light.svg" alt="华夫图显示 Claude Code 的单实例平均 RSS 约为 1,101 个 Lite 实例的平均值；嵌套方块按面积对比 dsh、Claude Code 和 Lite。" width="820">
-</picture>
+[完整提示词开销与计数方法](docs/benchmarks.md#current-prompt-footprint)
 
-**运行一轮时：** Lite 按需启动 worker，结束即退出，没有常驻 daemon。一次本地 HTTPS 工具测试中，两种布局的整棵进程树 RSS 采样最高值均约为 20 MiB。[运行内存实测 →](docs/benchmarks.md#lite-memory-during-a-turn)
-
-
-### 提示词长度
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-prompt-dark.svg">
-  <img src="docs/assets/bench-prompt-light.svg" alt="提示词 token 数：nib 0.19.0 仅通用部分 1,493。其他 agent 的历史完整数据：pi 纯净版 1,282；pi 日常扩展版 2,417；dsh 6,236；prime-agent 8,891；Codex CLI 10,260；Claude Code 11,275。" width="880">
-</picture>
-
-**nib 0.19.0 的通用提示词为 1,493 tokens**，含通用工具说明，不含模型配置和请求工具定义。其他 agent 显示历史完整固定提示词长度，口径不同。[各模型家族的完整固定开销 →](docs/benchmarks.md#current-prompt-footprint)
-
-### 同模型对比：Codex CLI
-
-**快 12% · 费用低 44% · 请求少 32% · 20/20 通过**
+### 同模型任务执行
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-versus-dark.svg">
-  <img src="docs/assets/bench-versus-light.svg" alt="nib 与 Codex CLI 同模型对比：耗时 128 秒 vs 144 秒；每个任务费用 $0.044 vs $0.079；请求 13 vs 19；输入 token 192k vs 623k。" width="880">
+  <img src="docs/assets/bench-versus-light.svg" alt="nib 对比 Codex CLI：128 秒 vs 144 秒，每任务 $0.044 vs $0.079，13 vs 19 次请求，输入 192k vs 623k tokens。" width="880">
 </picture>
 
-*任务基准：2026 年 11 月 · gpt-6.1-terra、medium · 对比 Codex CLI 0.166.0 共 20 次运行，按 API 价格计费。*
+**快 12% · 费用低 44% · 请求少 32% · 双方均 20/20 通过。** 历史对比：2026 年 11 月，nib 0.4 时期构建对比 Codex CLI 0.166.0，gpt-6.1-terra，medium effort，四项任务各重复五次，按 API 价格计费。[完整结果与测量方法](docs/benchmarks.md#comparison-with-codex-cli)。
 
+## 设计哲学
+
+| | |
+| :--- | :--- |
+| 01 · 质量与性能不妥协 | 06 · 机制优于规则 |
+| 02 · 信任与平等协作 | 07 · 面向 Agent 的代码 |
+| 03 · 极致轻量 | 08 · 实测优于猜测 |
+| 04 · 独立判断 | 09 · 极简与克制 |
+| 05 · 上下文洁净 | 10 · 相信未来 |
+
+> 今日的补丁，可能是明日的枷锁。
+
+我们不追逐潮流。我们相信智能会不断进步，人与 AI 能够共同成长。[阅读完整设计哲学](docs/principles.md)。
+
+## 能力概览
+
+| | |
+| :--- | :--- |
+| 执行 | JavaScript Runs、并发工具、后台任务、子 Agent |
+| 会话 | 会话恢复、上下文压缩、[离线 Replay](docs/replay.md) |
+| 交互 | TUI、CLI、图片、实时介入、[撤销](docs/undo.md) |
+| 模型 | [多 Provider](docs/providers.md)、自定义端点、模型选择、推理强度 |
+| 扩展 | [Skills](docs/skills.md)、[Plugins](docs/plugins.md)、[MCP](docs/mcp.md)、[Hooks](docs/config.md#hooks)，按需启用 |
+| 控制 | 本地会话日志、可选工作区写入沙箱、显式更新 |
+
+### 日常使用
+
+```sh
+nib                          # 交互界面
+nib ask '讲讲这个项目的入口'
+nib ask                      # 输入一句，执行完就回到 shell
+nib -c                       # 继续本目录上次的会话
+```
+
+Enter 发送，Shift+Enter 换行，Esc 取消，`@` 补全文件路径。按 Ctrl+S 或输入 `/simple` 切换 Normal 和 Simple 视图。输入 `/` 查看命令，`/help` 查看快捷键。执行期间使用 `/btw <问题>` 单独提问，不调用工具。
+
+项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。Linux x86-64 还提供实验性的 [Lite 行式界面](docs/lite.md)。
+
+## 安全
+
+nib 以你的权限运行模型编写的代码。Bash 拒绝明显危险的命令，但这并非完整隔离。在 Linux 和 macOS 上可启用 `[sandbox] mode = "workspace"`，将写入限制在项目、临时目录和构建缓存中。开始前先提交。`/undo` 覆盖 nib 的 edit/write 工具，不覆盖任意 Shell 副作用。
+
+会话日志存放在本机 `~/.nib/sessions`（Unix 权限 0600）。默认不全文录制工具参数与结果；设置 `NIB_RECORD=on` 可开启[离线 Replay](docs/replay.md)。没有遥测或后台更新检查。[配置说明](docs/config.md)。
 
 ## 更多
 
-[原则](docs/principles.md) · [文档](docs/README.md) · [Provider](docs/providers.md) · [配置](docs/config.md) · [版本说明](docs/releases/) · [MIT](LICENSE)
+[文档](docs/README.md) · [设计哲学](docs/principles.md) · [基准测试](docs/benchmarks.md) · [Provider](docs/providers.md) · [配置](docs/config.md) · [版本说明](docs/releases/) · [MIT](LICENSE)
