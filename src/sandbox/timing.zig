@@ -26,11 +26,13 @@ pub const Call = struct {
     bash_output_truncated: bool = false,
     bash_timed_out: bool = false,
     search_query: ?[]const u8 = null,
+    edit_path: ?[]const u8 = null,
 };
 
 pub const Run = struct {
     io: std.Io,
     detail_allocator: ?std.mem.Allocator = null,
+    run_cwd: ?[]const u8 = null,
     started: std.Io.Clock.Timestamp,
     run_index: usize = 0,
     entries: [200]Call = undefined,
@@ -78,6 +80,20 @@ pub const Run = struct {
     pub fn describe(r: *Run, index: ?usize, name: []const u8, args: []const u8) !void {
         const a = r.detail_allocator orelse return;
         const i = index orelse return;
+        if (std.mem.eql(u8, name, "edit") or std.mem.eql(u8, name, "write")) {
+            const parsed = std.json.parseFromSlice(struct { path: []const u8 }, a, args, .{ .ignore_unknown_fields = true }) catch return;
+            defer parsed.deinit();
+            const tools = @import("../tools.zig");
+            const joined = try tools.joinRelative(a, r.run_cwd, parsed.value.path);
+            defer if (joined) |value| a.free(value);
+            const path = tools.normalizedPath(r.io, a, joined orelse parsed.value.path) catch return;
+            defer a.free(path);
+            const cwd = try std.process.currentPathAlloc(r.io, a);
+            defer a.free(cwd);
+            const shown = if (path.len > cwd.len and std.mem.startsWith(u8, path, cwd) and path[cwd.len] == '/') path[cwd.len + 1 ..] else path;
+            r.entries[i].edit_path = try a.dupe(u8, shown);
+            return;
+        }
         if (std.mem.eql(u8, name, "bash")) {
             const parsed = std.json.parseFromSlice(struct { command: []const u8 }, a, args, .{ .ignore_unknown_fields = true }) catch return;
             defer parsed.deinit();

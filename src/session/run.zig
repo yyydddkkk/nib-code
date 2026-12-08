@@ -229,6 +229,7 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
     @memcpy(timing.entries[timing.count..][0..count], job.timing.entries[0..count]);
     for (timing.entries[timing.count..][0..count]) |*entry| {
         if (entry.path) |path| entry.path = try s.history_arena.allocator().dupe(u8, path);
+        if (entry.edit_path) |path| entry.edit_path = try s.history_arena.allocator().dupe(u8, path);
         if (entry.search_query) |query| entry.search_query = try s.history_arena.allocator().dupe(u8, query);
         if (entry.command) |command| entry.command = try s.history_arena.allocator().dupe(u8, command);
         if (entry.bash_output) |output| entry.bash_output = try s.history_arena.allocator().dupe(u8, output);

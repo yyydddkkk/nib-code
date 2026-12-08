@@ -243,6 +243,44 @@ def test_mixed_run_orders_edit_and_bash(tmp):
         assert output("second-output")
 
 
+def test_interleaved_edits(tmp):
+    code = ('await tools.edit({path:"a.txt",old_text:"old-a",new_text:"new-a"});'
+            'await tools.read({path:"b.txt"});'
+            'await tools.edit({path:"./b.txt",old_text:"old-b",new_text:"new-b"});'
+            'await tools.bash({command:"printf verified"});')
+    with fixture(tmp, [Reply("editing", code=code), Reply("interleaved-done")]) as (terminal, _, __):
+        (tmp / "a.txt").write_text("old-a\n")
+        (tmp / "b.txt").write_text("old-b\n")
+        terminal.send("interleaved edits\r")
+        terminal.wait_turn("interleaved-done")
+
+        def view():
+            return "\n".join(screen(terminal.read(), 120, 32))
+
+        shown = view()
+        first = shown.index("edit 1 file")
+        second = shown.index("edit 1 file", first + 1)
+        assert first < shown.index("a.txt", first) < shown.index("read b.txt") < second < shown.index("b.txt", second) < shown.index("printf verified"), shown
+        row = next(i for i, line in enumerate(shown.splitlines()) if "b.txt" in line and "+1" in line)
+        terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
+        wait_for(lambda: "+new-b" in view(), "second edit diff")
+        assert "+new-a" not in view(), view()
+
+
+def test_interleaved_same_file_fallback(tmp):
+    code = ('await tools.edit({path:"a.txt",old_text:"old",new_text:"middle"});'
+            'await tools.read({path:"a.txt"});'
+            'await tools.edit({path:"a.txt",old_text:"middle",new_text:"new"});'
+            'await tools.bash({command:"printf verified"});')
+    with fixture(tmp, [Reply("editing", code=code), Reply("fallback-done")]) as (terminal, _, __):
+        (tmp / "a.txt").write_text("old\n")
+        terminal.send("change same file twice\r")
+        terminal.wait_turn("fallback-done")
+        shown = "\n".join(screen(terminal.read(), 120, 32))
+        assert shown.index("edit 1 file") < shown.index("a.txt") < shown.index("read a.txt") < shown.index("printf verified"), shown
+        assert shown.count("+2") >= 1, shown
+
+
 def test_caught_edit_failure_keeps_result_and_script(tmp):
     code = ('await tools.edit({path:"sample.txt",old_text:"before",new_text:"after"});'
             'try { await tools.edit({path:"sample.txt",old_text:"missing",new_text:"unused"}); }'
@@ -378,7 +416,8 @@ if __name__ == "__main__":
         for test in (test_history_ignores_incomplete_record, test_left_drag_does_not_copy, test_cross_screen_selection,
                      test_background_report_and_user_card, test_apple_terminal_uses_default_background,
                      test_apple_terminal_wide_text_survives_width_probe, test_click_and_ctrl_o_open_single_runs,
-                     test_edit_run_shows_only_diff, test_mixed_run_orders_edit_and_bash, test_caught_edit_failure_keeps_result_and_script,
+                     test_edit_run_shows_only_diff, test_mixed_run_orders_edit_and_bash, test_interleaved_edits,
+                     test_interleaved_same_file_fallback, test_caught_edit_failure_keeps_result_and_script,
                      test_reload, test_continue_restores_bash_rows, test_simple_mode):
             test(Path(directory) / test.__name__)
             print(test.__name__ + ": ok")

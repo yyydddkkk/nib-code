@@ -308,6 +308,7 @@ pub const Entry = struct {
         const heading = win.print(if (title.len > 0) title else shown, .{ .wrap = if (!simple_title and e.title_wraps) .word else .none, .commit = commit });
         var rows = if (!simple_title and e.title_wraps) @max(1, heading.row +| @intFromBool(heading.col > 0)) else 1;
         if (!commit) e.title_rows = rows;
+        if (e.open or e.changes.files.len > 0) rows = run_details.drawFiles(e, win, commit, rows);
         if (simple_title and e.run != .running) return rows;
         if (simple_title) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
         if (!e.open and e.changes.files.len == 0 and e.changes.summary.len > 0) {

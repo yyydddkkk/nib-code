@@ -50,7 +50,6 @@ pub const State = struct {
             if (rows.contains(row)) return .{ .action = action, .rows = rows };
         }
         for (files, 0..) |*f, i| {
-            if (row < f.heading_rows.first) break;
             if (f.heading_rows.contains(row)) return .{ .action = .{ .file = i }, .rows = f.heading_rows };
         }
         return null;
@@ -221,17 +220,14 @@ const Columns = struct {
 pub fn ordered(e: anytype) bool {
     const summary = e.tool_summary orelse return false;
     if (summary.omitted != 0 or summary.operations.len == 0 or e.run != .ok or e.hasWarning()) return false;
-    var edit_seen = false;
+    var edit_groups: usize = 0;
     var in_edit = false;
     var bash_seen = false;
     var read_seen = false;
     var search_seen = false;
     for (summary.operations) |op| {
         const edit = isEdit(op.name);
-        if (edit and !in_edit) {
-            if (edit_seen) return false;
-            edit_seen = true;
-        }
+        if (edit and !in_edit) edit_groups += 1;
         in_edit = edit;
         if (op.failed) return false;
         if (edit) continue;
@@ -244,25 +240,52 @@ pub fn ordered(e: anytype) bool {
             search_seen = true;
         } else return false;
     }
-    return (bash_seen or (edit_seen and (read_seen or search_seen)) or (read_seen and search_seen)) and (!edit_seen or e.changes.files.len > 0);
+    if (edit_groups > 1) {
+        for (summary.operations) |op| if (isEdit(op.name) and op.detail == null) return false;
+        for (e.changes.files) |f| if (editGroup(summary.operations, f.header[0..f.path_len]) == null) return false;
+    }
+    return (bash_seen or (edit_groups > 0 and (read_seen or search_seen)) or (read_seen and search_seen)) and (edit_groups == 0 or e.changes.files.len > 0);
 }
 
 fn isEdit(name: []const u8) bool {
     return std.mem.eql(u8, name, "edit") or std.mem.eql(u8, name, "write");
 }
 
+// A Run's recorded diff is cumulative per file, so it belongs to a group only if all its edits are in that group.
+fn editGroup(ops: []const @import("../../session/tool_summary.zig").Operation, path: []const u8) ?usize {
+    var group: usize = 0;
+    var match: ?usize = null;
+    for (ops, 0..) |op, i| {
+        if (!isEdit(op.name)) continue;
+        if (i == 0 or !isEdit(ops[i - 1].name)) group = i;
+        if (!std.mem.eql(u8, op.detail orelse continue, path)) continue;
+        if (match != null and match.? != group) return null;
+        match = group;
+    }
+    return match;
+}
+
 pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
     var p: Painter = .{ .win = win, .commit = commit };
     const ops = e.tool_summary.?.operations;
     if (!commit) e.details.layout = .{ .columns = Columns.measure(win, e.changes.files) };
+    var groups: usize = 0;
+    for (ops, 0..) |op, index| if (isEdit(op.name) and (index == 0 or !isEdit(ops[index - 1].name))) {
+        groups += 1;
+    };
     var i: usize = 0;
     while (i < ops.len) {
         const op = ops[i];
         const state = &e.operation_states.items[i];
         if (isEdit(op.name)) {
-            const title = std.fmt.bufPrint(&state.label, "edit {d} file{s}", .{ e.changes.files.len, if (e.changes.files.len == 1) "" else "s" }) catch unreachable;
+            var count: usize = 0;
+            for (e.changes.files) |f| if (groups == 1 or editGroup(ops, f.header[0..f.path_len]) == i) {
+                count += 1;
+            };
+            const title = std.fmt.bufPrint(&state.label, "edit {d} file{s}", .{ count, if (count == 1) "" else "s" }) catch unreachable;
             p.line(2, &.{.{ .text = title, .style = @import("label.zig").object }}, null);
             for (e.changes.files) |*f| {
+                if (groups > 1 and editGroup(ops, f.header[0..f.path_len]) != i) continue;
                 p.file(f, f.expanded(), e.details.layout.columns);
                 if (f.expanded()) p.diff(f.diff, e.code_bg);
             }
@@ -323,18 +346,20 @@ pub fn drawOrdered(e: anytype, win: vaxis.Window, commit: bool) u16 {
     return p.row;
 }
 
+pub fn drawFiles(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
+    var p: Painter = .{ .win = win, .commit = commit, .row = prefix_rows };
+    if (!commit) e.details.layout = .{ .columns = Columns.measure(win, e.changes.files) };
+    for (e.changes.files) |*f| {
+        p.file(f, f.expanded(), e.details.layout.columns);
+        if (f.expanded()) p.diff(f.diff, e.code_bg);
+    }
+    return p.row;
+}
+
 pub fn draw(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
     var p: Painter = .{ .win = win, .commit = commit, .row = prefix_rows };
     const s = &e.details;
     const layout = &s.layout;
-    if (!commit) layout.* = .{ .columns = Columns.measure(win, e.changes.files) };
-    if (e.changes.files.len > 0) {
-        for (e.changes.files) |*f| {
-            const expanded = f.expanded();
-            p.file(f, expanded, layout.columns);
-            if (expanded) p.diff(f.diff, e.code_bg);
-        }
-    }
     if (e.changesOnly()) return p.row;
     const expanded = s.expanded(e);
     p.heading("Details", expanded, &layout.details, 4);

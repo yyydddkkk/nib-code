@@ -145,7 +145,7 @@ pub const Summary = struct {
         }
         for (calls) |call| {
             if (!call.dispatched or call.run_index != run_index) continue;
-            const op: Operation = .{ .name = call.name, .detail = call.command orelse call.path, .id = call.id, .output = call.bash_output, .truncated = call.bash_output_truncated, .timed_out = call.bash_timed_out, .query = call.search_query, .exit_code = call.bash_exit, .duration_ms = call.end_ms -| call.start_ms, .failed = !call.ok };
+            const op: Operation = .{ .name = call.name, .detail = call.command orelse call.edit_path orelse call.path, .id = call.id, .output = call.bash_output, .truncated = call.bash_output_truncated, .timed_out = call.bash_timed_out, .query = call.search_query, .exit_code = call.bash_exit, .duration_ms = call.end_ms -| call.start_ms, .failed = !call.ok };
             const copy = try op.clone(gpa);
             errdefer copy.deinit(gpa);
             try ops.append(gpa, copy);
