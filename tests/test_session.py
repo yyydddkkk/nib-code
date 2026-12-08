@@ -39,6 +39,7 @@ def replay(path):
             message.pop("step_calls_omitted", None)
             message.pop("run_ok", None)
             message.pop("bash_replacements", None)
+            message.pop("bash_tasks", None)
             if message["role"] == "tool":
                 message.pop("background_id", None)
             if "reasoning" in message:
