@@ -73,7 +73,8 @@ fn mainFull(init: std.process.Init) void {
     const json = args.len > 1 and std.mem.eql(u8, args[1], "ask") and for (args[2..]) |arg| {
         if (std.mem.eql(u8, arg, "--json")) break true;
     } else false;
-    run(init, args, &out.interface, json, &detail, &failure) catch |err| {
+    var reload: ?[]const []const u8 = null;
+    run(init, args, &out.interface, json, &detail, &failure, &reload) catch |err| {
         if (json) {
             failure.message = detail orelse switch (err) {
                 error.MissingPrompt, error.InvalidArguments => @errorName(err),
@@ -83,9 +84,14 @@ fn mainFull(init: std.process.Init) void {
         } else std.debug.print("nib: {s}\n", .{detail orelse errorMessage(err)});
         std.process.exit(1);
     };
+    if (reload) |argv| {
+        const err = std.process.replace(init.io, .{ .argv = argv });
+        std.debug.print("nib: reload failed: {s} · resume with nib --resume {s}\n", .{ @errorName(err), argv[2] });
+        std.process.exit(1);
+    }
 }
 
-fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer, json: bool, detail: *?[]u8, failure: *JsonEvent.Failure) !void {
+fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer, json: bool, detail: *?[]u8, failure: *JsonEvent.Failure, reload: *?[]const []const u8) !void {
     const gpa = init.gpa;
     const tool_process = @import("tools/process.zig");
     if (args.len > 1 and std.mem.eql(u8, args[1], tool_process.helper_command)) {
@@ -332,7 +338,13 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         return;
     }
 
-    try tui.run(init, &session);
+    // Capture the on-disk path before the binary can be replaced by a build or update.
+    const a = init.arena.allocator();
+    const reload_path = if (windows) "" else try std.process.executablePathAlloc(init.io, a);
+    if (try tui.run(init, &session)) {
+        const id = try a.dupe(u8, session.id);
+        reload.* = try a.dupe([]const u8, if (effort) |value| &.{ reload_path, "--resume", id, "--effort", value } else &.{ reload_path, "--resume", id });
+    }
 }
 
 const help =

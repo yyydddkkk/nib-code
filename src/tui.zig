@@ -134,7 +134,7 @@ pub const Event = union(enum) {
 };
 
 /// `session` may already hold history (a resumed Session); it is shown first.
-pub fn run(init: std.process.Init, session: *Session) !void {
+pub fn run(init: std.process.Init, session: *Session) !bool {
     session.tools.recovery.enabled = true;
     const io = init.io;
     const gpa = init.gpa;
@@ -220,7 +220,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         const old_link = app.link;
         const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active;
         if (!buffering_paste and !motion and event.flushesVisible()) app.transcript.flushVisible();
-        if (!try app.handle(event)) break;
+        if (!try app.handle(event) or app.reload) break;
         if (buffering_paste) continue;
         if (motion and old_hover == app.hovered and old_hover_row == app.hovered_row and std.meta.eql(old_link, app.link)) continue;
         const refresh = event.refresh();
@@ -233,6 +233,7 @@ pub fn run(init: std.process.Init, session: *Session) !void {
         }
         ticker.busy.store(frames.pending or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
     }
+    return app.reload;
 }
 
 fn pathsReady(ctx: *anyopaque) void {
@@ -280,6 +281,7 @@ pub const App = struct {
     notice_buf: [256]u8 = undefined,
     /// Set by the first ctrl+c; any other key or click disarms it, a second ctrl+c quits.
     quit_armed: bool = false,
+    reload: bool = false,
     /// Set while a /reflect Turn runs: its focus, owned.
     reflecting: ?[]u8 = null,
     issues: ?*reflect.Issues = null,
