@@ -3,6 +3,7 @@ import functools
 import hashlib
 import http.server
 import io
+import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +13,8 @@ import tarfile
 import tempfile
 import threading
 import unittest
+
+from mock_providers import Mock
 
 BINARY = Path(__file__).resolve().parents[1] / 'zig-out/bin/nib'
 
@@ -49,6 +52,52 @@ class Update(unittest.TestCase):
         self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
         self.assertEqual(subprocess.check_output([self.target], text=True), 'nib 9.9.9\n')
         self.assertEqual(list(self.target.parent.glob('.nib-*')), [])
+
+    @unittest.skipUnless(platform.system() == 'Linux', 'Linux running executable reference')
+    def test_running_session_survives_update(self):
+        arrived = threading.Event()
+        updated = threading.Event()
+
+        class GatedMock(Mock):
+            def serve(self, handler, body):
+                if not arrived.is_set():
+                    arrived.set()
+                    assert updated.wait(20), 'update did not finish'
+                super().serve(handler, body)
+
+        code = ('const shell = await tools.bash({command:"printf old-shell"}); '
+                'console.log(shell); if (shell.exit_code !== 0 || shell.output !== "old-shell") throw Error("bash failed"); '
+                'const child = await tools.agent({prompt:"child"}); '
+                'console.log(child); if (!child.ok || child.text !== "child answer") throw Error("agent failed");')
+        mock = GatedMock('chat_completions', code=code)
+        self.addCleanup(mock.close)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('NIB_', 'CODEX_'))}
+        env.update(HOME=str(self.root), NIB_HOME=str(self.root / 'home'),
+                   NIB_PROVIDER='chat_completions', NIB_BASE_URL=mock.url,
+                   NIB_API_KEY=mock.key, NIB_SANDBOX='workspace')
+        child = subprocess.Popen([self.target, 'ask', '--json', 'round trip'], cwd=self.root,
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(arrived.wait(15), 'old process did not send a request')
+            result = self.run_update()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(subprocess.check_output([self.target], text=True), 'nib 9.9.9\n')
+            updated.set()
+            stdout, stderr = child.communicate(timeout=30)
+            self.assertEqual(child.returncode, 0, stdout + stderr)
+            events = [json.loads(line) for line in stdout.splitlines()]
+            run = next(event['run_end'] for event in events if 'run_end' in event)
+            self.assertTrue(run['ok'], run)
+            self.assertIn('old-shell', run['output'])
+            self.assertIn('child answer', run['output'])
+            self.assertEqual(events[-1]['end']['text'], 'mock answer')
+            self.assertFalse(mock.errors, mock.errors)
+            self.assertEqual(len(mock.requests), 3)
+        finally:
+            updated.set()
+            if child.poll() is None:
+                child.kill()
+            child.communicate()
 
     def test_checksum_failure(self):
         original = self.target.read_bytes()

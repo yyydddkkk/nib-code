@@ -146,7 +146,7 @@ pub fn wrap(a: Allocator, io: std.Io, writable: []const []const u8, inner: []con
             try argv.appendSlice(a, &.{ sandbox_exec, "-p", try profile(a, writable) });
         },
         else => {
-            try argv.appendSlice(a, &.{ try std.process.executablePathAlloc(io, a), helper_command });
+            try argv.appendSlice(a, &.{ try @import("../process.zig").selfExecutable(io, a), helper_command });
             try argv.appendSlice(a, writable);
             try argv.append(a, "--");
         },

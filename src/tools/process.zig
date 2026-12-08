@@ -8,6 +8,12 @@ const Execution = @import("../sandbox/timing.zig").Execution;
 
 pub const helper_command = "__tool_exec";
 
+pub fn selfExecutable(io: std.Io, a: std.mem.Allocator) ![]const u8 {
+    // Linux resolves this at exec time to the running image, even after atomic replacement.
+    if (builtin.os.tag == .linux) return a.dupe(u8, "/proc/self/exe");
+    return std.process.executablePathAlloc(io, a);
+}
+
 pub fn helper(io: std.Io, args: []const []const u8) !noreturn {
     if (!detach_tty) return error.UnsupportedOs;
     if (args.len == 0) return error.InvalidArguments;
@@ -109,7 +115,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
     // The unit test executable cannot dispatch nib's internal commands.
     if (detach_tty and !builtin.is_test) {
         const a = launch.allocator();
-        const executable = try std.process.executablePathAlloc(io, a);
+        const executable = try selfExecutable(io, a);
         opts.argv = try std.mem.concat(a, []const u8, &.{ &.{ executable, helper_command }, opts.argv });
     }
     if (options.execution) |execution| execution.start_ms_epoch = Execution.now(io);
