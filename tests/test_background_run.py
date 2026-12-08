@@ -687,7 +687,7 @@ class BackgroundRunTests(unittest.TestCase):
                 assert_no_token(self, json.dumps(events), json.dumps(rows), json.dumps(final))
 
     def test_bash_wait_metadata_survives_truncation(self):
-        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
+        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 14000 + "\ntail\n"
         (self.cwd / "fixture.txt").write_text(raw)
         self.env["NIB_TUNE"] = "delivery=tool"
         # Keep this Run in the foreground: the result file must be written before ask exits.

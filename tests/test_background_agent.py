@@ -146,7 +146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 code = "await tools.bash(" + json.dumps({"command": command}) + ")"
             text = "worker finished"
         elif prompt == "child:long":
-            text = "head:" + "中文🙂" * 2500 + ":tail"
+            text = "head:" + "中文🙂" * 4000 + ":tail"
         else:
             self.server.gates[prompt.split(":")[1]].wait(15)
             text = "done:" + prompt
