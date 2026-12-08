@@ -252,11 +252,45 @@ pub fn files(io: std.Io, a: std.mem.Allocator, root: []const u8, options: Option
 
     var dir = try cwd.openDir(io, absolute_root, .{ .iterate = true });
     defer dir.close(io);
-    var w: Walk = .{ .io = io, .a = a, .options = options, .rules = &rules, .out = &out, .root = std.mem.trimEnd(u8, root, "/") };
+    var w: Walk = .{ .io = io, .a = a, .options = options, .rules = &rules, .out = &out, .root = std.mem.trimEnd(u8, root, "/"), .filter = Filter.init(options.filter), .same_relative_root = below.len == 0 };
     try w.visit(dir, below, absolute_root, "");
     if (sample) |s| s.files_listed = out.items.len;
     return out.items;
 }
+
+const Filter = struct {
+    pattern: ?[]const u8,
+    basename: bool = false,
+    directory_prefix: []const u8 = "",
+
+    fn init(pattern: ?[]const u8) Filter {
+        const p = pattern orelse return .{ .pattern = null };
+        if (std.mem.indexOfScalar(u8, p, '/') == null) return .{ .pattern = p, .basename = true };
+        // Brace expansion and escaped separators can change segment boundaries.
+        if (std.mem.indexOfAny(u8, p, "{\\") != null) return .{ .pattern = p };
+        const first_meta = std.mem.indexOfAny(u8, p, "*?[") orelse p.len;
+        const end = std.mem.lastIndexOfScalar(u8, p[0..first_meta], '/') orelse return .{ .pattern = p };
+        return .{ .pattern = p, .directory_prefix = p[0..end] };
+    }
+
+    fn acceptsName(f: Filter, name: []const u8) bool {
+        return !f.basename or match(f.pattern.?, name);
+    }
+
+    fn acceptsPath(f: Filter, rel: []const u8) bool {
+        return f.basename or f.pattern == null or match(f.pattern.?, rel);
+    }
+
+    fn mayDescend(f: Filter, rel: []const u8) bool {
+        const prefix = f.directory_prefix;
+        return prefix.len == 0 or std.mem.eql(u8, prefix, rel) or
+            pathAncestor(prefix, rel) or pathAncestor(rel, prefix);
+    }
+
+    fn pathAncestor(path: []const u8, ancestor: []const u8) bool {
+        return path.len > ancestor.len and path[ancestor.len] == '/' and std.mem.startsWith(u8, path, ancestor);
+    }
+};
 
 const Walk = struct {
     io: std.Io,
@@ -265,6 +299,8 @@ const Walk = struct {
     rules: *std.ArrayList(Rule),
     out: *std.ArrayList(File),
     root: []const u8,
+    filter: Filter,
+    same_relative_root: bool,
 
     /// `top_rel` locates `dir` from the walk's top (for ignore rules); `rel` from `root` (for output).
     fn visit(w: *Walk, dir: std.Io.Dir, top_rel: []const u8, absolute: []const u8, rel: []const u8) !void {
@@ -281,6 +317,7 @@ const Walk = struct {
             };
             if (entry.kind != .file and entry.kind != .directory) continue;
             if (entry.kind == .directory and std.mem.eql(u8, entry.name, ".git")) continue;
+            if (entry.kind == .file and !w.filter.acceptsName(entry.name)) continue;
             try names.append(w.a, .{ .name = try w.a.dupe(u8, entry.name), .kind = entry.kind, .inode = entry.inode });
         }
         std.mem.sortUnstable(std.Io.Dir.Entry, names.items, {}, struct {
@@ -292,11 +329,14 @@ const Walk = struct {
         for (names.items) |entry| {
             if (w.out.items.len > w.options.max) return;
             const is_dir = entry.kind == .directory;
-            const entry_top = if (top_rel.len == 0) entry.name else try std.fs.path.join(w.a, &.{ top_rel, entry.name });
+            const entry_rel = if (rel.len == 0) entry.name else try std.fs.path.join(w.a, &.{ rel, entry.name });
+            if (is_dir) {
+                if (!w.options.dirs and !w.filter.mayDescend(entry_rel)) continue;
+            } else if (!w.filter.acceptsPath(entry_rel)) continue;
+            const entry_top = if (w.same_relative_root) entry_rel else if (top_rel.len == 0) entry.name else try std.fs.path.join(w.a, &.{ top_rel, entry.name });
             if (ignored(w.rules.items, entry_top, is_dir)) continue;
             const entry_abs = try std.fs.path.join(w.a, &.{ absolute, entry.name });
             if (denied(w.options.deny, entry_abs)) continue;
-            const entry_rel = if (rel.len == 0) entry.name else try std.fs.path.join(w.a, &.{ rel, entry.name });
             if (is_dir) {
                 if (w.options.dirs) {
                     const path = if (std.mem.eql(u8, w.root, ".")) entry_rel else try std.fs.path.join(w.a, &.{ if (w.root.len == 0) "/" else w.root, entry_rel });
@@ -306,7 +346,6 @@ const Walk = struct {
                 defer sub.close(w.io);
                 try w.visit(sub, entry_top, entry_abs, entry_rel);
             } else {
-                if (w.options.filter) |f| if (!matchPath(f, entry_rel)) continue;
                 const path = if (std.mem.eql(u8, w.root, ".")) entry_rel else try std.fs.path.join(w.a, &.{ if (w.root.len == 0) "/" else w.root, entry_rel });
                 try w.out.append(w.a, .{ .path = path, .absolute = entry_abs });
             }
@@ -337,6 +376,45 @@ test "glob segments, globstar, classes and alternatives" {
     try testing.expect(!match("{src,scripts}/*.{py,zig}", "docs/a.py"));
     try testing.expect(match("\\*literal", "*literal"));
     try testing.expect(match("a{b", "a{b"));
+}
+
+test "filter pruning agrees with unpruned path matching" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = testing.io;
+    const d = tmp.dir;
+    try d.createDirPath(io, ".git");
+    try d.createDirPath(io, "src/deep/nested");
+    try d.createDirPath(io, "src-other/deep");
+    try d.createDirPath(io, "docs");
+    try d.writeFile(io, .{ .sub_path = ".gitignore", .data = "ignored/\n*.tmp\n" });
+    try d.writeFile(io, .{ .sub_path = "src/.gitignore", .data = "skip.zig\n" });
+    for ([_][]const u8{ "src/a.zig", "src/deep/b.zig", "src/deep/nested/c.zig", "src/skip.zig", "src/yes.tmp", "src-other/deep/d.zig", "docs/a.zig", "src/file.txt" }) |path|
+        try d.writeFile(io, .{ .sub_path = path, .data = "" });
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const absolute = try std.Io.Dir.cwd().realPathFileAlloc(io, root, a);
+    const secret = try std.fs.path.join(a, &.{ absolute, "src/deep/b.zig" });
+    for ([_]bool{ false, true }) |dirs| {
+        for ([_][]const u8{ root, try std.fs.path.join(a, &.{ root, "src" }) }) |base| {
+            const all = try files(io, a, base, .{ .dirs = dirs, .deny = &.{secret} });
+            for ([_][]const u8{ "*.zig", "a.zig", "src/**/*.zig", "src/deep/*/*.zig", "deep/**/*.zig", "src/a.zig", "src-other/**/*.zig", "src*/**", "{src,docs}/**/*.zig", "s[rs]c/**/*.zig", "src\\/a.zig", "missing/**/*.zig", "src/**", "**/*.zig" }) |pattern| {
+                var expected: std.ArrayList(File) = .empty;
+                for (all) |f| {
+                    if (f.dir or matchPath(pattern, f.path[base.len + 1 ..])) try expected.append(a, f);
+                }
+                const actual = try files(io, a, base, .{ .dirs = dirs, .deny = &.{secret}, .filter = pattern });
+                try testing.expectEqualDeep(expected.items, actual);
+                for ([_]usize{ 0, 1, 2 }) |max| {
+                    const limited = try files(io, a, base, .{ .dirs = dirs, .deny = &.{secret}, .filter = pattern, .max = max });
+                    // Directory-inclusive walks preserve their existing traversal cutoff.
+                    if (!dirs) try testing.expectEqualDeep(expected.items[0..@min(max + 1, expected.items.len)], limited);
+                }
+            }
+        }
+    }
 }
 
 test "gitignore rules: anchoring, directories, negation and nesting" {

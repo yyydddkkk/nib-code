@@ -65,7 +65,19 @@ def workloads(extended=False):
         path = f"tree-{tree}"
         common = json.dumps([file_name(tree, i) for i in range(32)])
         all_paths = json.dumps([file_name(tree, i) for i in range(count)])
+        prefix_index = count // 64 * 32
+        prefix = f"d{prefix_index // 32:03}/**/*.zig"
+        prefix_paths = json.dumps([file_name(tree, i) for i in range(prefix_index, prefix_index + 32)])
         rows.extend([
+            workload(f"glob_{tree}_prefix", "glob",
+                     json.dumps(dict(pattern=prefix, path=path, limit=count)),
+                     f"!r.truncated && JSON.stringify(r.paths)===JSON.stringify({prefix_paths})"),
+            workload(f"grep_{tree}_prefix_miss", "grep",
+                     json.dumps(dict(pattern="BENCH_MISSING_TOKEN", path=path, glob=prefix, literal=True)),
+                     "r.matches.length===0 && !r.truncated"),
+            workload(f"glob_{tree}_name_miss", "glob",
+                     json.dumps(dict(pattern="*.missing", path=path, limit=count)),
+                     "!r.truncated && r.paths.length===0"),
             workload(f"grep_{tree}_miss", "grep",
                      json.dumps(dict(pattern="BENCH_MISSING_TOKEN", literal=True, path=path, glob="*.zig")),
                      "r.matches.length===0 && !r.truncated"),

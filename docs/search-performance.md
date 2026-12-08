@@ -189,3 +189,54 @@ byte and UTF-16 input, file e2e 12/12, sandbox e2e 15/15, Python benchmark
 statistics 5/5, and ReleaseFast builds. Next: reduce directory work on limited
 queries, then avoid full line-table construction when only early matches are
 needed. Alternation-aware multi-literal filtering remains a separate experiment.
+
+## Phase 3: directory filter pruning
+
+The walker now rejects nonmatching basename-only file names before copying
+and sorting directory entries. For slash-containing patterns, a literal
+complete-directory prefix allows unrelated subtrees to be skipped. Brace
+expansion and escaped separators disable prefix pruning. For searches rooted
+at the ignore-rule top, the two relative path representations share storage.
+The final matcher, ignore rules, deny paths, symlink policy and depth-first
+name order are unchanged; directory-inclusive walks do not prune directories
+on a file filter. Explicit single-file roots retain their existing behavior.
+
+Two 100-Run-per-arm repetitions with reversed binary order, extended warm
+fixtures on ext4, CPUs 0–3. Cells are unprobed Run P50/P95/P99 (ms); calls/s.
+Raw and summary reports: `/tmp/nib-search-phase3-{before,after}-{a,b}/`.
+
+| Workload | Before A | After A | Before B | After B |
+| --- | ---: | ---: | ---: | ---: |
+| grep_small_miss | 1.090/1.431/1.586; 890.8 | 1.077/1.313/1.426; 927.1 | 1.079/1.356/1.426; 906.7 | 1.080/1.356/1.662; 893.0 |
+| glob_large_all | 2.062/2.496/2.768; 471.2 | 1.904/2.436/2.755; 513.3 | 1.986/2.432/3.016; 490.2 | 1.970/2.471/2.846; 497.9 |
+| glob_large_limited | 0.574/0.736/0.806; 1727.5 | 0.553/0.676/0.702; 1797.0 | 0.549/0.685/0.753; 1780.6 | 0.560/0.696/0.855; 1757.4 |
+| glob_many_prefix | 5.247/5.849/6.187; 187.6 | 0.593/0.735/0.812; 1684.2 | 5.154/5.803/6.101; 192.4 | 0.595/0.745/0.809; 1671.0 |
+| grep_many_prefix_miss | 4.876/5.568/5.813; 201.4 | 0.825/1.098/1.238; 1169.1 | 5.096/7.394/8.327; 182.4 | 0.827/1.066/1.159; 1174.5 |
+| glob_many_name_miss | 5.562/6.368/6.608; 178.2 | 3.178/3.606/3.993; 311.0 | 5.736/7.100/8.220; 169.8 | 3.209/3.666/4.020; 307.8 |
+| grep_many_miss | 19.468/21.427/22.659; 50.7 | 22.859/29.402/30.780; 42.8 | 19.772/21.827/25.318; 49.9 | 22.743/28.486/30.432; 42.9 |
+| grep_many_limited | 7.759/8.387/8.621; 128.3 | 7.101/9.247/9.510; 136.5 | 7.820/8.512/9.373; 126.5 | 7.052/9.183/9.532; 137.1 |
+| glob_many_all | 13.784/14.854/16.612; 71.8 | 13.464/14.672/18.842; 72.9 | 13.816/14.796/16.590; 71.6 | 13.484/14.776/16.369; 73.2 |
+
+For the 10k-file prefix query, entries visited fall from 10,316 to 348;
+traced walk median in repetition B falls from 4.059 to 0.134 ms for glob.
+The complete Run is about 8.7x faster. Root-wide limited grep still enumerates
+all candidates; prefix pruning is not a substitute for streaming enumeration.
+
+There is a repeatable regression in the mixed suite for the exhaustive 10k-file
+miss (roughly 15–17% higher Run median and higher tails). Two narrower variants
+that retained the old path allocation order, with and without early basename
+filtering, also showed the mixed-suite regression; their reports are at
+`/tmp/nib-search-phase3-v{2,3}-*/`. In an isolated miss-only ABBA measurement,
+Run medians were 18.973, 19.101, 19.028 and 19.524 ms respectively; P95s were
+19.930, 19.832, 19.787 and 22.354 ms. Thus the isolated query does not reproduce
+the regression. The cause of the mixed-workload sensitivity remains open;
+allocator history is a hypothesis, not established attribution. Keep the
+original pruning variant for its demonstrated selective-query improvements
+and retain the mixed suite as a guard for the next streaming experiment.
+Do not claim a universal search speedup.
+
+Validation: 824 unit tests passed (1 skipped), file e2e 12/12, at-file e2e,
+Python benchmark statistics 5/5, ReleaseFast build. The differential walk test
+compares filtered walks with an unfiltered ordered reference across nested
+roots, ignore rules, denied files, braces, classes, escaped separators,
+limits and directory-inclusive mode.
