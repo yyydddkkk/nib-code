@@ -2,7 +2,7 @@ const std = @import("std");
 const sandbox = @import("../sandbox.zig");
 const atomic_file = @import("../tools/atomic_file.zig");
 
-pub const max_bytes = 16 * 1024;
+pub const max_bytes = (@import("../provider.zig").Limits{}).run_output_bytes;
 pub const max_saved_bytes = 16 * 1024 * 1024;
 
 pub const Save = struct {
@@ -59,11 +59,11 @@ test "configured display budget leaves JS data intact" {
     defer t.allocator.free(text);
     @memset(text, 'x');
     const outcome: sandbox.Outcome = .{ .ok = true, .text = text, .logs = @constCast("") };
-    const small = try format(t.allocator, outcome, max_bytes);
+    const small = try format(t.allocator, outcome, 16 * 1024);
     defer t.allocator.free(small);
-    const large = try format(t.allocator, outcome, 32 * 1024);
+    const large = try format(t.allocator, outcome, max_bytes);
     defer t.allocator.free(large);
-    try t.expect(small.len <= max_bytes);
+    try t.expect(small.len <= 16 * 1024);
     try t.expect(std.mem.indexOf(u8, small, "bytes omitted") != null);
     try t.expectEqualStrings(text, large["result: ".len..]);
     try t.expectEqual(@as(usize, 24 * 1024), outcome.text.len);
@@ -525,14 +525,14 @@ test "completion masking precedes the final output budget" {
 }
 
 test "many console entries have bounded metadata and a numbered omission range" {
-    const o = try evaluate("for (let i = 0; i < 10000; i++) console.log('x');", .{});
+    const o = try evaluate("for (let i = 0; i < 20000; i++) console.log('x');", .{});
     defer o.deinit(testing.allocator);
     const out = try format(testing.allocator, o, max_bytes);
     defer testing.allocator.free(out);
     try testing.expect(out.len <= max_bytes);
     try testing.expectEqual(sandbox.max_log_entries + 1, o.log_entries.len);
-    try testing.expect(std.mem.indexOf(u8, out, "[entries 33-9968 of 10000 (console)]") != null);
-    try testing.expect(std.mem.endsWith(u8, out, "[entry 10000 of 10000 (console)]\nx\n"));
+    try testing.expect(std.mem.indexOf(u8, out, "[entries 33-19968 of 20000 (console)]") != null);
+    try testing.expect(std.mem.endsWith(u8, out, "[entry 20000 of 20000 (console)]\nx\n"));
 }
 
 test "small outputs remain unchanged even with more than 64 console calls" {
@@ -755,7 +755,7 @@ test "Step budget metadata leaves unlimited output unchanged and appends after t
     try t.expectEqualStrings("output", try stepLimitOutput(a, "output", 4));
     try t.expectEqualStrings("output\n[3 Steps left in this Turn]", try stepLimitOutput(a, "output", 3));
     try t.expectEqualStrings("output\n[0 Steps left in this Turn]", try stepLimitOutput(a, "output", 0));
-    const full = try a.alloc(u8, 16 * 1024);
+    const full = try a.alloc(u8, max_bytes);
     @memset(full, 'x');
     const output = try stepLimitOutput(a, full, 2);
     try t.expectEqualStrings(full, output[0..full.len]);
@@ -808,7 +808,7 @@ test "omittedLines counts real and escaped newlines" {
 test "marker names omitted lines of a logged read object" {
     const o = try evaluate("let t = ''; for (let i = 1; i <= 3000; i++) t += 'line ' + i + '\\n'; console.log({ text: t, next_offset: 3001 });", .{});
     defer o.deinit(testing.allocator);
-    const out = try format(testing.allocator, o, max_bytes);
+    const out = try format(testing.allocator, o, 16 * 1024);
     defer testing.allocator.free(out);
     try testing.expect(out.len <= max_bytes);
     const at = std.mem.indexOf(u8, out, "lines ").?;
@@ -823,7 +823,7 @@ test "marker names omitted lines of a logged read object" {
 }
 
 test "marker names omitted lines of raw text and ignores escaped backslash before n" {
-    const raw = try evaluate("let t = ''; for (let i = 1; i <= 3000; i++) t += 'line ' + i + '\\n'; console.log(t);", .{});
+    const raw = try evaluate("let t = ''; for (let i = 1; i <= 4000; i++) t += 'line ' + i + '\\n'; console.log(t);", .{});
     defer raw.deinit(testing.allocator);
     const out = try format(testing.allocator, raw, max_bytes);
     defer testing.allocator.free(out);
@@ -851,7 +851,7 @@ test "marker omits lines when capture lost bytes or the region has no newline" {
 }
 
 test "line ranges apply to results and background messages within budget" {
-    const o = try evaluate("let t = ''; for (let i = 1; i <= 3000; i++) t += 'row ' + i + '\\n'; t", .{});
+    const o = try evaluate("let t = ''; for (let i = 1; i <= 4000; i++) t += 'row number ' + i + '\\n'; t", .{});
     defer o.deinit(testing.allocator);
     const out = try format(testing.allocator, o, max_bytes);
     defer testing.allocator.free(out);
@@ -859,7 +859,7 @@ test "line ranges apply to results and background messages within budget" {
     try expectMarker(out, " · lines ");
     var json: std.Io.Writer.Allocating = .init(testing.allocator);
     defer json.deinit();
-    for (0..4000) |i| try json.writer.print("row {d}\n", .{i});
+    for (0..5000) |i| try json.writer.print("row {d}\n", .{i});
     const message = try formatMessage(testing.allocator, "[background bash b1 finished]\n", json.written(), max_bytes);
     defer testing.allocator.free(message);
     try testing.expect(message.len <= max_bytes);
@@ -952,7 +952,7 @@ test "formatMessageSaved writes raw full background output only when truncated" 
     try testing.expect(std.mem.indexOf(u8, short_msg, "[full output:") == null);
     try testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(testing.io, dir, .{}));
 
-    const long_body = try testing.allocator.alloc(u8, 24 * 1024);
+    const long_body = try testing.allocator.alloc(u8, 40 * 1024);
     defer testing.allocator.free(long_body);
     @memset(long_body, 'a');
     @memcpy(long_body[12000..12006], "NEEDLE");

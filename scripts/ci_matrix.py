@@ -6,13 +6,11 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SECONDS = 10
 LINUX_SHARDS = 6
-# One merged macOS build/test job plus these shards must stay within the
-# five-concurrent-macOS-job limit of standard GitHub-hosted runners.
-MACOS_SHARDS = 3
+MACOS_GROUPS = 3
 # These tests use Linux process fixtures or Linux-calibrated PTY latency limits.
 LINUX_ONLY = frozenset({
     'session', 'agent', 'agent_reuse', 'agent_fork', 'background_agent',
-    'background_bash', 'background_run', 'limits', 'tui_stream',
+    'background_bash', 'background_run', 'limits', 'tui_stream', 'lite',
 })
 
 
@@ -49,7 +47,7 @@ def matrices(tests, seconds):
     portable = [test for test in tests if Path(test).stem.removeprefix('test_') not in LINUX_ONLY]
     return {
         'linux': shards(tests, seconds, LINUX_SHARDS),
-        'macos': shards(portable, seconds, MACOS_SHARDS),
+        'macos': shards(portable, seconds, MACOS_GROUPS),
     }
 
 

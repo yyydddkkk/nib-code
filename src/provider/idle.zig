@@ -184,7 +184,8 @@ test "idle deadline covers the first read and joins timed-out operations" {
     const t = std.testing;
     var pair = try TestPair.init();
     defer pair.deinit();
-    var model: timing.Model = .init(t.io, .now(t.io, .awake));
+    var model: timing.Model = .init(t.allocator, t.io, .now(t.io, .awake));
+    defer model.deinit();
     var m: Monitor = .init(t.io, 1, &model);
     m.duration.raw = .fromMilliseconds(30);
     var buffer: [64]u8 = undefined;
@@ -216,7 +217,8 @@ test "partial lines and heartbeats reset the byte deadline before SSE parsing" {
     };
     var pair = try TestPair.init();
     defer pair.deinit();
-    var model: timing.Model = .init(t.io, .now(t.io, .awake));
+    var model: timing.Model = .init(t.allocator, t.io, .now(t.io, .awake));
+    defer model.deinit();
     var m: Monitor = .init(t.io, 1, &model);
     m.duration.raw = .fromMilliseconds(1000);
     var sender = try t.io.concurrent(Sender.send, .{pair.sender});

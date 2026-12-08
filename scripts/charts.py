@@ -105,23 +105,73 @@ def versus(comparison, blue, foreground, muted, gray):
     return svg
 
 
+def linux_memory(idle, working, blue, foreground, muted, gray):
+    labels = (("release", "0.32.4 release", gray), ("fast", "Development Fast", blue),
+              ("mixed", "Development mixed", "#26977d" if blue == PALETTES["light"][0] else "#53c6ab"))
+
+    def idle_value(label, scenario, field):
+        return idle["binaries"][label]["scenarios"][scenario]["summary"][field]["median"] / 1024
+
+    def work_value(label, scenario, phase, field):
+        return working["binaries"][label]["scenarios"][scenario]["summary"][phase]["agent"][field]["median"] / 1024
+
+    rows = [
+        ("Binary size", lambda label: idle["binaries"][label]["bytes"] / 1048576),
+        ("Idle TUI RSS", lambda label: idle_value(label, "tui-140x40", "Rss")),
+        ("10 idle TUIs · PSS", lambda label: idle_value(label, "tui-140x40-x10", "Pss")),
+        ("After 3 Turns · PSS", lambda label: work_value(label, "short", "post_turn_kib", "Pss")),
+        ("Working peak RSS", lambda label: work_value(label, "short", "sampled_peak_kib", "Rss")),
+        ("Wide history · PSS", lambda label: work_value(label, "wide", "post_turn_kib", "Pss")),
+    ]
+    svg = chart(526)
+    svg.set("role", "img")
+    ET.SubElement(svg, "title").text = "Linux memory: release, development Fast and mixed builds"
+    ET.SubElement(svg, "desc").text = "Six measurements in MiB, with bars starting at zero on the same scale. Lower is better."
+    text(svg, 24, 25, "Full-agent memory · Linux x86-64", foreground, True)
+    for index, (_, label, color) in enumerate(labels):
+        x = 24 + index * 226
+        ET.SubElement(svg, "rect", {"x": str(x), "y": "42", "width": "13", "height": "13", "rx": "2", "fill": color})
+        text(svg, x + 20, 53, label, foreground)
+    start, span, maximum = 178, 610, 15
+    for tick in range(0, maximum + 1, 5):
+        x = start + span * tick / maximum
+        ET.SubElement(svg, "line", {"x1": str(x), "x2": str(x), "y1": "78", "y2": "467", "stroke": gray, "stroke-opacity": "0.5"})
+        text(svg, x, 72, str(tick), muted, anchor="middle")
+    text(svg, WIDTH - 24, 72, "MiB", muted, anchor="end")
+    for i, (name, value) in enumerate(rows):
+        y = 86 + i * 65
+        text(svg, start - 12, y + 23, name, foreground, anchor="end")
+        for j, (label, _, color) in enumerate(labels):
+            v = value(label)
+            width = v / maximum * span
+            top = y + j * 17
+            ET.SubElement(svg, "rect", {"x": str(start), "y": str(top), "width": f"{width:.3f}", "height": "12", "rx": "2", "fill": color})
+            text(svg, start + width + 7, top + 11, f"{v:.2f}", foreground, j != 0)
+    text(svg, 24, 491, "5 idle / 7 working trials, medians. Peak RSS sampled; PSS apportions shared pages.", muted)
+    text(svg, 24, 512, "Development builds at 68f0c1b · mixed trades some CPU/rendering speed for memory.", muted)
+    return svg
+
+
 def main():
     data = json.loads((ROOT / "docs/benchmarks/data.json").read_text())
+    idle = json.loads((ROOT / "docs/benchmarks/linux-memory-idle.json").read_text())
+    working = json.loads((ROOT / "docs/benchmarks/linux-memory-working.json").read_text())
     output = ROOT / "docs/assets"
     output.mkdir(parents=True, exist_ok=True)
-    nib_ten_rss_mb = round(data["current_nib"]["ten_rss_kib"] * 1024 / 1_000_000, 1)
+    nib_ten_rss_mb = round(idle["binaries"]["fast"]["scenarios"]["tui-140x40-x10"]["summary"]["Rss"]["median"] * 1024 / 1_000_000, 1)
     memory = [
-        dict(row, ten_rss_mb=nib_ten_rss_mb) if row["name"] == "nib" else row
+        dict(row, short="nib (dev Fast)", ten_rss_mb=nib_ten_rss_mb) if row["name"] == "nib" else row
         for row in data["footprint"]
     ]
     prompt = [
-        dict(row, short="nib (shared)", prompt_tokens=data["current_nib"]["shared_prompt_tokens"])
+        dict(row, short="nib (shared)", prompt_tokens=data["nib_prompt"]["shared_prompt_tokens"])
         if row["name"] == "nib" else row
         for row in data["footprint"]
     ]
     for theme, palette in PALETTES.items():
         charts = {
             "memory": bars(memory, "ten_rss_mb", "MB", *palette),
+            "linux-memory": linux_memory(idle, working, *palette),
             "prompt": bars(prompt, "prompt_tokens", "tokens", *palette),
             "cost": costs(data["comparison"]["task_cost_usd"], *palette),
             "versus": versus(data["comparison"], *palette),

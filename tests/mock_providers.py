@@ -6,7 +6,7 @@ import threading
 
 
 class Mock:
-    def __init__(self, protocol, custom_run=False, key="fake-provider-key", code=None, models=None, codex=False, codex_usage=None):
+    def __init__(self, protocol, custom_run=False, key="fake-provider-key", code=None, models=None, codex=False, codex_usage=None, *, tls=None):
         self.protocol, self.custom_run, self.key, self.code, self.codex = protocol, custom_run, key, code, codex
         self.searches = []
         self.models = models
@@ -48,7 +48,10 @@ class Mock:
                     self.send_error(500)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        if tls is not None:
+            self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
+        scheme = "https" if tls is not None else "http"
+        self.url = f"{scheme}://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 

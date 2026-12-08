@@ -319,7 +319,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.child_gate.wait(15)
             text = "child complete"
         elif prompt == "child:redaction":
-            text = "agent head: " + SYNTHETIC_TOKEN + " " + "a" * 20000 + " agent tail"
+            text = "agent head: " + SYNTHETIC_TOKEN + " " + "a" * 40000 + " agent tail"
         elif prompt == "child:bash":
             if step == 0:
                 code, text = "await " + bash("echo child-bash-done"), "child started"
@@ -982,7 +982,7 @@ class BackgroundBashTests:
         mock = self.mock("long")
         events = self.finish(self.start())
         message = self.completion(mock.observed()[-1]["messages"])
-        self.assertLessEqual(len(content(message).encode()), 16 * 1024)
+        self.assertLessEqual(len(content(message).encode()), 32 * 1024)
         self.assertIn("bytes omitted]", content(message))
         self.assertIn("head:", content(message))
         self.assertIn(":tail", content(message))
@@ -997,7 +997,7 @@ class BackgroundBashTests:
         self.assertIn("head: [REDACTED]", content(message))
         assert_no_token(self, saved_text, json.dumps(events), json.dumps(self.log(events)), json.dumps(mock.requests))
         self.assertIn(":tail", saved_text)
-        self.assertGreater(len(saved_text.encode("utf-8")), 16 * 1024)
+        self.assertGreater(len(saved_text.encode("utf-8")), 32 * 1024)
 
     def test_each_completion_leads_with_its_process_status(self):
         (self.cwd / "long.txt").write_text("log line\n" * 4000)
@@ -1011,7 +1011,7 @@ class BackgroundBashTests:
             heading, body = text.split("\n", 1)
             self.assertRegex(heading, rf"^\[background bash {id} finished · {status} · \d+ ms\]$")
             self.assertIn(marker, body)
-            self.assertLessEqual(len(text.encode()), 16 * 1024)
+            self.assertLessEqual(len(text.encode()), 32 * 1024)
             if id == "b1":
                 self.assertIn("bytes omitted", body)
                 self.assertIn("success-tail", body)

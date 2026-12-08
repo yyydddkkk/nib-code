@@ -143,7 +143,7 @@ Machine events: [ask-json.md](ask-json.md).
 
 Automatic transitions sync `background:{id:"rN",kind:"run",state:"started"}`; current complete-Step run_results records `background_id`, omits undetermined ok, tool content notification, `tool_bytes`:0/empty summary. Never sample moving timings. Ignore unfinished Run effort declarations. Step `run_ms` records foreground wait/output_bytes notification; ordinary completed Runs retain meanings.
 
-Run deliveries include `event.completion:{step,run_index,ok,output,source_reference,run_ms,tool_bytes,calls,calls_omitted,changes}`. The Step and Run index identify the original Run (Session-global 1-based Step, 0-based Run index). `output` uses normal final formatting; `source_reference` distinguishes rerunnable script failures from timeouts and cancellations. `run_ms` is full original wall duration, calls are original-Run-relative, and changes belong to the original Run. Inserted user messages retain their local `background_run` metadata for the transcript, and ask events still carry the completion for parent change aggregation. Neither adds a Step. r ids continue lifecycles/task_ids.run maxima, never reused.
+Run deliveries include `event.completion:{step,run_index,ok,output,source_reference,run_ms,tool_bytes,calls,calls_omitted,changes}`. The Step and Run index identify the original Run (Session-global 1-based Step, 0-based Run index). `output` uses normal final formatting; `source_reference` records whether a script failure includes a source reference in its output. Successful Runs are identified by `ok:true` and do not append that reference. `run_ms` is full original wall duration, calls are original-Run-relative, and changes belong to the original Run. Inserted user messages retain their local `background_run` metadata for the transcript, and ask events still carry the completion for parent change aggregation. Neither adds a Step. r ids continue lifecycles/task_ids.run maxima, never reused.
 
 Optional `run_results[].completion_summary` and `event.completion.completion_summary` preserve the rendered prefix for replay of the original Run. The prefix is already included in the displayed `output`.
 
@@ -200,8 +200,9 @@ Custom headers combine `provider:"custom"` and `custom_provider`; resume selects
 
 Local `source` records carry `{step, run, code, base?, arguments, failed}` for Run
 source resolution. They do not replace history or contribute Steps. A start record
-has `failed:false`; only a completed script failure becomes eligible, and its Run
-must also appear in committed history. Terminal records preserve full executed
+has `failed:false`; this alone does not establish success. Rerun eligibility requires a
+matching committed result with `run_ok`/`run_results[].ok` or background completion
+`ok` set to true, or an explicit script-failure source reference. Terminal records preserve full executed
 source, including resolved `rerun` edits, without rewriting the original tool call.
 Tool messages for `rerun` may carry local `executed_source` for the Script view;
 provider encoders omit it.

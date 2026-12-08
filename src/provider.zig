@@ -85,7 +85,7 @@ pub const Limits = struct {
     stream_content_timeout_s: usize = 120,
     request_timeout_s: usize = 300,
     run_background_after_ms: usize = 10000,
-    run_output_bytes: usize = 16 * 1024,
+    run_output_bytes: usize = 32 * 1024,
 };
 
 pub const Sandbox = struct {
@@ -331,6 +331,8 @@ pub const Sink = struct {
     replay_safe: bool = false,
     timing: ?*model_timing.Model = null,
     codex_state: ?*CodexState = null,
+    /// Reasoning bytes in the request outlive this continuation state.
+    stable_reasoning: bool = false,
     ctx: *anyopaque,
     onDelta: *const fn (ctx: *anyopaque, kind: Kind, text: []const u8) anyerror!void,
     monitor: ?*idle.Monitor = null,

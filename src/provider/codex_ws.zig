@@ -20,7 +20,7 @@ pub const State = struct {
     scope: ?[32]u8 = null,
     previous_id: ?[]u8 = null,
     properties: ?[]u8 = null,
-    baseline: ?[]u8 = null,
+    baseline: ?Baseline = null,
     degraded: ?[]const u8 = null,
     degraded_at: ?i64 = null,
     reset_reason: []const u8 = "first_request",
@@ -36,7 +36,7 @@ pub const State = struct {
     pub fn clearPrevious(s: *State, gpa: std.mem.Allocator) void {
         if (s.previous_id) |v| gpa.free(v);
         if (s.properties) |v| gpa.free(v);
-        if (s.baseline) |v| gpa.free(v);
+        if (s.baseline) |v| v.deinit(gpa);
         s.previous_id = null;
         s.properties = null;
         s.baseline = null;
@@ -48,90 +48,200 @@ pub const State = struct {
         s.last = .{ .fallback_reason = reason };
     }
 
-    pub fn payload(s: *State, a: std.mem.Allocator, body: []const u8, force_full: bool) ![]const u8 {
-        var request = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
-        const input = request.object.fetchOrderedRemove("input").?.value;
-        const properties = try std.json.Stringify.valueAlloc(a, request, .{});
-        var start: usize = 0;
-        var incremental = false;
+    pub fn payload(s: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, request: Request, force_full: bool) !FrameParts {
+        var input = request.input[1 .. request.input.len - 1];
+        var previous_id: ?[]const u8 = null;
         var reason: ?[]const u8 = if (force_full) "previous_response_not_found" else s.reset_reason;
         var mismatch: ?usize = null;
-        if (!force_full and s.socket != null and s.previous_id != null and s.properties != null and s.baseline != null and std.mem.eql(u8, properties, s.properties.?)) {
-            const baseline = try std.json.parseFromSliceLeaky(std.json.Value, a, s.baseline.?, .{});
-            mismatch = mismatchIndex(input.array.items, baseline.array.items);
-            if (mismatch == null) {
-                start = baseline.array.items.len;
-                incremental = true;
-                reason = null;
-                try request.object.put(a, "previous_response_id", .{ .string = s.previous_id.? });
-            } else reason = "input_prefix_mismatch";
+        var count: ?usize = null;
+        if (!force_full and s.socket != null and s.previous_id != null and s.properties != null and s.baseline != null and std.mem.eql(u8, request.properties, s.properties.?)) {
+            switch (try matchPrefix(gpa, request.input, s.baseline.?)) {
+                .matched => |tail| {
+                    input = tail.bytes;
+                    count = tail.count;
+                    previous_id = s.previous_id;
+                    reason = null;
+                },
+                .mismatch => |index| {
+                    mismatch = index;
+                    reason = "input_prefix_mismatch";
+                },
+            }
         } else if (!force_full and s.previous_id != null) {
             reason = if (s.socket == null) "reconnect" else "properties_changed";
             if (s.properties) |old| {
                 const previous = try std.json.parseFromSliceLeaky(std.json.Value, a, old, .{});
+                const current = try std.json.parseFromSliceLeaky(std.json.Value, a, request.properties, .{});
                 const old_reasoning = previous.object.get("reasoning");
-                const new_reasoning = request.object.get("reasoning");
+                const new_reasoning = current.object.get("reasoning");
                 if ((old_reasoning == null) != (new_reasoning == null) or
                     (old_reasoning != null and !equal(old_reasoning.?, new_reasoning.?))) reason = "effort_changed";
             }
         }
-        var delta: std.array_list.Managed(std.json.Value) = .init(a);
-        try delta.appendSlice(input.array.items[start..]);
-        const value: std.json.Value = .{ .array = delta };
+        const input_items = count orelse try countInput(a, request.input);
+        const turn_state = if (s.socket) |socket| socket.turn_state else null;
+        const frame = try makeFrame(a, request.properties, input, previous_id, turn_state);
         s.last = .{
             .transport = .websocket,
-            .incremental = incremental,
-            .input_items = delta.items.len,
-            .input_bytes = (try std.json.Stringify.valueAlloc(a, value, .{})).len,
+            .incremental = previous_id != null,
+            .input_items = input_items,
+            .input_bytes = input.len + 2,
             .fallback_reason = s.last.fallback_reason,
             .fallback_at = s.last.fallback_at,
             .fallback_detail = s.last.fallback_detail,
             .full_reason = reason,
             .mismatch_index = mismatch,
         };
-        try request.object.put(a, "input", value);
-        try request.object.put(a, "type", .{ .string = "response.create" });
-        if (s.socket) |socket| if (socket.turn_state) |turn_state| {
-            var object: std.json.ObjectMap = .empty;
-            try object.put(a, "x-codex-turn-state", .{ .string = turn_state });
-            try request.object.put(a, "client_metadata", .{ .object = object });
-        };
-        return std.json.Stringify.valueAlloc(a, request, .{});
+        return frame;
     }
 
-    pub fn remember(s: *State, gpa: std.mem.Allocator, body: []const u8, id: ?[]const u8, output: []const ?std.json.Value) !void {
+    pub fn remember(s: *State, gpa: std.mem.Allocator, request: Request, id: ?[]const u8, output: []const ?std.json.Value) !void {
         s.clearPrevious(gpa);
         s.reset_reason = "missing_response_id";
         const response_id = id orelse return;
         if (response_id.len == 0) return;
-        var arena: std.heap.ArenaAllocator = .init(gpa);
-        defer arena.deinit();
-        const a = arena.allocator();
-        var request = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
-        var input = request.object.fetchOrderedRemove("input").?.value;
+        var scratch: std.heap.ArenaAllocator = .init(gpa);
+        defer scratch.deinit();
+        var suffix: std.Io.Writer.Allocating = .init(gpa);
+        defer suffix.deinit();
+        var separator: []const u8 = if (request.input.len == 2) "" else ",";
         for (output) |maybe| {
             const item = maybe orelse return;
-            const normalized = try normalize(a, item) orelse {
+            const normalized = try normalize(scratch.allocator(), item) orelse {
                 s.reset_reason = "unsupported_output";
                 return;
             };
-            try input.array.append(normalized);
+            suffix.writer.print("{s}{f}", .{ separator, std.json.fmt(normalized, .{}) }) catch return error.OutOfMemory;
+            separator = ",";
+            _ = scratch.reset(.retain_capacity);
         }
-        const properties = try std.json.Stringify.valueAlloc(gpa, request, .{});
+        const properties = try gpa.dupe(u8, request.properties);
         errdefer gpa.free(properties);
-        const baseline = try std.json.Stringify.valueAlloc(gpa, input, .{});
-        errdefer gpa.free(baseline);
+        const baseline = try Baseline.init(gpa, request, suffix.written());
+        errdefer baseline.deinit(gpa);
         s.previous_id = try gpa.dupe(u8, response_id);
         s.properties = properties;
         s.baseline = baseline;
     }
 };
 
-fn mismatchIndex(input: []const std.json.Value, baseline: []const std.json.Value) ?usize {
-    for (baseline, 0..) |old, i| {
-        if (i >= input.len or !equal(old, input[i])) return i;
+pub const Request = struct {
+    // Compact JSON from the Responses encoder. Properties is the ordered object without input.
+    properties: []const u8,
+    input: []const u8,
+    sources: []const Source = &.{},
+};
+
+pub const Source = struct {
+    offset: usize,
+    bytes: []const u8,
+};
+
+const Baseline = struct {
+    owned: []const u8,
+    // Each source replaces the null token at its offset in owned JSON.
+    sources: []const Source = &.{},
+
+    fn init(gpa: std.mem.Allocator, request: Request, suffix: []const u8) !Baseline {
+        if (request.sources.len == 0)
+            return .{ .owned = try std.mem.concat(gpa, u8, &.{ request.input[0 .. request.input.len - 1], suffix, "]" }) };
+
+        var size = request.input.len + suffix.len;
+        for (request.sources) |src| size -= src.bytes.len - "null".len;
+        const owned = try gpa.alloc(u8, size);
+        errdefer gpa.free(owned);
+        const sources = try gpa.alloc(Source, request.sources.len);
+        var cursor: usize = 0;
+        var writer: std.Io.Writer = .fixed(owned);
+        for (request.sources, sources) |src, *stored| {
+            writer.writeAll(request.input[cursor..src.offset]) catch unreachable;
+            stored.* = .{ .offset = writer.end, .bytes = src.bytes };
+            writer.writeAll("null") catch unreachable;
+            cursor = src.offset + src.bytes.len;
+        }
+        writer.writeAll(request.input[cursor .. request.input.len - 1]) catch unreachable;
+        writer.writeAll(suffix) catch unreachable;
+        writer.writeByte(']') catch unreachable;
+        return .{ .owned = owned, .sources = sources };
     }
-    return null;
+
+    fn deinit(b: Baseline, gpa: std.mem.Allocator) void {
+        gpa.free(b.sources);
+        gpa.free(b.owned);
+    }
+};
+
+const FrameParts = [7][]const u8;
+
+fn makeFrame(a: std.mem.Allocator, properties: []const u8, input: []const u8, previous_id: ?[]const u8, turn_state: ?[]const u8) !FrameParts {
+    const property_bytes = properties[0 .. properties.len - 1];
+    const separator: []const u8 = if (property_bytes.len == 1) "" else ",";
+    const previous = if (previous_id) |id|
+        try std.fmt.allocPrint(a, "{s}\"previous_response_id\":{f},", .{ separator, std.json.fmt(id, .{}) })
+    else
+        separator;
+    const metadata = if (turn_state) |state|
+        try std.fmt.allocPrint(a, ",\"client_metadata\":{f}", .{std.json.fmt(.{ .@"x-codex-turn-state" = state }, .{})})
+    else
+        "";
+    return .{ property_bytes, previous, "\"input\":[", input, "],\"type\":\"response.create\"", metadata, "}" };
+}
+
+fn countInput(a: std.mem.Allocator, input: []const u8) !usize {
+    var scanner: std.json.Scanner = .initCompleteInput(a, input);
+    defer scanner.deinit();
+    if (try scanner.next() != .array_begin) return error.InvalidResponse;
+    return countRemaining(&scanner);
+}
+
+fn countRemaining(scanner: *std.json.Scanner) !usize {
+    var count: usize = 0;
+    while (try scanner.peekNextTokenType() != .array_end) : (count += 1) try scanner.skipValue();
+    return count;
+}
+
+const PrefixMatch = union(enum) {
+    matched: struct { bytes: []const u8, count: usize },
+    mismatch: usize,
+};
+
+fn matchPrefix(gpa: std.mem.Allocator, input: []const u8, baseline: Baseline) !PrefixMatch {
+    var old: std.json.Scanner = .initCompleteInput(gpa, baseline.owned);
+    defer old.deinit();
+    var current: std.json.Scanner = .initCompleteInput(gpa, input);
+    defer current.deinit();
+    if (try old.next() != .array_begin or try current.next() != .array_begin) return error.InvalidResponse;
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
+    var i: usize = 0;
+    var sources = baseline.sources;
+    while (try old.peekNextTokenType() != .array_end) : (i += 1) {
+        if (try current.peekNextTokenType() == .array_end) return .{ .mismatch = i };
+        if (sources.len > 0 and old.cursor == sources[0].offset) {
+            const src = sources[0].bytes;
+            sources = sources[1..];
+            _ = try old.next();
+            const start = current.cursor;
+            try current.skipValue();
+            const next_bytes = input[start..current.cursor];
+            if (!std.mem.eql(u8, src, next_bytes)) {
+                const previous = try std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), src, .{});
+                const next = try std.json.parseFromSliceLeaky(std.json.Value, scratch.allocator(), next_bytes, .{});
+                if (!equal(previous, next)) return .{ .mismatch = i };
+            }
+        } else {
+            const previous = try std.json.Value.jsonParse(scratch.allocator(), &old, .{ .max_value_len = baseline.owned.len });
+            const next = try std.json.Value.jsonParse(scratch.allocator(), &current, .{ .max_value_len = input.len });
+            if (!equal(previous, next)) return .{ .mismatch = i };
+        }
+        _ = scratch.reset(.retain_capacity);
+    }
+    _ = try old.next();
+    if (try old.next() != .end_of_document) return error.InvalidResponse;
+    _ = try current.peekNextTokenType();
+    const tail = current.cursor;
+    const count = try countRemaining(&current);
+    return .{ .matched = .{ .bytes = input[tail..current.cursor], .count = count } };
 }
 
 fn extends(input: []const std.json.Value, baseline: []const std.json.Value) bool {
@@ -191,6 +301,76 @@ pub fn normalize(a: std.mem.Allocator, item: std.json.Value) !?std.json.Value {
     return .{ .object = object };
 }
 
+fn testPayload(state: *State, a: std.mem.Allocator, gpa: std.mem.Allocator, request: Request, force_full: bool) ![]const u8 {
+    const parts = try state.payload(a, gpa, request, force_full);
+    return std.mem.concat(a, u8, &parts);
+}
+
+test "saved prefix compares borrowed objects and preserves raw fallback" {
+    const t = std.testing;
+    const shared = "{\"type\":\"reasoning\",\"encrypted_content\":\"the same opaque value already in history\"}";
+    const input = "[null," ++ shared ++ ",null]";
+    var state: State = .{};
+    defer state.clearPrevious(t.allocator);
+    try state.remember(t.allocator, .{
+        .input = input,
+        .properties = "{}",
+        .sources = &.{.{ .offset = "[null,".len, .bytes = shared }},
+    }, "r1", &.{});
+    try t.expectEqualStrings("[null,null,null]", state.baseline.?.owned);
+    try t.expectEqual(@as(usize, 1), state.baseline.?.sources.len);
+    state.socket = .{ .connection = undefined };
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const next = "[null,{\"encrypted_content\":\"the same opaque value already in history\",\"type\":\"reasoning\"},null,42]";
+    try t.expectEqualStrings("{\"previous_response_id\":\"r1\",\"input\":[42],\"type\":\"response.create\"}", try testPayload(&state, a, t.allocator, .{ .input = next, .properties = "{}" }, false));
+    const mismatch = "[null,null,null,42]";
+    try t.expectEqualStrings("{\"input\":" ++ mismatch ++ ",\"type\":\"response.create\"}", try testPayload(&state, a, t.allocator, .{ .input = mismatch, .properties = "{}" }, false));
+    try t.expectEqual(@as(?usize, 1), state.last.mismatch_index);
+}
+
+test "prefix matching handles nested structural equality and returns the serialized tail" {
+    const t = std.testing;
+    const input =
+        \\[{"a":{"p":[1,"你好"]},"b":true},{"v":2.5},null,["tail"]]
+    ;
+    const prefix =
+        \\[{"b":true,"a":{"p":[1,"\u4f60\u597d"]}},{"v":2.5}]
+    ;
+    for ([_][]const u8{ "[]", prefix, input }, [_]usize{ 4, 2, 0 }) |old, expected| {
+        const result = (try matchPrefix(t.allocator, input, .{ .owned = old })).matched;
+        try t.expectEqual(expected, result.count);
+        try t.expectEqualStrings(switch (expected) {
+            4 => input[1 .. input.len - 1],
+            2 => "null,[\"tail\"]",
+            else => "",
+        }, result.bytes);
+    }
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, "[{\"b\":true,\"a\":{\"p\":[1,\"你好\"]}}]", .{ .owned = prefix }));
+    try t.expectEqual(PrefixMatch{ .mismatch = 1 }, try matchPrefix(t.allocator, input, .{ .owned =
+        \\[{"b":true,"a":{"p":[1,"你好"]}},{"v":2},null]
+    }));
+    try t.expectError(error.UnexpectedEndOfInput, matchPrefix(t.allocator, input, .{ .owned = "[" }));
+}
+
+test "payload counts the serialized input and preserves field order" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: State = .{ .socket = .{ .connection = undefined, .turn_state = @constCast("mock-turn") } };
+    for ([_][]const u8{
+        "[]",
+        "[{\"role\":\"user\",\"content\":\"你好\\n\\\"quoted\\\"\"}]",
+    }) |input| {
+        const request: Request = .{ .properties = "{\"model\":\"m\",\"store\":false}", .input = input };
+        const expected = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"store\":false,\"input\":{s},\"type\":\"response.create\",\"client_metadata\":{{\"x-codex-turn-state\":\"mock-turn\"}}}}", .{input});
+        try t.expectEqualStrings(expected, try testPayload(&s, a, t.allocator, request, false));
+        try t.expectEqual(input.len, s.last.input_bytes);
+    }
+}
+
 test "continuation requires live connection, same properties and input plus output prefix" {
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
@@ -198,31 +378,32 @@ test "continuation requires live connection, same properties and input plus outp
     const a = arena.allocator();
     var s: State = .{};
     defer s.clearPrevious(t.allocator);
-    const body = "{\"model\":\"m\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    const body: Request = .{ .properties = "{\"model\":\"m\"}", .input = "[{\"role\":\"user\",\"content\":\"hi\"}]" };
     const item = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg1\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\"}]}", .{});
     try s.remember(t.allocator, body, "resp1", &.{item});
     s.socket = .{ .connection = undefined };
-    const next = "{\"model\":\"m\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"next\"}]}";
-    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try s.payload(a, next, false), .{});
+    const next: Request = .{ .properties = body.properties, .input = "[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"},{\"role\":\"user\",\"content\":\"next\"}]" };
+    const delta = try std.json.parseFromSliceLeaky(std.json.Value, a, try testPayload(&s, a, t.allocator, next, false), .{});
     try t.expect(s.last.incremental and s.last.input_items == 1);
     try t.expectEqualStrings("resp1", delta.object.get("previous_response_id").?.string);
-    _ = try s.payload(a, next, true);
+    try t.expectEqualStrings("[{\"role\":\"user\",\"content\":\"next\"}]", try std.json.Stringify.valueAlloc(a, delta.object.get("input").?, .{}));
+    try t.expectEqual("[{\"role\":\"user\",\"content\":\"next\"}]".len, s.last.input_bytes);
+    _ = try testPayload(&s, a, t.allocator, next, true);
     try t.expect(!s.last.incremental and s.last.input_items == 3);
-    _ = try s.payload(a, body, false);
+    _ = try testPayload(&s, a, t.allocator, body, false);
     try t.expect(!s.last.incremental);
     try t.expectEqualStrings("input_prefix_mismatch", s.last.full_reason.?);
     try t.expectEqual(@as(?usize, 1), s.last.mismatch_index);
-    _ = try s.payload(a, "{\"model\":\"other\",\"input\":[]}", false);
+    _ = try testPayload(&s, a, t.allocator, .{ .properties = "{\"model\":\"other\"}", .input = "[]" }, false);
     try t.expect(!s.last.incremental);
     for ([_][]const u8{ "instructions", "tools", "reasoning", "text" }) |key| {
-        var changed = try std.json.parseFromSliceLeaky(std.json.Value, a, next, .{});
-        try changed.object.put(a, key, .{ .string = "changed" });
-        _ = try s.payload(a, try std.json.Stringify.valueAlloc(a, changed, .{}), false);
+        const properties = try std.fmt.allocPrint(a, "{{\"model\":\"m\",\"{s}\":\"changed\"}}", .{key});
+        _ = try testPayload(&s, a, t.allocator, .{ .properties = properties, .input = next.input }, false);
         try t.expect(!s.last.incremental);
         try t.expectEqualStrings(if (std.mem.eql(u8, key, "reasoning")) "effort_changed" else "properties_changed", s.last.full_reason.?);
     }
     s.socket = null;
-    _ = try s.payload(a, next, false);
+    _ = try testPayload(&s, a, t.allocator, next, false);
     try t.expect(!s.last.incremental);
     s.degrade(t.allocator, "WebSocketHandshake");
     try t.expectEqualStrings("WebSocketHandshake", s.degraded.?);

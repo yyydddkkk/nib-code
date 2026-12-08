@@ -103,7 +103,7 @@ fn fold(s: *Session, pending: *std.ArrayList(provider.Message), sink: Sink) !inb
         if (item.background == null) try text.appendSlice(s.gpa, "[user message]\n");
         try text.appendSlice(s.gpa, if (item.background == null) try s.expandSkills(item.text) else item.text);
     }
-    target.content = try s.arena.allocator().dupe(u8, text.items);
+    target.content = try s.history_arena.allocator().dupe(u8, text.items);
     for (batch.items.items) |item| try announceDelivered(s, item, sink);
     return batch;
 }
@@ -111,9 +111,9 @@ fn fold(s: *Session, pending: *std.ArrayList(provider.Message), sink: Sink) !inb
 fn insert(s: *Session, pending: *std.ArrayList(provider.Message), sink: Sink, background_only: bool) !void {
     const before = pending.items.len;
     var inserted = if (background_only)
-        try s.inbox.insertBackground(s.gpa, s.io, s.arena.allocator(), pending)
+        try s.inbox.insertBackground(s.gpa, s.io, s.history_arena.allocator(), pending)
     else
-        try s.inbox.insert(s.gpa, s.io, s.arena.allocator(), pending);
+        try s.inbox.insert(s.gpa, s.io, s.history_arena.allocator(), pending);
     defer inserted.deinit(s.gpa);
     for (pending.items[before..]) |*message| {
         if (message.source == null) message.content = try s.expandSkills(message.content orelse "");

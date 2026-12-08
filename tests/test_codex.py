@@ -339,6 +339,7 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
             assert all("failed attempt prefix" not in m.get("content", "") for m in recovered_history)
 
         for prompt, code, message, count in (("stream context fatal", "context_length_exceeded", "mock context budget exceeded", 1),
+                                             ("stream policy fatal", "cyber_policy", "mock request flagged", 1),
                                              ("stream rate exhausted", "rate_limit_exceeded", "mock limit; try again in 20ms", 5)):
             before = len(requests())
             failed = ask(prompt, ok=False)

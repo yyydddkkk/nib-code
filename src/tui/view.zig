@@ -17,6 +17,7 @@ pub fn draw(win: vaxis.Window, entries: []Entry, input: *Editor, scroll: *Viewpo
 }
 
 pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: *Viewport, menu: []const commands.Candidate, menu_sel: usize, s: status.Status, text: *status.Text) ?Frame {
+    text.menu_indices = @splat(null);
     outer.clear();
     const win = outer;
     win.hideCursor();
@@ -62,8 +63,16 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         const row = win.child(.{ .x_off = 1, .y_off = body_h + activity_h - 1, .height = 1 });
         printActivity(row, text.formatWidth(activity_status, scroll.top != null, row.width), activity_status, text);
     }
-    drawMenu(win, body_h + activity_h, menu, menu_sel, menu_layout, s);
-    const input_y = body_h + activity_h + menu_h;
+    const input_y = body_h + activity_h;
+    const menu_y = input_y + input_h + borders;
+    text.menu_start = menu_y;
+    var menu_row: usize = 0;
+    for (menu_layout.first..menu_layout.end) |i| {
+        if (groupHeader(menu, i, menu_layout.first) != null) menu_row += 1;
+        text.menu_indices[menu_row] = i;
+        menu_row += 1;
+    }
+    drawMenu(win, menu_y, menu, menu_sel, menu_layout, s);
     if (framed) {
         horizontal(win, input_y, "╭", "╮");
         horizontal(win, input_y + input_h + 1, "╰", "╯");
@@ -167,15 +176,18 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
             if (row.width > label_w + 2) printFitted(row.child(.{ .x_off = label_w + 2, .width = service_w }), service, .{ .dim = true });
             if (current_w > 0) printFitted(row.child(.{ .x_off = label_w + service_w + 4 }), c.detail, .{ .dim = true });
         } else {
-            const label_width = if (c.is_path) (if (c.detail.len == 0) row.width else @min(row.width, 24)) else if (c.command == .provider and c.value != null) @min(row.width, 14) else @min(row.width, 12);
+            const toggle_width: u16 = if (c.toggle != null) @min(row.width, 4) else 0;
+            if (c.toggle) |on| printFitted(row.child(.{ .width = toggle_width }), if (on) "[✓]" else "[ ]", .{ .dim = c.disabled, .fg = if (on) .{ .index = 2 } else .default });
+            const name_row = row.child(.{ .x_off = toggle_width });
+            const label_width = if (c.toggle != null) @min(name_row.width, @max(16, name_row.width / 3)) else if (c.is_path) (if (c.detail.len == 0) row.width else @min(row.width, 24)) else if (c.command == .provider and c.value != null) @min(row.width, 14) else @min(row.width, 12);
             const is_object = (c.value == null and std.mem.startsWith(u8, c.label, "/")) or c.is_path;
             const name_style: vaxis.Style = if (is_object and (!chosen or s.hover_bg != .default)) @import("transcript/label.zig").object else .{};
-            printFitted(row.child(.{ .width = label_width }), c.label, name_style);
-            if (row.width > label_width + 2) printFitted(row.child(.{ .x_off = label_width + 2 }), c.detail, .{ .dim = true });
+            printFitted(name_row.child(.{ .width = label_width }), c.label, if (c.disabled) .{ .dim = true } else name_style);
+            if (name_row.width > label_width + 2) printFitted(name_row.child(.{ .x_off = label_width + 2 }), c.detail, .{ .dim = true });
         }
         if (chosen) for (0..row.width) |col| {
             const cell = &win.screen.buf[@as(usize, menu_y) * win.screen.width + col + 2];
-            if (s.hover_bg == .default) cell.style.reverse = true else cell.style.bg = s.hover_bg;
+            if (s.hover_bg == .default) cell.style.flags.reverse = true else cell.style.bg = s.hover_bg;
             cell.default = false;
         };
         menu_y += 1;
@@ -339,7 +351,7 @@ test "draw keeps scrolled body fixed while output arrives and caps input height"
     var view: Viewport = .{ .pending = -30 };
     const busy: status.Status = .{ .cfg = mock_cfg, .busy = .{ .phase = .thinking, .ms = 0 } };
     draw(win, t.entries.items, &input, &view, &.{}, 0, busy, &text);
-    const body_before = try gpa.dupe(vaxis.Cell, screen.buf[0 .. 19 * 100]);
+    const body_before = try gpa.dupe(vaxis.Screen.StoredCell, screen.buf[0 .. 19 * 100]);
     defer gpa.free(body_before);
     try t.entries.items[1].text.appendSlice(gpa, "\nmore streamed text");
     try t.add(gpa, .info, "Run output");
@@ -403,14 +415,14 @@ test "layout snapshots: normal, short, tiny, narrow, menu, busy and history" {
         const candidates = [_]commands.Candidate{.{ .command = .help, .label = "/help", .detail = "show help" }};
         draw(win, t.entries.items, &input, &viewport, if (c.menu) &candidates else &.{}, 0, .{ .cfg = mock_cfg, .busy = if (c.busy) .{ .phase = .thinking, .ms = 1200 } else null, .notice = if (c.notice) "copied 3 chars" else null }, &text);
         try testing.expect(screen.cursor_vis);
-        try testing.expectEqual(@as(u16, if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
+        try testing.expectEqual(@as(u16, if (c.menu) c.h - 4 else if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
         const image = try snapshot(gpa, &screen);
         defer gpa.free(image);
         try images.print(gpa, "--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (testing.environ.getPosix("NIB_TUI_SNAPSHOTS") != null) std.debug.print("\n--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (c.h >= 6) {
-            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1).?.char.grapheme);
-            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1).?.char.grapheme);
+            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
+            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
         } else try testing.expect(std.mem.indexOf(u8, image, "› Ask about this project · / for commands") != null);
         if (c.busy) try testing.expect(std.mem.indexOf(u8, image, "Waiting for model · turn <1s") != null);
 
@@ -494,10 +506,10 @@ test "Simple context label sits on the top border and Normal metadata is spaced"
             try testing.expectEqual(context >= 80, std.mem.endsWith(u8, top_row, " context 80% ╮"));
             try testing.expect(std.mem.indexOf(u8, bottom_row, "context") == null);
             try testing.expect(std.mem.indexOf(u8, bottom_row, "mock") == null);
-            try testing.expect(std.mem.indexOf(u8, bottom_row, "effort") == null);
+            try testing.expect(std.mem.indexOf(u8, bottom_row, "default") == null);
         } else {
             try testing.expect(std.mem.indexOf(u8, top_row, "context") == null);
-            try testing.expect(std.mem.endsWith(u8, bottom_row, if (context == 0) " mock · effort default ──╯" else " mock · effort default · context 79% ──╯") or std.mem.endsWith(u8, bottom_row, " mock · effort default · context 80% ──╯"));
+            try testing.expect(std.mem.endsWith(u8, bottom_row, if (context == 0) " mock · default ──╯" else " mock · default · context 79% ──╯") or std.mem.endsWith(u8, bottom_row, " mock · default · context 80% ──╯"));
             try testing.expect(std.mem.indexOf(u8, bottom_row, "% ─") != null or context == 0);
         }
     };
@@ -598,7 +610,7 @@ test "Fast appears on the input border only in Normal mode" {
                 try testing.expect(std.mem.indexOf(u8, bottom, "Fast") == null);
                 if (width >= 60) try testing.expect(std.mem.indexOf(u8, image, " context 100% ╮") != null);
             } else {
-                const meta = if (width == 11) " Fast ──╯\n" else " gpt-6.1-sol · Fast · effort default · context 100% ──╯\n";
+                const meta = if (width == 11) " Fast ──╯\n" else " gpt-6.1-sol · Fast · default · context 100% ──╯\n";
                 try testing.expect(std.mem.endsWith(u8, image, meta));
             }
         }
@@ -730,7 +742,7 @@ test "Simple layout snapshots and full-width hit testing" {
             defer gpa.free(image);
             try images.print(gpa, "--- {s} {d}x{d} context {d}% ---\n{s}", .{ if (simple) "simple" else "normal", size.w, size.h, context, image });
             try testing.expectEqual(@as(u16, 1), frame.window.x_off);
-            try testing.expectEqual(context >= 80 and (simple or size.w >= 60), std.mem.indexOf(u8, image, "context 84%") != null);
+            try testing.expectEqual(context >= 80, std.mem.indexOf(u8, image, "context 84%") != null);
             if (simple) {
                 try testing.expect(std.mem.indexOf(u8, image, "╭") != null);
                 try testing.expect(std.mem.indexOf(u8, image, "6.6k") == null);
@@ -962,8 +974,8 @@ test "model menu separates provider and current state from keyboard selection" {
         defer a.free(image);
         try testing.expect(std.mem.indexOf(u8, image, "gpt-6.1-sol  codex  current") != null);
         try testing.expect(std.mem.indexOf(u8, image, "gpt-6.1-sol  local") != null);
-        const current = screen.readCell(2, 11).?;
-        const selected = screen.readCell(2, 12).?;
+        const current = screen.readCell(2, 14).?;
+        const selected = screen.readCell(2, 15).?;
         try testing.expectEqualStrings("g", current.char.grapheme);
         try testing.expect(!current.style.bold and !current.style.reverse);
         try testing.expect(!selected.style.bold);

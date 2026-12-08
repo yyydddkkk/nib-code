@@ -1,5 +1,8 @@
 const std = @import("std");
-const windows = @import("builtin").os.tag == .windows;
+const builtin = @import("builtin");
+const os = builtin.os.tag;
+const windows = os == .windows;
+const lite_supported = os == .linux and builtin.cpu.arch == .x86_64;
 const sandbox = @import("sandbox.zig");
 const provider = @import("provider.zig");
 const config = @import("config.zig");
@@ -11,15 +14,62 @@ const Event = @import("session.zig").Event;
 
 pub const prompt_footprint = @import("session/prompt_footprint.zig");
 
-pub fn main(init: std.process.Init) void {
+pub const std_options: std.Options = .{
+    .signal_stack_size = if (os == .linux and !std.debug.default_enable_segfault_handler) null else (std.Options{}).signal_stack_size,
+};
+
+const MainInit = if (lite_supported) std.process.Init.Minimal else std.process.Init;
+
+pub fn main(init: MainInit) void {
+    if (comptime lite_supported) {
+        const args = init.args.vector;
+        if (args.len > 1 and @import("cli/lite.zig").isFlag(std.mem.span(args[1]))) {
+            @import("cli/lite.zig").run(args[2..]) catch |err| {
+                std.debug.print("nib: {s}\n", .{errorMessage(err)});
+                std.process.exit(1);
+            };
+            return;
+        }
+        @call(.never_inline, linuxMainFull, .{init});
+    } else {
+        mainFull(init);
+    }
+}
+
+fn linuxMainFull(minimal: std.process.Init.Minimal) void {
+    const check_leaks = switch (@import("builtin").mode) {
+        .debug, .safe => true,
+        .fast, .small => false,
+    };
+    var safe_allocator: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+    const gpa = if (check_leaks) safe_allocator.allocator() else std.heap.c_allocator;
+    defer if (check_leaks) {
+        _ = safe_allocator.deinit();
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var threaded: std.Io.Threaded = .init(gpa, .{ .argv0 = .init(minimal.args), .environ = minimal.environ });
+    defer threaded.deinit();
+    var environ_map = minimal.environ.createMap(gpa) catch |err| std.process.fatal("failed to parse environment variables: {t}", .{err});
+    defer environ_map.deinit();
+    const preopens = std.process.Preopens.init(arena.allocator()) catch |err| std.process.fatal("failed to init preopens: {t}", .{err});
+    mainFull(.{
+        .minimal = minimal,
+        .arena = &arena,
+        .gpa = gpa,
+        .io = threaded.io(),
+        .environ_map = &environ_map,
+        .preopens = preopens,
+    });
+}
+
+fn mainFull(init: std.process.Init) void {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch std.process.exit(1);
     var out_buf: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writer(init.io, &out_buf);
     var failure: JsonEvent.Failure = .{};
     var detail: ?[]u8 = null;
     defer if (detail) |d| init.gpa.free(d);
-    const args = init.minimal.args.toSlice(init.arena.allocator()) catch {
-        std.process.exit(1);
-    };
     const json = args.len > 1 and std.mem.eql(u8, args[1], "ask") and for (args[2..]) |arg| {
         if (std.mem.eql(u8, arg, "--json")) break true;
     } else false;
@@ -72,6 +122,12 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         const cli = @import("auth/cli.zig");
         return if (args[1].len == 5) cli.login(init, args[2..], stdout) else cli.logout(init, args[2..], stdout);
     }
+    if (lite_supported and args.len == 2 and std.mem.eql(u8, args[1], "__lite_status")) {
+        return @import("cli/lite_status.zig").show(init, stdout, detail);
+    }
+    if (lite_supported and args.len == 4 and std.mem.eql(u8, args[1], "__lite_show_run")) {
+        return @import("cli/lite_runs.zig").show(init, args[2], args[3], stdout);
+    }
     if (args.len > 1 and std.mem.eql(u8, args[1], "replay")) {
         return @import("replay.zig").run(init, args[2..], stdout);
     }
@@ -95,7 +151,8 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
     var agent_input = false;
     var ask = false;
     var prompt: ?[]const u8 = null;
-    var i: usize = if (js) args.len else 1;
+    const lite_worker = lite_supported and args.len >= 5 and std.mem.eql(u8, args[1], "__lite_turn");
+    var i: usize = if (js) args.len else if (lite_worker) 3 else 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (!ask and std.mem.eql(u8, arg, "ask")) {
@@ -231,10 +288,26 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         };
         if (interactive_ask) {
             try ask_prompt.turn(&session, init.environ_map, prompt.?, &ask_cancel, detail);
+        } else if (lite_worker) {
+            const lite_runs = @import("cli/lite_runs.zig");
+            var status = @import("cli/turn_activity.zig").Status.init(session.io, init.environ_map);
+            status.ellipsis = true;
+            var printer: lite_runs.Printer = .{ .output = stdout, .status = &status };
+            if (options.resume_id != null or options.continue_latest)
+                printer.number = try lite_runs.count(init, options.home, session.id);
+            const fingerprint = try @import("cli/lite_status.zig").announce(session.cfg, args[2], stdout);
+            try @import("cli/lite.zig").sendTurnState(session.id, &fingerprint);
+            var ticker = status.start();
+            defer status.stop(&ticker);
+            try session.turn(prompt.?, printer.sink(), &ask_cancel, detail);
         } else {
             try session.turn(prompt.?, .{ .ctx = &p, .emit = Print.emit }, &ask_cancel, detail);
         }
         hook_status = "completed";
+        if (lite_worker) {
+            try stdout.writeByte('\n');
+            return stdout.flush();
+        }
         if (interactive_ask) {
             const text = session.history.items[session.history.items.len - 1].content orelse "";
             try stdout.writeAll(text);
@@ -267,6 +340,8 @@ const help =
     \\
     \\Usage:
     \\  nib [options]                         Open the TUI
+    \\
+++ (if (lite_supported) "  nib --lite [-c|--resume ID]            Open the experimental line interface\n" else "") ++
     \\  nib ask [options] [prompt|-]           Ask once; prompts on a terminal if omitted
     \\  nib js <code>                         Run sandbox JavaScript
     \\  nib login [service] [--device]        Sign in or store a key; no service lists them
@@ -333,6 +408,8 @@ fn errorMessage(err: anyerror) []const u8 {
         error.PromptTooLong => "Prompt is too long · use nib ask - for longer input",
         error.AgentSessionParentMismatch => "Cannot continue a session that is not a child of this parent session.",
         error.SessionBusy => "Session is busy in another process; wait for its current task to finish.",
+        error.LiteRunNotFound => "No such Run in this session",
+        error.LiteOutputUnavailable => "No saved output for this Run",
         error.InvalidSessionId => "Session ID must be exactly 32 lowercase hexadecimal characters.",
         error.InvalidReplayArguments => "Use nib replay <session-id> --run <step>:<run> [--script <file>] [--json], or nib replay <session-id> --all [--json].",
         error.ReplayMetadataNotFound => "No replay recording found for this Run; recording must be enabled when the original Run executes.",
@@ -351,6 +428,7 @@ fn errorMessage(err: anyerror) []const u8 {
 }
 
 test {
+    if (lite_supported) _ = @import("cli/lite_status.zig");
     _ = @import("replay.zig");
     _ = @import("auth.zig");
     _ = @import("auth/store.zig");

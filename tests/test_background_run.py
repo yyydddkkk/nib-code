@@ -1,6 +1,6 @@
 """Automatic whole-Run yielding, against local mocks without real credentials."""
 import contextlib
-from mock_http import ThreadingHTTPServer
+from mock_http import ThreadingHTTPServer, is_prediction
 import http.server
 import json
 import os
@@ -19,7 +19,7 @@ from mock_agent import reply
 from redaction_fixtures import SYNTHETIC_TOKEN, assert_no_token
 from test_agent import alive
 from test_agent_reuse import system
-from test_interjections import Terminal
+from test_interjections import Terminal, screen
 from test_llm import wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +54,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if is_prediction(request):
+            return self.send_error(400)
         index = len(self.server.requests)
         self.server.requests.append(request)
         case = self.server.case
@@ -61,6 +63,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(400)
             self.end_headers()
             self.wfile.write(b'{"error":{"message":"mock refused request"}}')
+            return
+        if case == "stream-failure":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            event = {"type": "error", "code": "cyber_policy", "message": "mock request flagged"}
+            self.wfile.write(("event: error\ndata: " + json.dumps(event) + "\n\n").encode())
             return
         code = None
         if case.startswith("replace-"):
@@ -678,7 +687,7 @@ class BackgroundRunTests(unittest.TestCase):
                 assert_no_token(self, json.dumps(events), json.dumps(rows), json.dumps(final))
 
     def test_bash_wait_metadata_survives_truncation(self):
-        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 10000 + "\ntail\n"
+        raw = "head: " + SYNTHETIC_TOKEN + "\n" + "界" * 14000 + "\ntail\n"
         (self.cwd / "fixture.txt").write_text(raw)
         self.env["NIB_TUNE"] = "delivery=tool"
         # Keep this Run in the foreground: the result file must be written before ask exits.
@@ -708,7 +717,7 @@ class BackgroundRunTests(unittest.TestCase):
                 self.assertIn("bytes omitted", output)
                 self.assertIn("tail", output)
                 self.assertIn(f"[full output: {bash['output_path']}]", output)
-                self.assertLess(len(output.encode()), 16 * 1024)
+                self.assertLess(len(output.encode()), 32 * 1024)
                 saved = Path(bash["output_path"]).read_text()
                 self.assertEqual(saved, heading + "\n\n" + raw.replace(SYNTHETIC_TOKEN, "[REDACTED]"))
                 assert_no_token(self, output, saved)
@@ -763,7 +772,7 @@ class BackgroundRunTests(unittest.TestCase):
                 result = self.results(rows)[0]
                 self.assertEqual(result["background_ok"], case == "budget")
                 output = result["background_run"]["output"]
-                self.assertLessEqual(len(output.encode()), 16 * 1024)
+                self.assertLessEqual(len(output.encode()), 32 * 1024)
                 if case == "reject":
                     self.assertIn("late failure", output)
                 else:
@@ -895,10 +904,31 @@ class BackgroundRunTests(unittest.TestCase):
         terminal = Terminal(self.cwd, self.env)
         try:
             terminal.send("initial\r")
-            terminal.until(b"model connection/request failed")
+            terminal.until(b"The provider request failed.")
+            terminal.until(b"mock refused request")
+            terminal.until(b"provider request failed")
+            self.assertNotIn(b"model connection/request failed", terminal.output)
             terminal.until(b"type continue to resume")
             self.assertIn(b"no recorded edit/write changes", terminal.output)
             self.assertNotIn(b"edited:", terminal.output)
+        finally:
+            terminal.close()
+
+    def test_tui_provider_stream_failure_shows_reason_and_recovers(self):
+        self.use_codex()
+        self.server.case = "stream-failure"
+        self.env["NIB_CODEX_TRANSPORT"] = "sse"
+        terminal = Terminal(self.cwd, self.env)
+        try:
+            terminal.send("initial\r")
+            terminal.until(b"cyber_policy: mock request flagged")
+            terminal.until(b"type continue to resume")
+            self.assertNotIn(b"model connection/request failed", terminal.output)
+            self.assertEqual(len(self.server.requests), 1)
+            self.server.case = "stream-recovered"
+            terminal.send("continue\r")
+            terminal.until(b"done")
+            self.assertEqual(len(self.server.requests), 2)
         finally:
             terminal.close()
 
@@ -910,7 +940,7 @@ class BackgroundRunTests(unittest.TestCase):
             self.assertTrue(self.server.followup.wait(5))
             pid = int((self.cwd / "worker.pid").read_text())
             terminal.send("/tasks\r")
-            terminal.until(b"per-tool deadlines")
+            terminal.wait_frame("per-tool deadlines")
             terminal.send("/stop r1\r")
             terminal.until(b"stopped by user")
             wait_for(lambda: not alive(pid))
@@ -930,8 +960,11 @@ class BackgroundRunTests(unittest.TestCase):
             terminal.send("initial\r")
             self.assertTrue(self.server.followup.wait(5))
             terminal.send("/tasks\r")
-            terminal.until(b"r1 Run")
+            terminal.wait_frame("r1 Run")
             pid = int((self.cwd / "worker.pid").read_text())
+            terminal.send("\x1b")
+            wait_for(lambda: screen(terminal.read(), 120, 32)[-1].startswith("╰"))
+            self.assertTrue(alive(pid))
             terminal.send("\x1b")
             wait_for(lambda: not alive(pid))
             terminal.until(b"Canceled")

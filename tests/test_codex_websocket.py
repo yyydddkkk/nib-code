@@ -375,7 +375,7 @@ def test_tui_cancel(tmp):
         terminal.send("/compact\r")
         wait_for(lambda: any(m.get("content", "").startswith("Earlier session summary:")
                              for r in read_log(home, session) for m in r.get("messages", [])), "manual compaction")
-        terminal.until(b"compacted context:")
+        terminal.wait_frame("compacted context:")
         assert len(server.requests) == 4 and "previous_response_id" not in server.requests[-1]["body"]
         assert not server.requests[-1]["body"].get("tools")
         terminal.send("resumed\r")
@@ -421,20 +421,23 @@ def test_tui_fast(tmp):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "CODEX_"))}
     env.update(NIB_HOME=str(home), CODEX_HOME=str(tmp / "auth"), NIB_PROVIDER="codex", NIB_MODEL="gpt-6.1-terra",
                NIB_BASE_URL=f"http://127.0.0.1:{server.server_port}", TERM="xterm-256color")
+    def footer(terminal):
+        return next((row for row in reversed(rows(terminal)) if row.startswith("╰")), "")
+
     terminal = Terminal(tmp, env)
     try:
-        assert "Fast" not in rows(terminal)[-1]
+        assert "Fast" not in footer(terminal)
         terminal.send("first\r")
         terminal.wait_turn("Answered first")
         terminal.send("/fast\r")
-        terminal.until(b"Fast requested")
-        wait_for(lambda: " · Fast" in rows(terminal)[-1], "Fast in input footer")
+        terminal.wait_frame("Fast requested")
+        wait_for(lambda: " · Fast" in footer(terminal), "Fast in input footer")
         assert config.read_text() == "[codex]\nfast = true # keep\n"
         terminal.send("second\r")
         terminal.wait_turn("Answered second")
         terminal.send("/fast\r")
-        terminal.until(b"Standard mode")
-        wait_for(lambda: "Fast" not in rows(terminal)[-1], "Fast hidden after toggle off")
+        terminal.wait_frame("Standard mode")
+        wait_for(lambda: "Fast" not in footer(terminal), "Fast hidden after toggle off")
         assert config.read_text() == "[codex]\nfast = false # keep\n"
         terminal.send("third\r")
         terminal.wait_turn("Answered third")
@@ -444,15 +447,15 @@ def test_tui_fast(tmp):
         assert [len([i for i in r["body"]["input"] if i.get("role") == "user"]) for r in server.requests] == [1, 2, 3]
         assert len(list((home / "sessions").glob("[0-9a-f]" * 32 + ".jsonl"))) == 1
         terminal.send("/fast\r")
-        wait_for(lambda: " · Fast" in rows(terminal)[-1], "Fast enabled before restart")
+        wait_for(lambda: " · Fast" in footer(terminal), "Fast enabled before restart")
         terminal.close()
         terminal = Terminal(tmp, env)
         wait_for(lambda: "gpt-6.1-terra · Fast" in rows(terminal)[0], "persisted Fast in the startup title")
-        assert rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · effort default ──╯")
+        assert footer(terminal).endswith(" gpt-6.1-terra · Fast · default ──╯")
         terminal.send("/simple\r")
-        wait_for(lambda: rows(terminal)[-1] == "╰" + "─" * 118 + "╯", "plain input border in Simple mode")
+        wait_for(lambda: footer(terminal) == "╰" + "─" * 118 + "╯", "plain input border in Simple mode")
         terminal.send("/simple\r")
-        wait_for(lambda: rows(terminal)[-1].endswith(" gpt-6.1-terra · Fast · effort default ──╯"), "Fast shown again in Normal mode")
+        wait_for(lambda: footer(terminal).endswith(" gpt-6.1-terra · Fast · default ──╯"), "Fast shown again in Normal mode")
         terminal.send("/new\r")
         wait_for(lambda: any("new session " in row and " · Fast" in row for row in rows(terminal)),
                  "Fast in the new-session notice")

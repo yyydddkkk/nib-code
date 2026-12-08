@@ -53,17 +53,23 @@ pub const Log = struct {
     }
 
     pub fn restore(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, path: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64, expected_parent: ?[]const u8) !Log {
+        return restoreWithHistory(io, gpa, a, null, path, history, tokens, expected_parent);
+    }
+
+    pub fn restoreWithHistory(io: std.Io, gpa: std.mem.Allocator, a: std.mem.Allocator, messages: ?*std.heap.ArenaAllocator, path: []const u8, history: *std.ArrayList(provider.Message), tokens: *u64, expected_parent: ?[]const u8) !Log {
         const file = std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write, .lock = .exclusive, .lock_nonblocking = true }) catch |err| return if (err == error.WouldBlock) error.SessionBusy else err;
         errdefer file.close(io);
-        var reader = file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(a, .unlimited);
-        const restored = try replay(gpa, a, data, history, tokens);
+        var buffer: [8192]u8 = undefined;
+        var reader = file.reader(io, &buffer);
+        var lines = @import("log/lines.zig").Lines.init(std.heap.page_allocator, &reader.interface);
+        defer lines.deinit();
+        const restored = try replay_mod.replayLines(gpa, a, messages, &lines, history, tokens);
         if (expected_parent) |parent| {
             if (!std.mem.eql(u8, parent, restored.parent_session_id orelse "")) return error.AgentSessionParentMismatch;
         }
-        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = data.len, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
+        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = lines.offset, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
         if (restored.needs_repair) {
-            if (data[data.len - 1] != '\n') {
+            if (lines.unterminated) {
                 // Do not turn a valid JSON value missing its commit newline into a record.
                 try file.writePositionalAll(io, "!\n", log.offset);
                 log.offset += 2;
@@ -85,23 +91,35 @@ pub const Log = struct {
     pub fn findSource(log: *Log, io: std.Io, a: std.mem.Allocator, reference: []const u8) !?Source {
         log.mutex.lockUncancelable(io);
         defer log.mutex.unlock(io);
-        var reader = log.file.reader(io, &.{});
-        const data = try reader.interface.allocRemaining(a, .unlimited);
+        var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer scratch.deinit();
+        const temporary = scratch.allocator();
+        var buffer: [8192]u8 = undefined;
+        var reader = log.file.reader(io, &buffer);
         var found: ?Source = null;
-        var lines = std.mem.splitScalar(u8, data, '\n');
-        while (lines.next()) |line| {
-            if (lines.peek() == null) break;
-            const record = schema.parseRecord(a, line) catch continue;
-            if (record.source) |value| {
-                const ref = try std.fmt.allocPrint(a, "{d}:{d}", .{ value.step, value.run });
-                if (std.mem.eql(u8, reference, ref)) found = value;
+        var record_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer record_arena.deinit();
+        const record_scratch = record_arena.allocator();
+        {
+            var lines = @import("log/lines.zig").Lines.init(std.heap.page_allocator, &reader.interface);
+            defer lines.deinit();
+            while (try lines.next()) |line| {
+                if (line.len == 0) continue;
+                defer _ = record_arena.reset(.retain_capacity);
+                const record = schema.parseRecord(record_scratch, line) catch continue;
+                if (record.source) |value| {
+                    const ref = try std.fmt.allocPrint(record_scratch, "{d}:{d}", .{ value.step, value.run });
+                    if (std.mem.eql(u8, reference, ref)) found = try @import("history.zig").copyPayload(temporary, value);
+                }
             }
         }
         var value = found orelse return null;
-        for (try @import("../replay.zig").loadMain(a, data)) |run| {
-            if (run.key.step == value.step and run.key.run == value.run and run.expected != null and std.mem.eql(u8, run.code, value.code)) {
+        _ = record_arena.reset(.free_all);
+        try reader.seekTo(0);
+        if (try @import("../replay.zig").findRunFromReader(temporary, &reader.interface, value.step, value.run)) |run| {
+            if (run.expected != null and (run.ok or run.source_reference) and std.mem.eql(u8, run.code, value.code)) {
                 value.failed = run.source_reference;
-                return value;
+                return try @import("history.zig").copyPayload(a, value);
             }
         }
         return null;
@@ -210,6 +228,9 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
     };
     defer dir.close(io);
     var found: std.ArrayList(Summary) = .empty;
+    var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer scratch.deinit();
+    const temporary = scratch.allocator();
     var it = dir.iterate();
     while (try it.next(io)) |entry| {
         if (!std.mem.endsWith(u8, entry.name, ".jsonl") or std.mem.endsWith(u8, entry.name, ".calls.jsonl")) continue;
@@ -220,11 +241,12 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
         var reader = file.reader(io, &buffer);
         var line_no: usize = 0;
         while (line_no < 8) {
-            var line: std.Io.Writer.Allocating = .init(a);
+            defer _ = scratch.reset(.retain_capacity);
+            var line: std.Io.Writer.Allocating = .init(temporary);
             defer line.deinit();
             _ = reader.interface.streamDelimiter(&line.writer, '\n') catch break;
             reader.interface.toss(1);
-            const r = std.json.parseFromSliceLeaky(Record, a, line.written(), .{ .allocate = .alloc_always }) catch {
+            const r = std.json.parseFromSliceLeaky(Record, temporary, line.written(), .{ .allocate = .alloc_always }) catch {
                 if (line_no == 0) break;
                 line_no += 1;
                 continue;
@@ -243,7 +265,7 @@ pub fn list(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []cons
                 .id = try a.dupe(u8, std.fs.path.stem(entry.name)),
                 .path = try std.fs.path.join(a, &.{ directory, entry.name }),
                 .modified_ns = stat.mtime.nanoseconds,
-                .preview = firstLine(user, 60),
+                .preview = try a.dupe(u8, firstLine(user, 60)),
             });
             break;
         }
@@ -271,6 +293,76 @@ pub fn latest(io: std.Io, a: std.mem.Allocator, directory: []const u8, cwd: []co
     return all[0].path;
 }
 
+test "source lookup retains only the matched Run" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/source.jsonl", .{tmp.sub_path});
+    var log = try Log.create(t.io, path);
+    defer log.close(t.io);
+    var history: std.ArrayList(provider.Message) = .empty;
+    defer history.deinit(t.allocator);
+    var tokens: u64 = 0;
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .messages = &.{.{ .role = "system", .content = "base" }} });
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = 1, .messages = &.{.{ .role = "assistant", .content = large }} });
+    const source: Source = .{ .step = 2, .run = 0, .code = "throw Error('bad')", .arguments = "{\"code\":\"throw Error('bad')\"}", .failed = true, .cwd = "/work" };
+    try log.source(t.io, t.allocator, source);
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = 2, .messages = &.{ .{ .role = "assistant", .tool_calls = &.{.{ .id = "c", .function = .{ .name = "run", .arguments = source.arguments } }} }, .{ .role = "tool", .tool_call_id = "c", .content = "failed" } } });
+    var result_arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer result_arena.deinit();
+    try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
+    try t.expect((try log.findSource(t.io, result_arena.allocator(), "99:0")) == null);
+    var uncommitted = source;
+    uncommitted.failed = false;
+    const tail = try std.json.Stringify.valueAlloc(a, Record{ .source = uncommitted }, .{ .emit_null_optional_fields = false });
+    try log.file.writePositionalAll(t.io, tail, log.offset);
+    try t.expectEqualDeep(source, (try log.findSource(t.io, result_arena.allocator(), "2:0")).?);
+    try t.expect(result_arena.queryCapacity() < large.len);
+}
+
+test "source lookup requires a committed success or script failure" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/source.jsonl", .{tmp.sub_path});
+    var log = try Log.create(t.io, path);
+    defer log.close(t.io);
+    var history: std.ArrayList(provider.Message) = .empty;
+    defer history.deinit(t.allocator);
+    var tokens: u64 = 0;
+    try log.commit(t.io, t.allocator, &history, &tokens, .{ .messages = &.{.{ .role = "system", .content = "base" }} });
+    const source: Source = .{ .step = 1, .run = 0, .code = "1", .arguments = "{\"code\":\"1\"}", .failed = false };
+    try log.source(t.io, t.allocator, source);
+    try t.expect((try log.findSource(t.io, a, "1:0")) == null);
+    const cases = [_]struct { message_ok: ?bool, result_ok: ?bool, eligible: bool }{
+        .{ .message_ok = true, .result_ok = null, .eligible = true },
+        .{ .message_ok = null, .result_ok = true, .eligible = true },
+        .{ .message_ok = false, .result_ok = false, .eligible = false },
+        .{ .message_ok = null, .result_ok = null, .eligible = false },
+    };
+    for (cases, 1..) |case, step| {
+        var item = source;
+        item.step = step;
+        try log.source(t.io, t.allocator, item);
+        try log.commit(t.io, t.allocator, &history, &tokens, .{ .from = history.items.len, .messages = &.{
+            .{ .role = "assistant", .tool_calls = &.{.{ .id = "c", .function = .{ .name = "run", .arguments = item.arguments } }} },
+            .{ .role = "tool", .tool_call_id = "c", .content = "result", .run_ok = case.message_ok },
+        }, .run_results = &.{.{ .tool_call_id = "c", .ok = case.result_ok }} });
+        const ref = try std.fmt.allocPrint(a, "{d}:0", .{step});
+        const found = try log.findSource(t.io, a, ref);
+        try t.expectEqual(case.eligible, found != null);
+        if (found) |value| try t.expectEqualDeep(item, value);
+    }
+}
+
 test "list finds top-level sessions with messages for a directory, newest first" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
@@ -293,6 +385,34 @@ test "list finds top-level sessions with messages for a directory, newest first"
     try t.expectEqualStrings("aaaa", all[1].id);
     try t.expectEqualStrings("first question", all[1].preview);
     try t.expectEqualStrings(all[0].path, try latest(t.io, a, dir, "/w"));
+}
+
+test "session listing retains only summaries of large records" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const large = try a.alloc(u8, 128 * 1024);
+    @memset(large, 'x');
+    const first = "first question\n";
+    const user = try std.mem.concat(a, u8, &.{ first, large });
+    const record = try std.fmt.allocPrint(a, "{f}\n{f}\n", .{
+        std.json.fmt(Record{ .cwd = "/w", .messages = &.{.{ .role = "system", .content = large }} }, .{ .emit_null_optional_fields = false }),
+        std.json.fmt(Record{ .from = 1, .messages = &.{.{ .role = "user", .content = user }} }, .{ .emit_null_optional_fields = false }),
+    });
+    for (0..8) |i| {
+        const name = try std.fmt.allocPrint(a, "{d}.jsonl", .{i});
+        try tmp.dir.writeFile(t.io, .{ .sub_path = name, .data = record });
+    }
+    var summaries: std.heap.ArenaAllocator = .init(t.allocator);
+    defer summaries.deinit();
+    const found = try list(t.io, summaries.allocator(), dir, "/w");
+    try t.expectEqual(@as(usize, 8), found.len);
+    for (found) |item| try t.expectEqualStrings("first question", item.preview);
+    try t.expect(summaries.queryCapacity() < large.len);
 }
 
 test "commit and replay preserve safe history, compaction and torn tail" {

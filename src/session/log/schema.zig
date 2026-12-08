@@ -173,7 +173,11 @@ pub fn apply(history: *std.ArrayList(provider.Message), record: Record) void {
 }
 
 pub fn parseRecord(a: std.mem.Allocator, line: []const u8) !Record {
-    const value = try std.json.parseFromSliceLeaky(std.json.Value, a, line, .{ .allocate = .alloc_always });
+    return parseRecordWithScratch(a, a, line);
+}
+
+pub fn parseRecordWithScratch(a: std.mem.Allocator, scratch: std.mem.Allocator, line: []const u8) !Record {
+    const value = try std.json.parseFromSliceLeaky(std.json.Value, scratch, line, .{ .allocate = .alloc_if_needed });
     if (value == .object) if (value.object.get("messages")) |messages| {
         if (messages == .array) for (messages.array.items) |*m| {
             if (m.* != .object) continue;
@@ -181,11 +185,39 @@ pub fn parseRecord(a: std.mem.Allocator, line: []const u8) !Record {
                 _ = m.object.swapRemove("reasoning_content");
                 if (legacy != .string) continue;
                 var reasoning: std.json.ObjectMap = .{};
-                try reasoning.put(a, "provider", .{ .string = "chat_completions" });
-                try reasoning.put(a, "data", legacy);
-                try m.object.put(a, "reasoning", .{ .object = reasoning });
+                try reasoning.put(scratch, "provider", .{ .string = "chat_completions" });
+                try reasoning.put(scratch, "data", legacy);
+                try m.object.put(scratch, "reasoning", .{ .object = reasoning });
             }
         };
     };
-    return std.json.parseFromValueLeaky(Record, a, value, .{ .ignore_unknown_fields = true });
+    const record = try std.json.parseFromValueLeaky(Record, a, value, .{ .ignore_unknown_fields = true });
+    // ArrayHashMap borrows its keys from the JSON value.
+    if (record.tuning) |tuning| for (tuning.map.keys()) |*key| {
+        key.* = try a.dupe(u8, key.*);
+    };
+    return record;
+}
+
+test "restored record owns strings after input and parse scratch are released" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+
+    const record = blk: {
+        var scratch: std.heap.ArenaAllocator = .init(t.allocator);
+        defer scratch.deinit();
+        const input = try t.allocator.dupe(u8,
+            \\{"tuning":{"deliv\u0065ry":"tool"},"messages":[
+            \\{"role":"assistant","content":"answer\nline","reasoning":{"provider":"codex","data":"modern"},"reasoning_\u0063ontent":"legacy\nline"},
+            \\{"role":"assistant","content":"plain","reasoning":{"provider":"codex","data":"preserved"},"reasoning_content":123}]}
+        );
+        defer t.allocator.free(input);
+        break :blk try parseRecordWithScratch(arena.allocator(), scratch.allocator(), input);
+    };
+    try t.expectEqual(Tuning.Delivery.tool, Tuning.fromLog(record.tuning.?).delivery);
+    try t.expectEqualStrings("answer\nline", record.messages[0].content.?);
+    try t.expectEqualDeep(provider.Reasoning{ .provider = .chat_completions, .data = "legacy\nline" }, record.messages[0].reasoning.?);
+    try t.expectEqualStrings("plain", record.messages[1].content.?);
+    try t.expectEqualDeep(provider.Reasoning{ .provider = .codex, .data = "preserved" }, record.messages[1].reasoning.?);
 }

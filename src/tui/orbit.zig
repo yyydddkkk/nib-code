@@ -5,6 +5,7 @@ pub const columns = 2;
 pub const prefix = "   ";
 pub const interval_ms = 32;
 const side = 22;
+const span: f32 = 50.0; // Keep the antialiased particle bounds inside the transparent perimeter.
 const Encoder = std.base64.standard.Encoder;
 const blue_on_dark: [3]u8 = .{ 108, 169, 255 };
 const blue_on_light: [3]u8 = .{ 29, 78, 183 };
@@ -37,9 +38,13 @@ pub const Display = struct {
         }
         const rgba = raster(now.frame * interval_ms, aspect, color);
         var encoded: [Encoder.calcSize(rgba.len)]u8 = undefined;
+        // vaxis has already finished its synchronized frame and restored cursor visibility.
+        try w.writeAll("\x1b[?2026h\x1b[?25l");
         try w.print("\x1b7\x1b[{d};{d}H\x1b_Ga=T,f=32,s={d},v={d},c={d},r=1,C=1,i={d},q=2;{s}\x1b\\\x1b8", .{
             at.y + 1, at.x + 1, side, side, columns, d.id.?, Encoder.encode(&encoded, &rgba),
         });
+        if (screen.cursor_vis) try w.writeAll("\x1b[?25h");
+        try w.writeAll("\x1b[?2026l");
         d.last = now;
     }
 };
@@ -82,19 +87,49 @@ fn raster(ms: u64, aspect: f32, color: [3]u8) [side * side * 4]u8 {
     const sx = @max(aspect, 1);
     const sy = @max(1 / aspect, 1);
     for (0..side) |row| for (0..side) |col| {
-        const x = (@as(f32, @floatFromInt(col)) + 0.5 - side / 2) * (44.0 / side) * sx;
-        const y = (@as(f32, @floatFromInt(row)) + 0.5 - side / 2) * (44.0 / side) * sy;
+        const x = (@as(f32, @floatFromInt(col)) + 0.5 - side / 2) * (span / side) * sx;
+        const y = (@as(f32, @floatFromInt(row)) + 0.5 - side / 2) * (span / side) * sy;
         var alpha: f32 = 0;
         for (dots) |dot| {
             const dx = x - dot.x;
             const dy = y - dot.y;
-            const coverage = std.math.clamp((dot.radius - @sqrt(dx * dx + dy * dy)) * (@as(f32, side) / 44) + 0.5, 0, 1);
+            const coverage = std.math.clamp((dot.radius - @sqrt(dx * dx + dy * dy)) * (@as(f32, side) / span) + 0.5, 0, 1);
             const a = coverage * dot.alpha;
             alpha += a * (1 - alpha);
         }
         bytes[(row * side + col) * 4 ..][0..4].* = .{ color[0], color[1], color[2], @intFromFloat(@round(alpha * 255)) };
     };
     return bytes;
+}
+
+test "orbit restores cursor visibility without leaving the cursor at the image" {
+    var vx: vaxis.Vaxis = undefined;
+    vx.screen = .{ .width = 120, .height = 32 };
+    vx.next_img_id = 1;
+    var display: Display = .{};
+    var buf: [4096]u8 = undefined;
+    for ([_]bool{ true, false }) |visible| {
+        vx.screen.cursor_vis = visible;
+        var w: std.Io.Writer = .fixed(&buf);
+        try display.draw(&vx, &w, .{ .x = 1, .y = 28 }, 0, null, true);
+        const output = w.buffered();
+        try std.testing.expect(std.mem.startsWith(u8, output, "\x1b[?2026h\x1b[?25l\x1b7\x1b[29;2H"));
+        try std.testing.expect(std.mem.endsWith(u8, output, if (visible) "\x1b\\\x1b8\x1b[?25h\x1b[?2026l" else "\x1b\\\x1b8\x1b[?2026l"));
+    }
+}
+
+test "orbit has a transparent perimeter throughout animation" {
+    for ([_]f32{ 0.7, 1, 1.4 }) |aspect| {
+        for (0..300) |frame| {
+            const pixels = raster(frame * interval_ms, aspect, blue_on_dark);
+            for (0..side) |i| {
+                try std.testing.expectEqual(@as(u8, 0), pixels[i * 4 + 3]);
+                try std.testing.expectEqual(@as(u8, 0), pixels[((side - 1) * side + i) * 4 + 3]);
+                try std.testing.expectEqual(@as(u8, 0), pixels[i * side * 4 + 3]);
+                try std.testing.expectEqual(@as(u8, 0), pixels[(i * side + side - 1) * 4 + 3]);
+            }
+        }
+    }
 }
 
 test "orbit particles remain visible and vary with depth" {

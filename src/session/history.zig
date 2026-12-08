@@ -2,8 +2,29 @@ const std = @import("std");
 const provider = @import("../provider.zig");
 const Fork = @import("../tools/agent/input.zig").Fork;
 
+pub fn copyPayload(a: std.mem.Allocator, value: anytype) std.mem.Allocator.Error!@TypeOf(value) {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .optional => return if (value) |item| try copyPayload(a, item) else null,
+        .pointer => |ptr| {
+            comptime std.debug.assert(ptr.size == .slice and ptr.sentinel() == null);
+            if (ptr.child == u8) return a.dupe(u8, value);
+            const items = try a.alloc(ptr.child, value.len);
+            for (value, items) |item, *out| out.* = try copyPayload(a, item);
+            return items;
+        },
+        .@"struct" => {
+            var result: T = undefined;
+            inline for (comptime std.meta.fieldNames(T)) |name| @field(result, name) = try copyPayload(a, @field(value, name));
+            return result;
+        },
+        .int, .bool, .float, .@"enum" => return value,
+        else => @compileError("unsupported history field: " ++ @typeName(T)),
+    }
+}
+
 pub fn snapshot(a: std.mem.Allocator, committed: []const provider.Message, pending: []const provider.Message) ![]const provider.Message {
-    // Message payloads already belong to the Session arena; only these arrays can move.
+    // Message payloads remain valid until history reclamation; background Runs block reclamation while borrowing snapshots.
     const messages = try a.alloc(provider.Message, committed.len + pending.len);
     @memcpy(messages[0..committed.len], committed);
     @memcpy(messages[committed.len..], pending);

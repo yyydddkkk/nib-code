@@ -1051,7 +1051,7 @@ test "cached append and resize match uncached markdown" {
                 win.y_off = offset;
                 win.clear();
                 _ = print(win, text[0..n], theme, true);
-                const expected = try a.dupe(vaxis.Cell, shot.screen.buf);
+                const expected = try a.dupe(vaxis.Screen.StoredCell, shot.screen.buf);
                 defer a.free(expected);
                 win.clear();
                 _ = cache.draw(a, win, text[0..n], theme, true);
@@ -1149,7 +1149,7 @@ test "syntax colored blocks stream like uncached ones" {
             try testing.expectEqual(print(win, text[0..n], theme_syntax, false), cache.draw(a, win, text[0..n], theme_syntax, false));
             win.clear();
             _ = print(win, text[0..n], theme_syntax, true);
-            const expected = try a.dupe(vaxis.Cell, shot.screen.buf);
+            const expected = try a.dupe(vaxis.Screen.StoredCell, shot.screen.buf);
             defer a.free(expected);
             win.clear();
             _ = cache.draw(a, win, text[0..n], theme_syntax, true);

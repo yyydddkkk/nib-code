@@ -80,6 +80,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             failure = ("error", "server_error", "mock transient after deltas")
         elif prompt == "stream context fatal":
             failure = ("response.failed", "context_length_exceeded", "mock context budget exceeded")
+        elif prompt == "stream policy fatal":
+            failure = ("error", "cyber_policy", "mock request flagged")
         elif prompt == "stream rate exhausted":
             failure = ("response.failed", "rate_limit_exceeded", "mock limit; try again in 20ms")
         elif prompt == "stream rate retry" and attempt == 0:

@@ -12,7 +12,7 @@ pub const tools_json =
     \\"parameters":{"type":"object","properties":{"code":{"type":"string",
     \\"description":"JavaScript source. Top-level await is allowed; the last expression's value is returned."},"cwd":{"type":"string","description":"Optional working directory for this Run's file, search, and bash tools. Relative to the Session directory. Does not change writable roots."}},
     \\"required":["code"]}}},
-    \\{"type":"function","function":{"name":"rerun","description":"Apply exact edits to a failed Run source reference and execute from the beginning in a fresh sandbox. Prior effects may repeat. Each old_text must match exactly once; edits apply in order.","parameters":{"type":"object","properties":{"base":{"type":"string"},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["base","edits"]}}}]
+    \\{"type":"function","function":{"name":"rerun","description":"Execute a completed Run again from the beginning in a fresh sandbox, optionally applying exact edits. Base is the Session's 1-based assistant Step and 0-based Run index (e.g. 12:0). Prior effects may repeat. Each old_text must match exactly once; edits apply in order.","parameters":{"type":"object","properties":{"base":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["base"]}}}]
 ;
 
 /// Prompt lines that compensate for current models. Each id is registered in
@@ -202,7 +202,7 @@ test "system prompt documents every tool in JavaScript" {
     try std.testing.expect(std.mem.indexOf(u8, prompt, "{{llm_options}}") == null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "TypeScript") == null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "backticks, ${ or backslashes") != null);
-    try std.testing.expect(std.mem.indexOf(u8, prompt, "last expression and console.log output share 16 KiB per Run") != null);
+    try std.testing.expect(std.mem.indexOf(u8, prompt, "last expression and console.log output share 32 KiB per Run") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "tool results inside JS remain complete") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to 8 at a time.") != null);
     try std.testing.expect(std.mem.indexOf(u8, prompt, "With semicolons, a bash call normally reports only the last command's exit status.") != null);
@@ -237,10 +237,10 @@ test "MCP API descriptions enter context only with enabled servers" {
 
 test "system prompt renders configured Run display budget" {
     const t = std.testing;
-    var host: tools.Tools = .{ .io = t.io, .home = "/unused", .cfg = .{ .base_url = "", .api_key = "", .model = "m", .limits = .{ .run_output_bytes = 32768 } } };
+    var host: tools.Tools = .{ .io = t.io, .home = "/unused", .cfg = .{ .base_url = "", .api_key = "", .model = "m", .limits = .{ .run_output_bytes = 16384 } } };
     const system = try renderSystem(t.allocator, "/work", &host, .default, null);
     defer t.allocator.free(system);
-    try t.expect(std.mem.indexOf(u8, system, "share 32 KiB per Run") != null);
+    try t.expect(std.mem.indexOf(u8, system, "share 16 KiB per Run") != null);
     try t.expect(std.mem.indexOf(u8, system, "known regression tests, expected results/fixtures and formatting") != null);
 }
 

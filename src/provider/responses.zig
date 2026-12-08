@@ -97,7 +97,7 @@ pub fn stream(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.
             }
             if (detail.*) |d| gpa.free(d);
             detail.* = null;
-            if (sink.timing) |timing| timing.used = 0;
+            if (sink.timing) |timing| timing.clearArguments();
             return streamSse(gpa, out, client, cfg, cache_key, messages, tools_json, max_tokens, sink, cancel, detail, monitor);
         };
     }
@@ -135,8 +135,14 @@ fn fallbackError(err: anyerror) bool {
 fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, forward: *WsForward, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor, state: *ws_state.State) anyerror!p.Reply {
     const sink: p.Sink = .{ .ctx = forward, .onDelta = WsForward.delta, .onData = WsForward.data, .onToolArguments = WsForward.arguments, .timing = forward.sink.timing, .codex_state = state, .monitor = monitor };
     errdefer state.reset(gpa);
-    const body = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    var request_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer request_arena.deinit();
+    const a = request_arena.allocator();
+    var spans: InputSources = .{ .allocator = a };
+    const encoded = try encodeRequest(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens, if (forward.sink.stable_reasoning) &spans else null);
+    defer gpa.free(encoded.body);
+    var request = try encoded.forWebSocket(a);
+    request.sources = spans.items.items;
     var auth = try credentials(gpa, client, cfg, detail, null);
     defer auth.deinit();
     const bearer = try std.fmt.allocPrint(gpa, "Bearer {s}", .{auth.access_token});
@@ -182,12 +188,14 @@ fn streamWebSocket(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.
     defer monitor.detach(socket.connection);
     var observed = try socket.observe(gpa, monitor, sink);
     defer socket.saveReader(&observed.reader);
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
     for (0..2) |attempt| {
-        const payload = try state.payload(arena.allocator(), body, attempt != 0);
-        try socket.send(1, payload);
-        const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, body) catch |err| {
+        {
+            var payload_arena: std.heap.ArenaAllocator = .init(gpa);
+            defer payload_arena.deinit();
+            const payload = try state.payload(payload_arena.allocator(), gpa, request, attempt != 0);
+            try socket.sendParts(1, &payload);
+        }
+        const reply = readEvents(gpa, out, &observed.reader, sink, cancel, detail, socket, request) catch |err| {
             if (err == error.PreviousResponseNotFound and attempt == 0 and state.last.incremental and !forward.emitted) {
                 state.clearPrevious(gpa);
                 state.last.fallback_reason = "previous_response_not_found";
@@ -212,8 +220,8 @@ fn routingHint(gpa: std.mem.Allocator, model: []const u8, tier: ?[]const u8) ![]
 }
 
 fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.Client, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, monitor: *idle.Monitor) !p.Reply {
-    const body = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
-    defer gpa.free(body);
+    var body: ?[]u8 = try requestBody(gpa, client.io, cfg, cache_key, messages, tools_json, max_tokens);
+    defer if (body) |bytes| gpa.free(bytes);
     const url = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ std.mem.trimEnd(u8, cfg.base_url, "/"), if (cfg.provider == .codex) "codex/responses" else "responses" });
     defer gpa.free(url);
     var rejected: ?[]u8 = null;
@@ -241,11 +249,15 @@ fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.C
             .extra_headers = codex_headers[0..header_count],
         });
         defer req.deinit();
-        req.transfer_encoding = .{ .content_length = body.len };
+        req.transfer_encoding = .{ .content_length = body.?.len };
         var writer = try req.sendBodyUnflushed(&.{});
-        try writer.writer.writeAll(body);
+        try writer.writer.writeAll(body.?);
         try writer.end();
         try req.connection.?.flush();
+        if (cfg.provider != .codex) {
+            gpa.free(body.?);
+            body = null;
+        }
         monitor.attach(req.connection.?);
         defer monitor.detach(req.connection.?);
         var response = try req.receiveHead(&.{});
@@ -269,6 +281,8 @@ fn streamSse(gpa: std.mem.Allocator, out: std.mem.Allocator, client: *std.http.C
             detail.* = try std.fmt.allocPrint(gpa, "Codex request failed (HTTP {d})", .{status});
             return if (status == 429 or status >= 500) error.HttpTransient else error.HttpStatus;
         }
+        if (body) |bytes| gpa.free(bytes);
+        body = null;
         var observed = try body_reader.Reader.init(gpa, reader, monitor, sink);
         defer observed.deinit(gpa);
         return readStream(gpa, out, &observed.reader, sink, cancel, detail);
@@ -317,15 +331,57 @@ pub fn usesDeveloperSystem(cfg: p.Config) bool {
 }
 
 pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32) ![]u8 {
+    return (try encodeRequest(gpa, io, cfg, cache_key, messages, tools_json, max_tokens, null)).body;
+}
+
+const EncodedRequest = struct {
+    body: []u8,
+    input_field: usize,
+    input_end: usize,
+
+    fn forWebSocket(encoded: EncodedRequest, a: std.mem.Allocator) !ws_state.Request {
+        const properties = try std.mem.concat(a, u8, &.{ encoded.body[0..encoded.input_field], encoded.body[encoded.input_end..] });
+        return .{
+            .input = encoded.body[encoded.input_field + input_key.len .. encoded.input_end],
+            .properties = properties,
+        };
+    }
+};
+
+const input_key = ",\"input\":";
+
+const InputSources = struct {
+    allocator: std.mem.Allocator,
+    items: std.ArrayList(ws_state.Source) = .empty,
+};
+
+fn encodeRequest(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key: []const u8, messages: []const p.Message, tools_json: []const u8, max_tokens: ?u32, sources: ?*InputSources) !EncodedRequest {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    var input: std.Io.Writer.Allocating = .init(a);
-    const w = &input.writer;
-    try w.writeByte('[');
-    var separator: []const u8 = "";
+    var reasoning_scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer reasoning_scratch.deinit();
     const developer_system = usesDeveloperSystem(cfg);
     var instructions: []const u8 = default_instructions;
+    if (!developer_system) {
+        var reversed = std.mem.reverseIterator(messages);
+        while (reversed.next()) |m| {
+            if (std.mem.eql(u8, m.role, "system")) {
+                instructions = m.content orelse continue;
+                break;
+            }
+        }
+    }
+
+    var body: std.Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
+    const w = &body.writer;
+    try w.print(
+        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f}
+    , .{ std.json.fmt(cfg.model, .{}), std.json.fmt(cache_key, .{}), std.json.fmt(instructions, .{}) });
+    const input_field = body.written().len;
+    try w.writeAll(input_key ++ "[");
+    var separator: []const u8 = "";
     var pending_images: std.ArrayList(InputItem) = .empty;
     for (messages, 0..) |m, index| {
         if (std.mem.eql(u8, m.role, "system")) {
@@ -334,18 +390,32 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
                     try w.print("{s}{f}", .{ separator, std.json.fmt(.{ .role = "developer", .content = text }, .{}) });
                     separator = ",";
                 };
-            } else {
-                instructions = m.content orelse instructions;
             }
             continue;
         }
         if (m.reasoning) |r| if (r.compatible(cfg)) {
-            const items = try std.json.parseFromSliceLeaky([]const std.json.Value, a, r.data, .{});
-            for (items) |raw| {
-                const item = if (r.includes_output) (try ws_state.normalize(a, raw) orelse return error.InvalidResponse) else raw;
-                try w.print("{s}{f}", .{ separator, std.json.fmt(item, .{}) });
+            const scratch = reasoning_scratch.allocator();
+            defer _ = reasoning_scratch.reset(.retain_capacity);
+            var scanner: std.json.Scanner = .initCompleteInput(scratch, r.data);
+            defer scanner.deinit();
+            if (try scanner.next() != .array_begin) return error.InvalidResponse;
+            while (try scanner.peekNextTokenType() != .array_end) {
+                const raw_start = scanner.cursor;
+                const raw = try std.json.Value.jsonParse(scratch, &scanner, .{ .max_value_len = r.data.len });
+                const item = if (r.includes_output) (try ws_state.normalize(scratch, raw) orelse return error.InvalidResponse) else raw;
+                try w.writeAll(separator);
+                const start = body.written().len;
+                try w.print("{f}", .{std.json.fmt(item, .{})});
+                if (sources) |source| {
+                    const stored = r.data[raw_start..scanner.cursor];
+                    if (stored.len > @sizeOf(ws_state.Source) + 4 and std.mem.eql(u8, stored, body.written()[start..])) {
+                        try source.items.append(source.allocator, .{ .offset = start - (input_field + input_key.len), .bytes = stored });
+                    }
+                }
                 separator = ",";
             }
+            _ = try scanner.next();
+            if (try scanner.next() != .end_of_document) return error.InvalidResponse;
             if (r.includes_output) continue;
         };
         if (std.mem.eql(u8, m.role, "tool")) {
@@ -405,6 +475,7 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
         }
     }
     try w.writeByte(']');
+    const input_end = body.written().len;
     const tools = try std.json.parseFromSliceLeaky([]const struct { function: struct { name: []const u8, description: []const u8, parameters: std.json.Value } }, a, tools_json, .{ .ignore_unknown_fields = true });
     var tool_writer: std.Io.Writer.Allocating = .init(a);
     try tool_writer.writer.writeByte('[');
@@ -424,9 +495,56 @@ pub fn requestBody(gpa: std.mem.Allocator, io: std.Io, cfg: p.Config, cache_key:
     else
         "";
     const service_tier = if (cfg.codexServiceTier()) |tier| try std.fmt.allocPrint(a, ",\"service_tier\":{f}", .{std.json.fmt(tier, .{})}) else "";
-    return std.fmt.allocPrint(gpa,
-        \\{{"model":{f},"prompt_cache_key":{f},"store":false,"stream":true,"instructions":{f},"input":{s},"include":["reasoning.encrypted_content"]{s}{s}{s}{s}}}
-    , .{ std.json.fmt(cfg.model, .{}), std.json.fmt(cache_key, .{}), std.json.fmt(instructions, .{}), input.written(), if (tools.len == 0) "" else try std.fmt.allocPrint(a, ",\"tools\":{s}", .{tool_writer.written()}), reasoning, format, service_tier });
+    try w.writeAll(",\"include\":[\"reasoning.encrypted_content\"]");
+    if (tools.len != 0) try w.print(",\"tools\":{s}", .{tool_writer.written()});
+    try w.print("{s}{s}{s}}}", .{ reasoning, format, service_tier });
+    return .{ .body = try body.toOwnedSlice(), .input_field = input_field, .input_end = input_end };
+}
+
+test "WebSocket borrows the encoded input and keeps remaining request properties in order" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cfg: p.Config = .{ .provider = .codex, .base_url = "", .api_key = "", .model = "gpt-6.1-terra" };
+    const messages: []const p.Message = &.{
+        .{ .role = "system", .content = "Literal JSON: [\"input\"]" },
+        .{ .role = "user", .content = "Escaped input: ], [\n你好" },
+    };
+    for ([_][]const p.Message{ messages[0..1], messages }) |history| {
+        const encoded = try encodeRequest(a, t.io, cfg, "key", history, "[]", null, null);
+        const ws = try encoded.forWebSocket(a);
+        var body = try std.json.parseFromSliceLeaky(std.json.Value, a, encoded.body, .{});
+        const input = body.object.fetchOrderedRemove("input").?.value;
+        try t.expectEqualStrings(try std.json.Stringify.valueAlloc(a, input, .{}), ws.input);
+        try t.expectEqualStrings(try std.json.Stringify.valueAlloc(a, body, .{}), ws.properties);
+    }
+}
+
+test "Responses keeps exact request bytes with interleaved system messages" {
+    const t = std.testing;
+    const messages: []const p.Message = &.{
+        .{ .role = "system", .content = "first" },
+        .{ .role = "user", .content = "quoted \"text\"" },
+        .{ .role = "system", .content = "last\nsystem" },
+        .{ .role = "system" },
+    };
+    const tools =
+        \\[{"type":"function","function":{"name":"other","description":"test","parameters":{"type":"object"}}}]
+    ;
+    const legacy: p.Config = .{ .provider = .openai, .model = "gpt-6.1-sol", .base_url = "", .api_key = "", .reasoning_summary = .auto };
+    const old_body = try requestBody(t.allocator, t.io, legacy, "key", messages, tools, null);
+    defer t.allocator.free(old_body);
+    try t.expectEqualStrings(
+        \\{"model":"gpt-6.1-sol","prompt_cache_key":"key","store":false,"stream":true,"instructions":"last\nsystem","input":[{"role":"user","content":"quoted \"text\""}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"other","description":"test","parameters":{"type":"object"},"strict":false}],"reasoning":{"summary":"auto"}}
+    , old_body);
+    var modern = legacy;
+    modern.model = "gpt-6.2-sol";
+    const new_body = try requestBody(t.allocator, t.io, modern, "key", messages, tools, null);
+    defer t.allocator.free(new_body);
+    try t.expectEqualStrings(
+        \\{"model":"gpt-6.2-sol","prompt_cache_key":"key","store":false,"stream":true,"instructions":"You are a helpful assistant.","input":[{"role":"developer","content":"first"},{"role":"user","content":"quoted \"text\""},{"role":"developer","content":"last\nsystem"}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"other","description":"test","parameters":{"type":"object"},"strict":false}],"reasoning":{"summary":"auto"}}
+    , new_body);
 }
 
 test "Responses only requests Fast for supported Codex GPT models when enabled" {
@@ -497,15 +615,17 @@ const ResponseEvent = struct {
 };
 
 fn readStream(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !p.Reply {
-    return readEvents(gpa, out, reader, sink, cancel, detail, null, "");
+    return readEvents(gpa, out, reader, sink, cancel, detail, null, null);
 }
 
-fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, socket: ?*websocket.Connection, body: []const u8) anyerror!p.Reply {
+fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Reader, sink: p.Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8, socket: ?*websocket.Connection, request: ?ws_state.Request) anyerror!p.Reply {
     var parser: sse.Parser = .{};
     defer parser.deinit(gpa);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     var items: std.ArrayList(?std.json.Value) = .empty;
@@ -514,11 +634,13 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     var usage: p.Usage = .{};
     var line: std.Io.Writer.Allocating = .init(gpa);
     defer line.deinit();
-    var event_type: []const u8 = "before_event";
+    var event_type: std.ArrayList(u8) = .empty;
+    defer event_type.deinit(gpa);
+    try event_type.appendSlice(gpa, "before_event");
     var event_index: usize = 0;
     var stage: []const u8 = "parse";
     errdefer if (detail.* == null) {
-        detail.* = std.fmt.allocPrint(gpa, "Codex stream context: stage={s}, event={s}, output_index={d}, items={d}, pending={d}", .{ stage, event_type, event_index, items.items.len, pending }) catch null;
+        detail.* = std.fmt.allocPrint(gpa, "Codex stream context: stage={s}, event={s}, output_index={d}, items={d}, pending={d}", .{ stage, event_type.items, event_index, items.items.len, pending }) catch null;
     };
     while (true) {
         if (cancel.load(.acquire)) return error.Canceled;
@@ -526,10 +648,10 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
         stage = "parse";
         const data = if (socket) |ws| ws.message(reader, &line) catch |err| {
             if (sink.codex_state) |state| {
-                state.stale_socket = state.reused and std.mem.eql(u8, event_type, "before_event") and
+                state.stale_socket = state.reused and std.mem.eql(u8, event_type.items, "before_event") and
                     (err == error.WebSocketClosed or err == error.EndOfStream);
             }
-            detail.* = try std.fmt.allocPrint(gpa, "Codex WebSocket read failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type, event_index });
+            detail.* = try std.fmt.allocPrint(gpa, "Codex WebSocket read failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type.items, event_index });
             return err;
         } else data: {
             line.clearRetainingCapacity();
@@ -541,11 +663,13 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             reader.toss(1);
             break :data (try parser.feed(gpa, line.written())) orelse continue;
         };
-        const ev = std.json.parseFromSliceLeaky(ResponseEvent, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| {
-            detail.* = try std.fmt.allocPrint(gpa, "Codex event decode failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type, event_index });
+        defer _ = scratch.reset(.retain_capacity);
+        const ev = std.json.parseFromSliceLeaky(ResponseEvent, scratch.allocator(), data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| {
+            detail.* = try std.fmt.allocPrint(gpa, "Codex event decode failed: {s}; last event={s}, output_index={d}", .{ @errorName(err), event_type.items, event_index });
             return error.InvalidResponse;
         };
-        event_type = ev.type;
+        event_type.clearRetainingCapacity();
+        try event_type.appendSlice(gpa, ev.type);
         event_index = ev.output_index;
         stage = "event";
         if (sink.monitor) |monitor| {
@@ -570,7 +694,7 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
                 }
             };
         };
-        if (sink.timing) |timing| observeTiming(timing, ev);
+        if (sink.timing) |timing| try observeTiming(timing, ev);
         if (std.mem.eql(u8, ev.type, "response.output_text.delta") or std.mem.eql(u8, ev.type, "response.refusal.delta")) {
             const delta = ev.delta orelse return error.InvalidResponse;
             try text.appendSlice(gpa, delta);
@@ -584,7 +708,9 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
             if (ev.output_index > 256) return error.InvalidResponse;
             while (items.items.len <= ev.output_index) try items.append(gpa, null);
             if (items.items[ev.output_index] != null) return error.InvalidResponse;
-            items.items[ev.output_index] = ev.item orelse return error.InvalidResponse;
+            _ = scratch.reset(.free_all);
+            const retained = try std.json.parseFromSliceLeaky(ResponseEvent, a, data, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+            items.items[event_index] = retained.item orelse return error.InvalidResponse;
             pending -|= 1;
         } else if (std.mem.eql(u8, ev.type, "response.failed") or std.mem.eql(u8, ev.type, "error") or std.mem.eql(u8, ev.type, "response.incomplete")) {
             return streamFailure(gpa, ev, detail);
@@ -594,7 +720,7 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
                 return streamFailure(gpa, ev, detail);
             };
             if (pending != 0) return incompleteResponse(gpa, detail);
-            if (socket != null) if (sink.codex_state) |state| try state.remember(gpa, body, response.id, items.items);
+            if (request) |encoded| if (sink.codex_state) |state| try state.remember(gpa, encoded, response.id, items.items);
             if (response.usage) |u| usage = .{ .prompt_tokens = u.input_tokens, .completion_tokens = u.output_tokens, .prompt_cache_hit_tokens = if (u.input_tokens_details) |d| d.cached_tokens else 0, .prompt_cache_write_tokens = if (u.input_tokens_details) |d| d.cache_write_tokens else 0 };
             break;
         }
@@ -625,9 +751,9 @@ fn readEvents(gpa: std.mem.Allocator, out: std.mem.Allocator, reader: *std.Io.Re
     return .{ .text = try out.dupe(u8, text.items), .phase = phase, .reasoning = if (replayable and items.items.len > 0) .{ .provider = .codex, .data = try std.json.Stringify.valueAlloc(out, items.items, .{}), .includes_output = true } else if (reasoning.items.len > 0) .{ .provider = .codex, .data = try std.json.Stringify.valueAlloc(out, reasoning.items, .{}) } else null, .tool_calls = try out.dupe(p.ToolCall, calls.items), .usage = usage };
 }
 
-fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) void {
+fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) !void {
     if (std.mem.eql(u8, ev.type, "response.function_call_arguments.delta") or std.mem.eql(u8, ev.type, "response.custom_tool_call_input.delta")) {
-        if (ev.delta) |delta| timing.arguments(ev.output_index, delta.len);
+        if (ev.delta) |delta| try timing.arguments(ev.output_index, delta.len);
     } else if (std.mem.eql(u8, ev.type, "response.output_item.added") or std.mem.eql(u8, ev.type, "response.output_item.done")) {
         const item = ev.item orelse return;
         if (item != .object) return;
@@ -637,9 +763,9 @@ fn observeTiming(timing: *p.ModelTiming, ev: ResponseEvent) void {
         const args = item.object.get(key) orelse return;
         if (args != .string) return;
         if (std.mem.eql(u8, ev.type, "response.output_item.added")) {
-            timing.arguments(ev.output_index, args.string.len);
+            try timing.arguments(ev.output_index, args.string.len);
         } else {
-            timing.finalArguments(ev.output_index, args.string.len);
+            try timing.finalArguments(ev.output_index, args.string.len);
         }
     }
 }
@@ -704,7 +830,7 @@ fn fatalStreamCode(code: []const u8) bool {
         "invalid_request_error",   "invalid_request",    "bad_request",        "unauthorized",
         "authentication_error",    "invalid_api_key",    "permission_denied",  "forbidden",
         "not_found",               "method_not_allowed", "request_too_large",  "unsupported_media_type",
-        "unprocessable_entity",
+        "unprocessable_entity",    "cyber_policy",
     }) |known| if (std.mem.eql(u8, code, known)) return true;
     return false;
 }
@@ -773,6 +899,35 @@ test "GPT-6.2+ on Codex and OpenAI sends system prompt as leading developer inpu
             try t.expectEqualStrings("user", input[0].object.get("role").?.string);
         }
     }
+}
+
+test "Responses serializes each restored reasoning message before reusing scratch" {
+    const t = std.testing;
+    const cfg: p.Config = .{ .provider = .openai, .model = "gpt-6.2-sol", .base_url = "", .api_key = "" };
+    const messages: []const p.Message = &.{
+        .{ .role = "assistant", .content = "do not duplicate", .reasoning = .{
+            .provider = .openai,
+            .model = cfg.model,
+            .includes_output = true,
+            .data =
+            \\[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first\n"},{"type":"refusal","refusal":"second"}],"phase":"commentary"}]
+            ,
+        } },
+        .{ .role = "assistant", .content = "final text", .reasoning = .{
+            .provider = .openai,
+            .model = cfg.model,
+            .data =
+            \\[{"type":"reasoning","encrypted_content":"second\u0041"}]
+            ,
+        } },
+        .{ .role = "user", .content = "next" },
+    };
+    const body = try requestBody(t.allocator, t.io, cfg, "test", messages, "[]", null);
+    defer t.allocator.free(body);
+    const expected =
+        \\"input":[{"role":"assistant","content":"first\nsecond","phase":"commentary"},{"type":"reasoning","encrypted_content":"secondA"},{"role":"assistant","content":"final text"},{"role":"user","content":"next"}]
+    ;
+    try t.expect(std.mem.indexOf(u8, body, expected) != null);
 }
 
 test "Codex reasoning mapping and readable summaries" {
@@ -905,6 +1060,7 @@ test "Codex stream errors preserve reasons and distinguish retryable failures" {
     try expectStreamFailure("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too much context\"}}}", error.ProviderFailed, "context_length_exceeded", "too much context");
     try expectStreamFailure("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"usage_not_included\"}}}", error.ProviderFailed, "usage_not_included", "usage_not_included");
     try expectStreamFailure("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", error.ProviderTransient, "max_output_tokens", "max_output_tokens");
+    try expectStreamFailure("{\"type\":\"error\",\"code\":\"cyber_policy\",\"message\":\"Request flagged\"}", error.ProviderFailed, "cyber_policy", "Request flagged");
     try expectStreamFailure("{\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"try again in 30ms\"}", error.RateLimited, "rate_limit_exceeded", "try again in 30ms");
     try expectStreamFailure("{\"type\":\"response.completed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"invalid_prompt\",\"message\":\"bad prompt\"}}}", error.ProviderFailed, "invalid_prompt", "bad prompt");
     try expectStreamFailure("{\"type\":\"error\",\"code\":400,\"message\":\"bad request\"}", error.ProviderFailed, "400", "bad request");
@@ -921,12 +1077,14 @@ test "Codex malformed events report the decoder failure without event contents" 
     const Sink = struct {
         fn delta(_: *anyopaque, _: p.Kind, _: []const u8) !void {}
     };
-    var reader: std.Io.Reader = .fixed("data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":42,\"private\":\"hidden\"}\n\n");
+    var reader: std.Io.Reader = .fixed("data: {\"type\":\"response.created\",\"output_index\":2}\n\n" ++
+        "data: {\"type\":\"response.custom_tool_call_input.delta\",\"delta\":42,\"private\":\"hidden\"}\n\n");
     var cancel: std.atomic.Value(bool) = .init(false);
     var detail: ?[]u8 = null;
     defer if (detail) |value| t.allocator.free(value);
     try t.expectError(error.InvalidResponse, readStream(t.allocator, t.allocator, &reader, .{ .ctx = &cancel, .onDelta = Sink.delta }, &cancel, &detail));
     try t.expect(std.mem.indexOf(u8, detail.?, "Codex event decode failed: UnexpectedToken") != null);
+    try t.expect(std.mem.indexOf(u8, detail.?, "last event=response.created, output_index=2") != null);
     try t.expect(std.mem.indexOf(u8, detail.?, "hidden") == null);
 }
 
@@ -1027,7 +1185,8 @@ test "Codex parser times argument deltas and final-only calls at sparse output i
     var cancel: std.atomic.Value(bool) = .init(false);
     var detail: ?[]u8 = null;
     defer if (detail) |text| t.allocator.free(text);
-    var timing: p.ModelTiming = .init(t.io, .now(t.io, .awake));
+    var timing: p.ModelTiming = .init(t.allocator, t.io, .now(t.io, .awake));
+    defer timing.deinit();
     var reader: std.Io.Reader = .fixed(bytes.written());
     const reply = try readStream(t.allocator, out, &reader, .{ .ctx = &count, .onDelta = Counter.delta, .timing = &timing }, &cancel, &detail);
     try t.expectEqual(@as(usize, 0), count);

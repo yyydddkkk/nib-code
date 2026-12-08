@@ -79,6 +79,7 @@ Tool descriptions and system prompts state facts and costs for models to weigh, 
 - [tool-delegation.md](tool-delegation.md): read / llm / agent choices, interfaces, delegation implementation
 - [compromises.md](compromises.md): model patches, implementation compromises, hardcoded policies
 - [developing.md](developing.md): feature worktrees and daily `nib-dev` installs from local `dev`
+- [full-agent-memory.md](full-agent-memory.md): complete-agent memory accounting, workloads and iteration loop
 - [ci.md](ci.md): PR gate, full validation, and release-metadata fast path
 - [releasing.md](releasing.md): stable release preparation and publication
 - [releases/](releases/): release notes (latest: [0.19.0](releases/0.19.0.md))
@@ -119,6 +120,7 @@ Run tool concurrency, nib ask --json, and `tools.agent` are implemented; see ADR
 ## Measurements
 
 - [Current prompt footprint, binary size, RSS, and comparisons](benchmarks.md)
+- [Lite line interface](lite.md): Linux x86-64 usage, RSS measurements, and an Apple silicon porting checklist.
 - [Idle memory experiments](memory-experiments.md): where idle RSS goes, what was tried, what to try next
 - [Native tool scheduling benchmark](scheduler-benchmark.md): model-free ReleaseFast phase timings, recording controls, observer overhead, and worker-reuse decision.
 

@@ -83,38 +83,43 @@ pub const PollTarget = struct {
     }
 };
 
-pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+pub const Executed = struct { cwd: ?[]const u8 = null, scope_id: ?usize = null, executed_source: ?[]const u8 = null, images: []const Image = &.{}, output: []const u8, error_text: ?[]const u8 = null, completion_summary: ?[]const u8 = null, changed_files: ?usize = null, ok: bool, empty: bool = false, run_ms: ?u64 = null, remaining_steps: ?usize = null, tool_summary: ?ToolSummary = null, background_id: ?[]const u8 = null };
+
+pub fn isRun(name: []const u8) bool {
+    return std.mem.eql(u8, name, "run") or std.mem.eql(u8, name, "rerun");
+}
 
 /// Output is arena-owned.
 pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const std.atomic.Value(bool), timing: *sandbox.RunTiming) !Executed {
-    const a = s.arena.allocator();
+    const a = s.history_arena.allocator();
+    var arguments_arena: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);
+    defer arguments_arena.deinit();
+    const args_allocator = arguments_arena.allocator();
     const rerun = std.mem.eql(u8, call.function.name, "rerun");
-    if (!rerun and !std.mem.eql(u8, call.function.name, "run"))
+    if (!isRun(call.function.name))
         return .{ .ok = false, .output = try a.dupe(u8, "error: expected run or rerun") };
     var base: ?[]const u8 = null;
     var requested_cwd: ?[]const u8 = null;
     const code: []const u8 = if (rerun) resolve: {
-        const args = std.json.parseFromSlice(Rerun, a, call.function.arguments, .{}) catch
-            return .{ .ok = false, .output = "error: expected {base: string, edits: [{old_text: string, new_text: string}]}" };
-        base = args.value.base;
-        const source = try s.log.findSource(s.io, a, args.value.base) orelse
+        const args = std.json.parseFromSliceLeaky(Rerun, args_allocator, call.function.arguments, .{}) catch
+            return .{ .ok = false, .output = "error: expected {base: string, edits?: [{old_text: string, new_text: string}]}" };
+        base = args.base;
+        const source = try s.log.findSource(s.io, args_allocator, args.base) orelse
             return .{ .ok = false, .output = "error: base source unavailable in this Session" };
         requested_cwd = source.cwd;
-        if (!source.failed) return .{ .ok = false, .output = "error: base must be a completed failed script" };
-        if (args.value.edits.len == 0) return .{ .ok = false, .output = "error: at least one edit is required" };
-        switch (try patch(a, source.code, args.value.edits)) {
-            .source => |patched| break :resolve patched,
+        switch (try patch(args_allocator, source.code, args.edits)) {
+            .source => |patched| break :resolve try a.dupe(u8, patched),
             .invalid => |invalid| return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: edit {d} of {d}: {s}; each edit searches the source after earlier edits", .{
-                invalid.index + 1, args.value.edits.len, invalid.reason,
+                invalid.index + 1, args.edits.len, invalid.reason,
             }) },
         }
     } else resolve: {
         const Args = struct { code: []const u8, cwd: ?[]const u8 = null };
-        const args = std.json.parseFromSlice(Args, a, call.function.arguments, .{ .ignore_unknown_fields = true }) catch
+        const args = std.json.parseFromSliceLeaky(Args, args_allocator, call.function.arguments, .{ .ignore_unknown_fields = true }) catch
             return .{ .ok = false, .output = "error: expected Run arguments {code: string, cwd?: string}" };
-        requested_cwd = if (std.mem.eql(u8, call.type, "custom")) customCwd(a, args.value.code) catch
-            return .{ .ok = false, .output = "error: expected a JSON string after // @cwd:" } else args.value.cwd;
-        break :resolve args.value.code;
+        requested_cwd = if (std.mem.eql(u8, call.type, "custom")) customCwd(args_allocator, args.code) catch
+            return .{ .ok = false, .output = "error: expected a JSON string after // @cwd:" } else args.cwd;
+        break :resolve args.code;
     };
     const cwd = if (requested_cwd) |requested| resolved: {
         const dir = @import("../tools/working_dir.zig").WorkingDir.open(&s.tools, s.gpa, requested, null) catch |err|
@@ -124,7 +129,7 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
             return .{ .ok = false, .output = "error: original Run cwd no longer resolves to the same directory" };
         break :resolved try a.dupe(u8, dir.path);
     } else null;
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = false });
+    try s.log.source(s.io, s.gpa, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = false });
     try sink.emit(sink.ctx, .{ .run_start = .{ .code = code, .cwd = cwd } });
     const before_omitted = timing.omitted;
     const started: std.Io.Clock.Timestamp = .now(s.io, .awake);
@@ -150,17 +155,27 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     if (o.hook_notice.len > 0) try sink.emit(sink.ctx, .{ .notice = o.hook_notice });
     const remaining_steps = if (s.cfg.limits.max_steps) |limit| limit -| s.steps else null;
     const failed = !o.ok and !cancel.load(.acquire) and !std.mem.eql(u8, o.text, "Error: run timed out");
-    try s.log.source(s.io, a, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
-    const save: ?output_format.Save = if (try s.tools.outputsDir(a)) |dir| .{ .io = s.io, .dir = dir } else null;
+    try s.log.source(s.io, s.gpa, .{ .step = s.log.steps + 1, .run = timing.run_index, .code = code, .cwd = cwd, .base = base, .arguments = call.function.arguments, .failed = failed });
     const summary = try output_format.completionSummary(a, o, ran.?.changes);
-    const formatted = try output_format.formatCompletion(a, o, s.cfg.limits.run_output_bytes, save, summary);
-    const referenced = if (failed) try std.fmt.allocPrint(a, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, s.log.steps + 1, timing.run_index }) else formatted;
-    const output = try output_format.stepLimitOutput(a, referenced, remaining_steps);
+    const output = formatted: {
+        var scratch: std.heap.ArenaAllocator = .init(s.history_arena.child_allocator);
+        defer scratch.deinit();
+        const temporary = scratch.allocator();
+        const save: ?output_format.Save = if (try s.tools.outputsDir(temporary)) |dir| .{ .io = s.io, .dir = dir } else null;
+        const formatted = try output_format.formatCompletion(temporary, o, s.cfg.limits.run_output_bytes, save, summary);
+        const referenced = if (failed) try std.fmt.allocPrint(temporary, "{s}\nSource: {d}:{d} (rerun executes from the beginning; prior effects may repeat)", .{ formatted, s.log.steps + 1, timing.run_index }) else formatted;
+        break :formatted try a.dupe(u8, try output_format.stepLimitOutput(temporary, referenced, remaining_steps));
+    };
     const run_ms = timing.elapsed();
     const tool_summary = try ToolSummary.init(a, timing.entries[0..timing.count], timing.run_index, timing.omitted - before_omitted);
     try tool_summary.annotateViews(a, ran.?.images);
     try sink.emit(sink.ctx, .{ .run_end = .{ .cwd = cwd, .ok = o.ok, .output = output, .changes = ran.?.changes, .tool_summary = tool_summary } });
-    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+    return .{ .cwd = cwd, .executed_source = if (rerun) code else null, .output = output, .error_text = if (!o.ok and sink.onRunsCommitted != null) try maskedErrorText(a, o.text) else null, .completion_summary = summary, .changed_files = if (ran.?.changes.len != 0) ran.?.changes.len else null, .ok = o.ok, .scope_id = ran.?.scope_id, .empty = summary == null and std.mem.eql(u8, o.text, "undefined") and std.mem.trim(u8, o.logs, " \t\r\n").len == 0, .run_ms = run_ms, .remaining_steps = remaining_steps, .tool_summary = tool_summary, .images = ran.?.images };
+}
+
+fn maskedErrorText(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const masked = try sandbox.redaction.mask(a, text, .plain);
+    return masked orelse try a.dupe(u8, text);
 }
 
 fn customCwd(a: std.mem.Allocator, code: []const u8) !?[]const u8 {
@@ -213,7 +228,7 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
     const count = @min(job.timing.count, timing.entries.len - timing.count);
     @memcpy(timing.entries[timing.count..][0..count], job.timing.entries[0..count]);
     for (timing.entries[timing.count..][0..count]) |*entry| {
-        if (entry.path) |path| entry.path = try s.arena.allocator().dupe(u8, path);
+        if (entry.path) |path| entry.path = try s.history_arena.allocator().dupe(u8, path);
     }
     timing.count += count;
     timing.omitted += job.timing.omitted + job.timing.count - count;
@@ -224,8 +239,8 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
     s.usage.add(s.tools.takeUsage());
     const session_cwd = try std.process.currentPathAlloc(s.io, s.gpa);
     defer s.gpa.free(session_cwd);
-    const changes = try job.scope.changes.take(s.gpa, s.arena.allocator(), session_cwd);
-    return try takeJobResult(job, s.arena.allocator(), changes);
+    const changes = try job.scope.changes.take(s.gpa, s.history_arena.allocator(), session_cwd);
+    return try takeJobResult(job, s.history_arena.allocator(), changes);
 }
 
 fn takeJobResult(job: *@import("run_job.zig").Job, a: std.mem.Allocator, changes: []const Change) !Ran {
@@ -302,6 +317,33 @@ test "execute emits per-Run actual tool summaries including empty and overflow" 
     try t.expectEqual(@as(usize, 3), observed.ends);
 }
 
+test "large saved Run output does not remain in history scratch" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var client: std.http.Client = .{ .allocator = t.allocator, .io = t.io };
+    defer client.deinit();
+    const cfg: provider.Config = .{ .base_url = "invalid://local", .api_key = "mock", .model = "mock" };
+    var session = try Session.init(t.allocator, t.io, &client, cfg, .{ .home = root, .user_home = root });
+    defer session.deinit();
+    var cancel: std.atomic.Value(bool) = .init(false);
+    const Quiet = struct {
+        fn emit(_: *anyopaque, _: Event) !void {}
+    };
+    var timing: sandbox.RunTiming = .init(t.io, .now(t.io, .awake));
+    const before = session.history_arena.queryCapacity();
+    const args = try std.json.Stringify.valueAlloc(a, .{ .code = "console.log('start' + 'x'.repeat(1024 * 1024) + 'end')" }, .{});
+    const result = try execute(&session, .{ .id = "run", .function = .{ .name = "run", .arguments = args } }, .{ .ctx = &cancel, .emit = Quiet.emit }, &cancel, &timing);
+    try t.expect(result.ok);
+    try t.expect(std.mem.indexOf(u8, result.output, "[full output:") != null);
+    try t.expect(result.output.len <= cfg.limits.run_output_bytes);
+    try t.expect(session.history_arena.queryCapacity() - before < 512 * 1024);
+}
+
 test "custom Run takes cwd only from its first line and scopes view" {
     const t = std.testing;
     var tmp = t.tmpDir(.{});
@@ -335,7 +377,7 @@ test "custom Run takes cwd only from its first line and scopes view" {
 }
 
 const Edit = struct { old_text: []const u8, new_text: []const u8 };
-const Rerun = struct { base: []const u8, edits: []const Edit };
+const Rerun = struct { base: []const u8, edits: []const Edit = &.{} };
 
 const Patch = union(enum) {
     source: []const u8,

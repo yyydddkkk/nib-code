@@ -52,7 +52,7 @@ pub const History = struct {
             if ((Position{ .entry = p.entry, .row = p.row, .col = screen.width -| 1 }).before(range.first) or range.last.before(p)) continue;
             for (@min(first, screen.width)..@min(@as(u32, last) + 1, screen.width)) |col| {
                 const cell = &screen.buf[row * screen.width + col];
-                cell.style.reverse = !cell.style.reverse;
+                cell.style.flags.reverse = !cell.style.flags.reverse;
                 cell.default = false;
             }
         }

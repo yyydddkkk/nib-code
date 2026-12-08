@@ -56,7 +56,7 @@ stream_idle_timeout_s = 300
 stream_content_timeout_s = 120
 request_timeout_s = 300
 run_background_after_ms = 10000
-run_output_bytes = 16384
+run_output_bytes = 32768
 
 [skills]
 hallmark = true # All disabled by default; enable individually by name
@@ -89,7 +89,7 @@ Dependency-free TOML subset: blank lines, # comments, single-line double-quoted 
 
 Skills default off. Keys are names; only true enables, false/absence disables. Enabled missing files stay outside the prompt index; `/status` shows missing. No environment/project switches.
 
-TUI `/skills` lists discoveries/switches; `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
+TUI `/skills` opens a toggle menu (Space or Enter switches a row); `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
 
 ## [sandbox]
 
@@ -122,7 +122,7 @@ Linux uses Landlock (kernel 5.19+ with Landlock enabled, ABI 2+), applied in the
 
 | Key | Meaning | Default | Range |
 | --- | --- | --- | --- |
-| `run_output_bytes` | Model display bytes per Run/background result message; JS tool data unchanged | 16384 | 16384–16777216 |
+| `run_output_bytes` | Model display bytes per Run/background result message; JS tool data unchanged | 32768 | 16384–16777216 |
 | `llm_concurrency` | Concurrent `tools.llm` requests per process; excess queues | 4 | 1–64 |
 | `llm_calls_per_run` | `tools.llm` calls per Run; excess rejects | 100 | 1–10000 |
 | `llm_input_kib` | UTF-8 prompt + serialized input cap per call (KiB); excess rejects, never truncates | 256 | 1–65536 |
@@ -171,7 +171,7 @@ Children inherit effective provider/model/limits through anonymous stdin, skippi
 | `NIB_CODEX_RUN_TOOL` | custom (default, direct JS) or function (JSON code); overrides `[codex].run_tool`, preserving history types; Chat Completions always function |
 | `NIB_REASONING_SUMMARY` | off (default, omit summary) or auto; overrides `[codex].reasoning_summary`, preserving effort/encrypted continuation |
 | `NIB_SANDBOX` | off (default) or workspace; overrides `[sandbox].mode`; [details](#sandbox) |
-| `NIB_RUN_OUTPUT_BYTES` | Model display bytes, 16384–16777216; overrides `[limits].run_output_bytes`, default 16384; JS data/console capture unchanged |
+| `NIB_RUN_OUTPUT_BYTES` | Model display bytes, 16384–16777216; overrides `[limits].run_output_bytes`, default 32768; JS data/console capture unchanged |
 | `NIB_MODEL` | Current provider model |
 | `NIB_CONTEXT_WINDOW` | Context tokens; DeepSeek default 1000000 |
 | `NIB_THINKING` | on / off; unset uses server defaults absent other reasoning settings |
@@ -206,7 +206,7 @@ TUI Run summaries and logs record the effort of the request that produced them; 
 --effort and TUI `/effort` accept default|off|none|minimal|low|medium|high|xhigh|max; model/server determines supported levels.
 
 - nib --effort high and nib ask --effort high ... affect this process only, without persistence.
-- TUI `/effort` queries current request settings without writing.
+- TUI `/effort` opens an effort menu with the current request setting selected.
 - TUI `/effort high` switches while idle for later Turns, atomically saving top-level effort only, preserving other lines/comments without serializing environment/effective configuration wholesale.
 - TUI `/effort default` clears process thinking/effort and removes file top-level effort, preserving the rest. Next startup follows normal precedence; environment may override again.
 - Selecting a different service or model applies the same reset and removes the saved effort in the same write as the model selection. Reselecting the current service and model leaves effort unchanged.
@@ -235,11 +235,11 @@ Session logs record the event, expanded command, exit code (124 for timeout), an
 
 ## Plugins
 
-`nib plugin install <path-or-git-url>` installs a package without enabling it. `[plugins] <name> = true` enables its supported components together for new Sessions; false or absence disables them, including explicit invocation. `/plugins` lists packages and compatibility limitations; `/plugins on <name>` and `/plugins off <name>` persist the switches. See [Plugins](plugins.md) for supported package files, installation, trust and retained Session snapshots. No marketplace or automatic updates.
+`nib plugin install <path-or-git-url>` installs a package without enabling it. `[plugins] <name> = true` enables its supported components together for new Sessions; false or absence disables them, including explicit invocation. `/plugins` opens a package toggle menu with compatibility limitations; `/plugins on <name>` and `/plugins off <name>` persist the switches. See [Plugins](plugins.md) for supported package files, installation, trust and retained Session snapshots. No marketplace or automatic updates.
 
 ## MCP servers
 
-`[mcp.<id>]` configures a stdio command or Streamable HTTP URL; `[mcp] <id> = true` enables it (default false). `/mcp` lists servers; `/mcp on <id>` and `/mcp off <id>` persist switches for new Sessions. Current/resumed Sessions retain their snapshot. See [MCP tools](mcp.md) for configuration, environment credentials, protocol detection, sandboxing, and limits.
+`[mcp.<id>]` configures a stdio command or Streamable HTTP URL; `[mcp] <id> = true` enables it (default false). `/mcp` opens a server toggle menu; `/mcp on <id>` and `/mcp off <id>` persist switches for new Sessions. Current/resumed Sessions retain their snapshot. See [MCP tools](mcp.md) for configuration, environment credentials, protocol detection, sandboxing, and limits.
 
 ### `open`
 

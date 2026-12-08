@@ -88,7 +88,7 @@ fn completeWith(
     while (true) : (attempt += 1) {
         attempts.* = attempt;
         var fwd: Forward = .{ .sink = sink };
-        const forwarded: p.Sink = .{ .ctx = &fwd, .onDelta = Forward.onDelta, .onData = Forward.onData, .onToolArguments = Forward.onToolArguments, .onFallback = Forward.onFallback, .timing = sink.timing, .codex_state = sink.codex_state };
+        const forwarded: p.Sink = .{ .ctx = &fwd, .onDelta = Forward.onDelta, .onData = Forward.onData, .onToolArguments = Forward.onToolArguments, .onFallback = Forward.onFallback, .timing = sink.timing, .codex_state = sink.codex_state, .stable_reasoning = sink.stable_reasoning };
         const attempt_start = if (sink.timing) |timing| timing.elapsed() else 0;
         const result = response: {
             try Sink.emit(retry_sink, .started);

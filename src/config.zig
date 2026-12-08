@@ -23,6 +23,7 @@ pub const addEndpoint = edit_mod.addEndpoint;
 pub const ModelSelection = edit_mod.ModelSelection;
 pub const parseModel = edit_mod.parseModel;
 pub const saveModel = edit_mod.saveModel;
+pub const saveModelWithEffort = edit_mod.saveModelWithEffort;
 pub const saveCodexFast = edit_mod.saveCodexFast;
 pub const saveEffort = edit_mod.saveEffort;
 pub const savePlugin = edit_mod.savePlugin;
