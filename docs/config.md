@@ -89,7 +89,7 @@ Dependency-free TOML subset: blank lines, # comments, single-line double-quoted 
 
 Skills default off. Keys are names; only true enables, false/absence disables. Enabled missing files stay outside the prompt index; `/status` shows missing. No environment/project switches.
 
-TUI `/skills` lists discoveries/switches; `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
+TUI `/skills` opens a toggle menu (Space or Enter switches a row); `/skills on <name>` and `/skills off <name>` save atomically, preserving other lines. New Sessions only; current/resumed Sessions retain original system. Format/directories/precedence: [skills.md](skills.md).
 
 ## [sandbox]
 
@@ -206,7 +206,7 @@ TUI Run summaries and logs record the effort of the request that produced them; 
 --effort and TUI `/effort` accept default|off|none|minimal|low|medium|high|xhigh|max; model/server determines supported levels.
 
 - nib --effort high and nib ask --effort high ... affect this process only, without persistence.
-- TUI `/effort` queries current request settings without writing.
+- TUI `/effort` opens an effort menu with the current request setting selected.
 - TUI `/effort high` switches while idle for later Turns, atomically saving top-level effort only, preserving other lines/comments without serializing environment/effective configuration wholesale.
 - TUI `/effort default` clears process thinking/effort and removes file top-level effort, preserving the rest. Next startup follows normal precedence; environment may override again.
 - Selecting a different service or model applies the same reset and removes the saved effort in the same write as the model selection. Reselecting the current service and model leaves effort unchanged.
@@ -235,11 +235,11 @@ Session logs record the event, expanded command, exit code (124 for timeout), an
 
 ## Plugins
 
-`nib plugin install <path-or-git-url>` installs a package without enabling it. `[plugins] <name> = true` enables its supported components together for new Sessions; false or absence disables them, including explicit invocation. `/plugins` lists packages and compatibility limitations; `/plugins on <name>` and `/plugins off <name>` persist the switches. See [Plugins](plugins.md) for supported package files, installation, trust and retained Session snapshots. No marketplace or automatic updates.
+`nib plugin install <path-or-git-url>` installs a package without enabling it. `[plugins] <name> = true` enables its supported components together for new Sessions; false or absence disables them, including explicit invocation. `/plugins` opens a package toggle menu with compatibility limitations; `/plugins on <name>` and `/plugins off <name>` persist the switches. See [Plugins](plugins.md) for supported package files, installation, trust and retained Session snapshots. No marketplace or automatic updates.
 
 ## MCP servers
 
-`[mcp.<id>]` configures a stdio command or Streamable HTTP URL; `[mcp] <id> = true` enables it (default false). `/mcp` lists servers; `/mcp on <id>` and `/mcp off <id>` persist switches for new Sessions. Current/resumed Sessions retain their snapshot. See [MCP tools](mcp.md) for configuration, environment credentials, protocol detection, sandboxing, and limits.
+`[mcp.<id>]` configures a stdio command or Streamable HTTP URL; `[mcp] <id> = true` enables it (default false). `/mcp` opens a server toggle menu; `/mcp on <id>` and `/mcp off <id>` persist switches for new Sessions. Current/resumed Sessions retain their snapshot. See [MCP tools](mcp.md) for configuration, environment credentials, protocol detection, sandboxing, and limits.
 
 ### `open`
 

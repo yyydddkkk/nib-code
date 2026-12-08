@@ -115,8 +115,8 @@ class Hooks(unittest.TestCase):
             self.assertEqual((project / "ended").read_text(), "turn_end:completed")
             terminal.wait_turn("finished-hooks")
             terminal.send("/status\r")
-            terminal.until(b"Hooks: after_edit 1")
-            terminal.until(b"Sandbox: off")
+            terminal.wait_frame("Hooks: after_edit 1")
+            terminal.wait_frame("Sandbox: off")
             logs = [json.loads(line) for path in (home / "sessions").glob("*.jsonl") if ".calls." not in path.name for line in path.read_text().splitlines()]
             self.assertEqual([r["hook"]["event"] for r in logs if "hook" in r], ["after_edit", "turn_end"])
 

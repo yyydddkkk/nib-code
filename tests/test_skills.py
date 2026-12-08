@@ -72,7 +72,7 @@ def tui_toggles():
     import fcntl
     import struct
     import termios
-    from test_interjections import Reply, fixture, wait_for
+    from test_interjections import Reply, fixture, wait_for, screen
 
     with tempfile.TemporaryDirectory() as temp:
         for width in (60, 120, 160):
@@ -85,13 +85,15 @@ def tui_toggles():
                 skill.write_text("---\nname: example\ndescription: Example task\n---")
                 terminal.send("/skills\r")
                 terminal.until(b"Example task")
-                terminal.until(b"off")
-                terminal.send("/skills on example\r")
+                terminal.until(b"[ ]")
+                terminal.send("example\r")
                 config = home / "config.toml"
                 wait_for(lambda: config.exists() and "example = true" in config.read_text(), "skill enabled")
-                terminal.until(b"Applies to new sessions.")
+                wait_for(lambda: "[✓] example" in "\n".join(screen(terminal.read(), width, 32)), "enabled checkbox")
+                terminal.send("\x1b")
+                wait_for(lambda: "Space toggle" not in "\n".join(screen(terminal.read(), width, 32)), "skill menu dismissed")
                 terminal.send("/new\r/status\r")
-                terminal.until(b"Skills: 1 on")
+                wait_for(lambda: "Skills: 1 on" in "\n".join(screen(terminal.read(), width, 32)), "new session skill count")
                 terminal.send("/skills off example\r")
                 wait_for(lambda: "example = false" in config.read_text(), "skill disabled")
                 terminal.send("check current session\r")

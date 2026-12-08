@@ -476,8 +476,14 @@ def test_tool_bytes_bill(tmp):
         terminal.wait_turn("bytes-final")
         assert "Tool data" not in "\n".join(screen(terminal.read(), 120, 32))
         terminal.send("/status\r")
-        terminal.until("Tool data 96kB → 12B".encode())
-        wait_for(lambda: "1 Run · 2 steps" in "\n".join(screen(terminal.read(), 120, 32)), "status Run and Step counts")
+        frame = terminal.wait_frame("Tool data 96kB → 12B")
+        rows = screen(frame, 120, 32)
+        border = next(i for i, row in enumerate(rows) if row.startswith("╰"))
+        assert any("1 Run · 2 steps" in row for row in rows[border + 1:]), rows
+        assert any("Tool data 96kB → 12B" in row for row in rows[border + 1:]), rows
+        terminal.send("\x1b")
+        wait_for(lambda: screen(terminal.read(), 120, 32)[-1].startswith("╰"), "status dismissed")
+        assert "Tool data" not in "\n".join(screen(terminal.read(), 120, 32))
         assert terminal.child.poll() is None
         records = [json.loads(line) for path in (home / "sessions").glob("*.jsonl")
                    for line in path.read_text().splitlines()]

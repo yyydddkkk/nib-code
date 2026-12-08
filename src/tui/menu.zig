@@ -5,7 +5,7 @@ const session_log = @import("../session/log.zig");
 const paths = @import("paths.zig");
 const Editor = @import("editor.zig").Editor;
 
-/// The `/` candidate list above the input: selection, dismissal and session choices.
+/// The `/` candidate list below the input: selection, dismissal and session choices.
 pub const Menu = struct {
     /// `items` returns slices of this; a Menu must not move while they are used.
     buf: [128]commands.Candidate = undefined,
@@ -20,6 +20,12 @@ pub const Menu = struct {
     services: []const commands.Choice = &.{},
     /// A fixed list that replaces the `/` candidates until unpinned; owns its strings.
     pinned: []commands.Candidate = &.{},
+    pin_kind: enum { provider, toggle, effort } = .provider,
+    hint: []const u8 = "Choose a service",
+    pending_model: ?[]const u8 = null,
+    query: [256]u8 = undefined,
+    query_len: usize = 0,
+    filtered: []commands.Candidate = &.{},
     pin_arena: std.heap.ArenaAllocator,
     gpa: std.mem.Allocator,
     /// Completion source at the cursor.
@@ -68,18 +74,38 @@ pub const Menu = struct {
             out.detail = try a.dupe(u8, row.detail);
             if (row.value) |value| out.value = try a.dupe(u8, value);
         }
+        m.filtered = try a.alloc(commands.Candidate, copy.len);
         m.pinned = copy;
         m.sel = 0;
     }
 
     pub fn unpin(m: *Menu) void {
         m.pinned = &.{};
+        m.filtered = &.{};
+        m.pending_model = null;
+        m.pin_kind = .provider;
+        m.hint = "Choose a service";
+        m.query_len = 0;
         _ = m.pin_arena.reset(.retain_capacity);
         m.sel = 0;
     }
 
     pub fn items(m: *Menu, input: []const u8) []commands.Candidate {
-        if (m.pinned.len > 0) return m.pinned;
+        if (m.pinned.len > 0) {
+            if (m.query_len == 0) return m.pinned;
+            var n: usize = 0;
+            for (m.pinned) |row| {
+                const query = m.query[0..m.query_len];
+                if (query.len > row.label.len) continue;
+                const match = for (0..row.label.len - query.len + 1) |i| {
+                    if (std.ascii.eqlIgnoreCase(row.label[i..][0..query.len], query)) break true;
+                } else false;
+                if (!match) continue;
+                m.filtered[n] = row;
+                n += 1;
+            }
+            return m.filtered[0..n];
+        }
         if (m.closed) return m.buf[0..0];
         var slash = commands.candidates(input, m.sessions, m.tasks, m.models, m.services, &m.buf);
         if (!m.reflect_enabled) {
