@@ -274,6 +274,7 @@ pub const Message = struct {
     waiting: ?bool = null,
     step_effort: ?StepEffort = null,
     bash_replacements: ?[]const @import("tools/bash/registry.zig").Event = null,
+    bash_tasks: ?[]const @import("tools/bash/registry.zig").Event = null,
     run_ok: ?bool = null,
     run_changed_files: ?usize = null,
     tool_summary: ?@import("session/tool_summary.zig").Summary = null,

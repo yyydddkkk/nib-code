@@ -619,8 +619,8 @@ pub const Transcript = struct {
                 if (runs.get(m.tool_call_id orelse "")) |index| {
                     const e = &t.entries.items[index];
                     if (m.background_id) |id| e.task_id = try gpa.dupe(u8, id);
-                    for (m.bash_replacements orelse &.{}) |b| {
-                        const p: Progress = .{ .id = b.id, .kind = .bash, .prompt = b.command orelse "", .state = .done, .elapsed_ms = b.elapsed_ms orelse 0, .superseded_by = b.superseded_by };
+                    for (m.bash_tasks orelse m.bash_replacements orelse &.{}) |b| {
+                        const p: Progress = .{ .id = b.id, .kind = .bash, .prompt = b.command orelse "", .state = if (b.superseded_by != null) .done else b.status orelse .done, .elapsed_ms = b.elapsed_ms orelse 0, .exit_code = if (b.superseded_by == null) b.exit_code else null, .detached = b.detached orelse false, .superseded_by = b.superseded_by };
                         try e.agents.append(gpa, try p.clone(gpa));
                     }
                     try e.refreshAgents(gpa);
@@ -1286,6 +1286,41 @@ test "restored Run summaries follow run_index and tool_call_id and survive compa
     try t.addHistory(testing.allocator, history.items);
     try testing.expectEqualStrings("Run · edit · +2", t.entries.items[0].label.items);
     try testing.expectEqualStrings("Run · bash ×2 · +3", t.entries.items[1].label.items);
+}
+
+test "restored bash rows show recorded commands and outcomes on their own Runs" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const log = @import("../session/log.zig");
+    const data =
+        \\{"messages":[{"role":"system","content":"base"}]}
+        \\{"bash":{"id":"b1","run":1,"state":"started","command":"echo first"}}
+        \\{"bash":{"id":"b2","run":1,"state":"started","command":"exit 7"}}
+        \\{"bash":{"id":"b2","run":1,"state":"finished","elapsed_ms":100,"status":"failed","exit_code":7}}
+        \\{"bash":{"id":"b1","run":1,"state":"finished","elapsed_ms":4500}}
+        \\{"bash":{"id":"b3","run":2,"state":"started","command":"sleep 10"}}
+        \\{"bash":{"id":"b3","run":2,"state":"finished","elapsed_ms":2000,"status":"timed_out"}}
+        \\{"from":1,"messages":[{"role":"assistant","tool_calls":[{"id":"first","function":{"name":"run","arguments":"{}"}},{"id":"second","function":{"name":"run","arguments":"{}"}}]},{"role":"tool","tool_call_id":"first","content":"first output"},{"role":"tool","tool_call_id":"second","content":"second output"}],"calls":[{"name":"bash","id":"b1","start_ms":0,"end_ms":4500,"ok":true,"run_index":0},{"name":"bash","id":"b2","start_ms":0,"end_ms":100,"ok":true,"run_index":0},{"name":"bash","id":"b3","start_ms":4500,"end_ms":6500,"ok":true,"run_index":1}]}
+        \\
+    ;
+    var history: std.ArrayList(provider.Message) = .empty;
+    var tokens: u64 = 0;
+    _ = try log.replay(a, a, data, &history, &tokens);
+    var restored: Transcript = .{};
+    defer restored.deinit(gpa);
+    try restored.addHistory(gpa, history.items);
+    const first = &restored.entries.items[0];
+    const second = &restored.entries.items[1];
+    try testing.expectEqual(@as(usize, 2), first.agents.items.len);
+    try testing.expectEqual(@as(usize, 1), second.agents.items.len);
+    try testing.expectEqualStrings("  ├─ b1 echo first · 4s · completed", first.agent_tree.rows.items[0].text);
+    try testing.expectEqualStrings("  └─ b2 exit 7 · <1s · failed ✗ exit 7", first.agent_tree.rows.items[1].text);
+    try testing.expectEqualStrings("  └─ b3 sleep 10 · 2s · timed out", second.agent_tree.rows.items[0].text);
+    const rendered = try entryText(a, first, 120);
+    try testing.expect(std.mem.indexOf(u8, rendered, "b1 echo first") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered, "b2 exit 7") != null);
 }
 
 test "restored foreground Run keeps the rendered changed-file count without a diff" {

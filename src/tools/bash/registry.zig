@@ -10,6 +10,8 @@ pub const Event = struct {
     detached: ?bool = null,
     superseded_by: ?[]const u8 = null,
     elapsed_ms: ?u64 = null,
+    status: ?@FieldType(@import("../../session/events.zig").Progress, "state") = null,
+    exit_code: ?u8 = null,
 };
 
 pub const Command = struct {
@@ -23,6 +25,8 @@ pub const Command = struct {
     started: std.Io.Clock.Timestamp,
     cancel: std.atomic.Value(bool) = .init(false),
     superseded_by: ?[]const u8 = null,
+    status: @FieldType(@import("../../session/events.zig").Progress, "state") = .failed,
+    exit_code: ?u8 = null,
 };
 
 pub const Registry = struct {
@@ -64,7 +68,7 @@ pub const Registry = struct {
             }
             cursor = &entry.next;
         }
-        log(t, gpa, .{ .id = command.id, .run = command.run, .state = .finished, .elapsed_ms = elapsed(command, t.io) }) catch {};
+        log(t, gpa, .{ .id = command.id, .run = command.run, .state = .finished, .elapsed_ms = elapsed(command, t.io), .status = if (command.superseded_by != null) .done else command.status, .exit_code = command.exit_code }) catch {};
         return command.superseded_by;
     }
 };

@@ -142,6 +142,17 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
     defer {
         if (executed) |result| gpa.free(result.output) else |_| {}
     }
+    if (executed) |result| {
+        if (result.stop) |err| {
+            active.status = if (err == error.TimedOut) .timed_out else .canceled;
+        } else {
+            active.exit_code = switch (result.term) {
+                .exited => |code| code,
+                else => null,
+            };
+            active.status = if (active.exit_code == 0) .done else .failed;
+        }
+    } else |_| {}
     const superseded_by = t.bash_commands.finish(t, gpa, &active);
     registered = false;
     if (superseded_by) |new_id| {
@@ -156,7 +167,7 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
     };
     const stdout = result.output;
     if (result.stop) |err| {
-        state = if (err == error.TimedOut) .timed_out else .canceled;
+        state = active.status;
         return switch (err) {
             error.TimedOut => blk: {
                 const elapsed = tracker.elapsedMs();
@@ -175,12 +186,9 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
             },
         };
     }
-    const code: ?u8 = switch (result.term) {
-        .exited => |e| e,
-        else => null,
-    };
+    const code = active.exit_code;
     tracker.exit_code = code;
-    state = if (code != null and code.? == 0) .done else .failed;
+    state = active.status;
     const json = try std.json.Stringify.valueAlloc(gpa, .{ .exit_code = code, .output = stdout }, .{});
     if (outcome) |out| out.* = .{ .reported = .{ .exit_code = code } };
     return .{ .ok = json };
