@@ -66,11 +66,8 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     const input_y = body_h + activity_h;
     const menu_y = input_y + input_h + borders;
     text.menu_start = menu_y;
-    var menu_row: usize = 0;
-    for (menu_layout.first..menu_layout.end) |i| {
-        if (groupHeader(menu, i, menu_layout.first) != null) menu_row += 1;
-        text.menu_indices[menu_row] = i;
-        menu_row += 1;
+    for (menu_layout.first..menu_layout.end, 0..) |i, row| {
+        text.menu_indices[row] = i;
     }
     drawMenu(win, menu_y, menu, menu_sel, menu_layout, s);
     if (framed) {
@@ -162,10 +159,6 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
     }
     for (menu_layout.first..menu_layout.end) |i| {
         const c = menu[i];
-        if (groupHeader(menu, i, menu_layout.first)) |group| {
-            _ = win.child(.{ .x_off = 2, .y_off = menu_y, .height = 1 }).printSegment(.{ .text = commands.groupName(group), .style = .{ .bold = true, .dim = true } }, .{ .wrap = .none });
-            menu_y += 1;
-        }
         const chosen = i == menu_sel;
         const row = win.child(.{ .x_off = 2, .y_off = menu_y, .height = 1 });
         if (c.service) |service| {
@@ -196,30 +189,11 @@ fn drawMenu(win: vaxis.Window, y: u16, menu: []const commands.Candidate, menu_se
 
 const MenuLayout = struct { first: usize = 0, end: usize = 0, rows: u16 = 0 };
 
-fn groupHeader(menu: []const commands.Candidate, index: usize, first: usize) ?commands.Group {
-    const group = menu[index].group() orelse return null;
-    return if (index == first or menu[index - 1].group() != group) group else null;
-}
-
 fn menuLayout(menu: []const commands.Candidate, selected: usize, limit: u16) MenuLayout {
     if (menu.len == 0 or limit == 0) return .{};
-    var first = selected;
-    var needed: u16 = if (menu[selected].group() == null) 1 else 2;
-    while (first > 0) {
-        const group = menu[first - 1].group();
-        const added: u16 = if (group != null and group != menu[first].group()) 2 else 1;
-        if (needed + added > limit) break;
-        needed += added;
-        first -= 1;
-    }
-    var layout: MenuLayout = .{ .first = first, .end = first };
-    while (layout.end < menu.len) {
-        const rows: u16 = 1 + @as(u16, @intFromBool(groupHeader(menu, layout.end, first) != null));
-        if (layout.rows + rows > limit) break;
-        layout.rows += rows;
-        layout.end += 1;
-    }
-    return layout;
+    const first = @min(selected, menu.len - 1) -| (limit - 1);
+    const end = @min(first + limit, menu.len);
+    return .{ .first = first, .end = end, .rows = @intCast(end - first) };
 }
 
 fn printActivity(win: vaxis.Window, label: []const u8, s: status.Status, text: *status.Text) void {
@@ -415,14 +389,14 @@ test "layout snapshots: normal, short, tiny, narrow, menu, busy and history" {
         const candidates = [_]commands.Candidate{.{ .command = .help, .label = "/help", .detail = "show help" }};
         draw(win, t.entries.items, &input, &viewport, if (c.menu) &candidates else &.{}, 0, .{ .cfg = mock_cfg, .busy = if (c.busy) .{ .phase = .thinking, .ms = 1200 } else null, .notice = if (c.notice) "copied 3 chars" else null }, &text);
         try testing.expect(screen.cursor_vis);
-        try testing.expectEqual(@as(u16, if (c.menu) c.h - 4 else if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
+        try testing.expectEqual(@as(u16, if (c.menu) c.h - 3 else if (c.h >= 6) c.h - 2 else c.h - 1), screen.cursor.row);
         const image = try snapshot(gpa, &screen);
         defer gpa.free(image);
         try images.print(gpa, "--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (testing.environ.getPosix("NIB_TUI_SNAPSHOTS") != null) std.debug.print("\n--- {s} {d}x{d} ---\n{s}", .{ c.name, c.w, c.h, image });
         if (c.h >= 6) {
-            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
-            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1 - @as(u16, if (c.menu) 2 else 0)).?.char.grapheme);
+            try testing.expectEqualStrings("╰", screen.readCell(0, c.h - 1 - @as(u16, if (c.menu) 1 else 0)).?.char.grapheme);
+            try testing.expectEqualStrings("╯", screen.readCell(c.w - 1, c.h - 1 - @as(u16, if (c.menu) 1 else 0)).?.char.grapheme);
         } else try testing.expect(std.mem.indexOf(u8, image, "› Ask about this project · / for commands") != null);
         if (c.busy) try testing.expect(std.mem.indexOf(u8, image, "Waiting for model · turn <1s") != null);
 
@@ -558,14 +532,42 @@ test "minimal terminal dimensions retain an input cursor" {
     };
 }
 
-test "grouped menus keep the selected command visible within their row budget" {
-    var buf: [16]commands.Candidate = undefined;
+test "menus fill their row budget and keep the selected command visible" {
+    var buf: [32]commands.Candidate = undefined;
     const menu = commands.candidates("/", &.{}, &.{}, &.{}, &.{}, &buf);
-    for (2..12) |limit| for (0..menu.len) |selected| {
+    for (1..12) |limit| for (0..menu.len) |selected| {
         const layout = menuLayout(menu, selected, @intCast(limit));
-        try testing.expect(layout.rows <= limit);
+        try testing.expectEqual(limit, layout.rows);
+        try testing.expectEqual(limit, layout.end - layout.first);
         try testing.expect(layout.first <= selected and layout.end > selected);
     };
+}
+
+test "slash menu shows only command rows with matching mouse indices" {
+    const a = testing.allocator;
+    var buf: [32]commands.Candidate = undefined;
+    const menu = commands.candidates("/", &.{}, &.{}, &.{}, &.{}, &buf);
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var screen = try vaxis.Screen.init(a, .{ .cols = width, .rows = 28, .x_pixel = 0, .y_pixel = 0 });
+        defer screen.deinit(a);
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 28, .screen = &screen };
+        var input: Editor = .{};
+        defer input.deinit(a);
+        var scroll: Viewport = .{};
+        var text: status.Text = .{};
+        for ([_]usize{ 0, menu.len - 1 }) |selected| {
+            draw(win, &.{}, &input, &scroll, menu, selected, .{ .cfg = mock_cfg }, &text);
+            const image = try snapshot(a, &screen);
+            defer a.free(image);
+            var rows = std.mem.splitScalar(u8, image, '\n');
+            for (0..text.menu_start) |_| _ = rows.next();
+            const first = selected -| (max_menu_rows - 1);
+            for (0..max_menu_rows) |row| {
+                try testing.expectEqual(@as(?usize, first + row), text.menu_indices[row]);
+                try testing.expect(std.mem.startsWith(u8, std.mem.trimStart(u8, rows.next().?, " "), menu[first + row].label));
+            }
+        }
+    }
 }
 
 test "empty screen has one guidance line and no zero statistics" {
