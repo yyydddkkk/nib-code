@@ -103,3 +103,43 @@ and line-materialization experiments.
 Use repeated probe-off Run timings for performance decisions, with traced
 phases for attribution. Do not optimize based on a single run or compare
 timings from different fixture configurations as an A/B result.
+
+## Phase 1: literal matching without regex setup
+
+Case-sensitive literal searches no longer create a parent QuickJS regex
+runtime, compile escaped text, or allocate worker regex runtimes/capture
+scratch. The existing byte finder, binary check, line/context extraction,
+ordering and limits remain unchanged. Case-insensitive literal and all
+regex searches retain the existing matcher.
+
+Two 100-Run-per-arm repetitions before and after, same ten workloads and
+CPU affinity, warm local ext4 data. Raw reports at
+`/tmp/nib-search-phase{0,1}-{a,b}/`. The cells show **unprobed Run
+P50/P95/P99 in ms; calls/s**.
+
+| Workload | Before A | After A | Before B | After B |
+| --- | ---: | ---: | ---: | ---: |
+| grep_small_miss | 0.844/0.943/1.071; 1169 | 0.816/0.927/1.033; 1213 | 0.900/1.088/1.199; 1090 | 0.829/1.003/1.156; 1187 |
+| grep_small_limited | 0.840/0.924/1.142; 1170 | 0.794/0.954/1.080; 1237 | 0.895/1.040/1.201; 1104 | 0.802/0.915/1.022; 1230 |
+| grep_large_miss | 3.520/4.473/4.609; 278 | 3.484/3.787/4.375; 283 | 3.663/4.454/4.616; 268 | 3.525/3.728/4.311; 281 |
+| grep_large_rare_regex | 4.498/5.040/5.976; 218 | 4.644/5.245/5.559; 212 | 4.771/6.075/6.919; 203 | 4.767/5.864/6.564; 204 |
+| grep_large_limited | 1.949/2.284/2.354; 506 | 1.951/2.343/2.475; 504 | 2.050/2.414/2.833; 482 | 1.970/2.448/2.723; 495 |
+| glob_large_all | 2.042/2.318/2.457; 485 | 2.065/2.435/2.513; 475 | 2.127/2.438/2.632; 464 | 2.127/2.489/2.718; 465 |
+| glob_large_limited | 0.571/0.724/0.740; 1771 | 0.577/0.730/0.810; 1708 | 0.578/0.714/0.758; 1709 | 0.596/0.738/0.806; 1668 |
+| grep_single_literal | 0.455/0.547/0.591; 2154 | 0.416/0.538/0.587; 2310 | 0.450/0.571/0.640; 2143 | 0.436/0.540/0.577; 2269 |
+| grep_large_regex_no_prefilter | 84.844/91.092/94.292; 12 | 94.107/99.213/102.771; 11 | 89.047/95.571/97.294; 11 | 94.087/99.929/102.752; 11 |
+| grep_small_concurrent8 | 3.960/4.318/4.579; 2007 | 3.862/4.537/4.871; 2040 | 4.197/4.950/6.154; 1853 | 3.881/4.649/5.489; 2017 |
+
+The traces confirm literal compile and worker initialization intervals are
+now zero. Small limited and single-file literal Runs improve in both
+repetitions; large scans change little. Concurrent small miss throughput
+increases modestly. The non-prefiltered regex control became roughly 6–11%
+slower in these sequential measurements, and unrelated glob tails also vary.
+The experiments were not interleaved between binaries; the sampled load and
+frequency are not controlled. Do not attribute the regex difference to this
+change without an interleaved comparison. The direct evidence is the removed
+setup work, not a broad throughput claim.
+
+Validation: 821 unit tests passed (1 skipped), file e2e 12/12, sandbox e2e
+15/15, scheduler benchmark tests 3/3, Python benchmark statistics 5/5 and
+scheduler statistics 3/3. ReleaseFast production build passed.

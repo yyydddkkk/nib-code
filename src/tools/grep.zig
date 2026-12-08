@@ -49,14 +49,21 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
     const a = s.arena.allocator();
 
     const sample = if (comptime bench.enabled) bench.search else null;
-    const compile_begin = bench.searchStart(io, sample);
+    const needle = if (options.literal and !options.ignore_case) options.pattern else null;
     var engine: regex.Engine = undefined;
-    try engine.init(walk_options.cancel);
-    defer engine.deinit();
-    const source = try a.dupeSentinel(u8, if (options.literal) try escape(a, options.pattern) else options.pattern, 0);
-    const compiled = try regex.Regex.compile(&engine, source, options.ignore_case, message);
-    defer compiled.deinit(&engine);
-    bench.searchEnd(io, sample, compile_begin, "compile_ns");
+    const compiled: ?regex.Regex = if (needle != null) null else compile: {
+        const begin = bench.searchStart(io, sample);
+        try engine.init(walk_options.cancel);
+        errdefer engine.deinit();
+        const source = try a.dupeSentinel(u8, if (options.literal) try escape(a, options.pattern) else options.pattern, 0);
+        const pattern = try regex.Regex.compile(&engine, source, options.ignore_case, message);
+        bench.searchEnd(io, sample, begin, "compile_ns");
+        break :compile pattern;
+    };
+    defer if (compiled) |pattern| {
+        pattern.deinit(&engine);
+        engine.deinit();
+    };
 
     var walk_filtered = walk_options;
     walk_filtered.filter = options.glob;
@@ -68,7 +75,7 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
         .files = files,
         .slots = try a.alloc([]const Match, files.len),
         .regex = compiled,
-        .needle = if (options.literal and !options.ignore_case) options.pattern else null,
+        .needle = needle,
         .required_literal = requiredLiteral(options),
         .context = options.context,
         .limit = limit,
@@ -84,7 +91,7 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
     defer for (arenas[0..@max(workers, 1)]) |*arena| arena.deinit();
     const scan_begin = bench.searchStart(io, sample);
     if (workers <= 1) {
-        shared.workMeasured(&arenas[0], &engine, 0);
+        shared.workMeasured(&arenas[0], if (compiled != null) &engine else null, 0);
     } else {
         for (threads[0..workers], arenas[0..workers]) |*thread, *arena|
             thread.* = std.Thread.spawn(.{}, Shared.workOwnEngine, .{ &shared, arena }) catch null;
@@ -114,7 +121,7 @@ const Shared = struct {
     files: []const walk.File,
     /// Indexed like `files`; each slot is written by the one worker that claimed the file.
     slots: [][]const Match,
-    regex: regex.Regex,
+    regex: ?regex.Regex,
     needle: ?[]const u8,
     required_literal: ?[]const u8,
     context: usize,
@@ -127,6 +134,7 @@ const Shared = struct {
     sample: if (bench.enabled) ?*bench.Search else void = if (bench.enabled) null else {},
 
     fn workOwnEngine(s: *Shared, arena: *std.heap.ArenaAllocator) void {
+        if (s.regex == null) return s.workMeasured(arena, null, 0);
         const sample = if (comptime bench.enabled) s.sample else null;
         const begin = bench.searchStart(s.io, sample);
         var engine: regex.Engine = undefined;
@@ -135,7 +143,7 @@ const Shared = struct {
         s.workMeasured(arena, &engine, if (sample != null) bench.searchStart(s.io, sample) - begin else 0);
     }
 
-    fn workMeasured(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine, init_ns: i64) void {
+    fn workMeasured(s: *Shared, arena: *std.heap.ArenaAllocator, engine: ?*regex.Engine, init_ns: i64) void {
         if (comptime bench.enabled) if (s.sample) |sample| {
             var local: bench.Search = .{ .workers = 1, .worker_init_ns = init_ns };
             s.work(arena, engine, &local);
@@ -149,8 +157,8 @@ const Shared = struct {
 
     /// Files are claimed in index order, so the claimed ones always form a prefix
     /// and the first `limit` matches are the same as in a sequential scan.
-    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine, sample: ?*bench.Search) void {
-        const scratch = arena.allocator().alloc(?[*]u8, s.regex.scratch_len) catch |err| return s.fail(err);
+    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: ?*regex.Engine, sample: ?*bench.Search) void {
+        const scratch: []?[*]u8 = if (s.regex) |pattern| arena.allocator().alloc(?[*]u8, pattern.scratch_len) catch |err| return s.fail(err) else &.{};
         while (s.found.load(.acquire) < s.limit) {
             if (s.cancel) |c| if (c.load(.acquire)) return s.fail(error.Canceled);
             const i = s.next.fetchAdd(1, .acq_rel);
@@ -168,7 +176,7 @@ const Shared = struct {
         s.next.store(s.files.len, .release);
     }
 
-    fn scan(s: *Shared, a: std.mem.Allocator, engine: *regex.Engine, file: walk.File, scratch: []?[*]u8, sample: ?*bench.Search) ![]const Match {
+    fn scan(s: *Shared, a: std.mem.Allocator, engine: ?*regex.Engine, file: walk.File, scratch: []?[*]u8, sample: ?*bench.Search) ![]const Match {
         const data = read: {
             const begin = bench.searchStart(s.io, sample);
             defer bench.searchEnd(s.io, sample, begin, "read_ns");
@@ -195,11 +203,11 @@ const Shared = struct {
         if (s.needle) |needle| {
             try matchLines(u8, s.gpa, data, s.limit, &lines, Literal{ .needle = needle });
         } else if (isAscii(data) or !std.unicode.utf8ValidateSlice(data)) {
-            try matchLines(u8, s.gpa, data, s.limit, &lines, Pattern(u8){ .regex = s.regex, .engine = engine, .scratch = scratch });
+            try matchLines(u8, s.gpa, data, s.limit, &lines, Pattern(u8){ .regex = s.regex.?, .engine = engine.?, .scratch = scratch });
         } else {
             const wide = try std.unicode.utf8ToUtf16LeAlloc(s.gpa, data);
             defer s.gpa.free(wide);
-            try matchLines(u16, s.gpa, wide, s.limit, &lines, Pattern(u16){ .regex = s.regex, .engine = engine, .scratch = scratch });
+            try matchLines(u16, s.gpa, wide, s.limit, &lines, Pattern(u16){ .regex = s.regex.?, .engine = engine.?, .scratch = scratch });
         }
         if (lines.items.len == 0) return &.{};
         bench.searchEnd(s.io, sample, match_begin, "match_ns");
@@ -436,6 +444,28 @@ test "grep prefilters only required case-sensitive literals" {
         defer result.deinit();
         try testing.expectEqual(case.lines.len, result.result.matches.len);
         for (case.lines, result.result.matches) |expected, hit| try testing.expectEqual(expected, hit.line);
+    }
+}
+
+test "case-sensitive literal search retains text and ordering without regex" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const text = "prefix\n中文 [a]+(b)\\c\r\nother\n[a]+(b)\\c";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b", .data = text });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a", .data = text });
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+    var result = try run(path, .{ .pattern = "[a]+(b)\\c", .literal = true, .context = 1 });
+    defer result.deinit();
+    const matches = result.result.matches;
+    try testing.expectEqual(@as(usize, 4), matches.len);
+    try testing.expect(!result.result.truncated);
+    for (matches, 0..) |m, i| {
+        try testing.expectEqual(@as(usize, if (i % 2 == 0) 2 else 4), m.line);
+        try testing.expectEqual(@as(usize, if (i % 2 == 0) 8 else 1), m.column);
+        try testing.expectEqualStrings(if (i < 2) "a" else "b", std.fs.path.basename(m.path));
+        try testing.expectEqualStrings(if (i % 2 == 0) "中文 [a]+(b)\\c" else "[a]+(b)\\c", m.text);
+        try testing.expectEqualStrings(if (i % 2 == 0) "prefix" else "other", m.before.?[0]);
     }
 }
 
