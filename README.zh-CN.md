@@ -7,8 +7,8 @@
 
 <h1 align="center">nib</h1>
 
-<p align="center"><strong>一个不妥协的 Coding Agent。</strong></p>
-<p align="center">质量。性能。极致轻量。<br>为人与 AI 平等协作的未来而设计。</p>
+<p align="center"><strong>独特源于设计，专注源于选择。</strong></p>
+<p align="center">一个追求质量、性能与极致轻量的 Coding Agent。<br>为人与 AI 平等协作的未来而设计。</p>
 <p align="center"><a href="README.md">English</a> | 中文</p>
 
 一个静态二进制，包含完整工具链、持久化会话与终端界面。使用 Zig 编写，内嵌 JavaScript 引擎。无需 Node.js、Python 运行时或常驻 daemon。
