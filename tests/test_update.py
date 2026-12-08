@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 
 from mock_providers import Mock
@@ -53,7 +54,7 @@ class Update(unittest.TestCase):
         self.assertEqual(subprocess.check_output([self.target], text=True), 'nib 9.9.9\n')
         self.assertEqual(list(self.target.parent.glob('.nib-*')), [])
 
-    @unittest.skipUnless(platform.system() == 'Linux', 'Linux running executable reference')
+    @unittest.skipUnless(platform.system() in ('Linux', 'Darwin'), 'Unix executable reference')
     def test_running_session_survives_update(self):
         arrived = threading.Event()
         updated = threading.Event()
@@ -79,6 +80,10 @@ class Update(unittest.TestCase):
                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             self.assertTrue(arrived.wait(15), 'old process did not send a request')
+            pins = self.root / 'home/executables'
+            if platform.system() == 'Darwin':
+                pin, = pins.glob('*/nib')
+                self.assertTrue(os.path.samefile(pin, self.target))
             result = self.run_update()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(subprocess.check_output([self.target], text=True), 'nib 9.9.9\n')
@@ -93,8 +98,46 @@ class Update(unittest.TestCase):
             self.assertEqual(events[-1]['end']['text'], 'mock answer')
             self.assertFalse(mock.errors, mock.errors)
             self.assertEqual(len(mock.requests), 3)
+            if platform.system() == 'Darwin':
+                self.assertEqual(list(pins.glob('*/nib')), [])
+                self.assertEqual(list(pins.glob('*/lease')), [])
         finally:
             updated.set()
+            if child.poll() is None:
+                child.kill()
+            child.communicate()
+
+    @unittest.skipUnless(platform.system() == 'Darwin', 'macOS executable pins')
+    def test_live_and_crashed_executable_pins(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('NIB_', 'CODEX_'))}
+        env.update(HOME=str(self.root), NIB_HOME=str(self.root / 'home'),
+                   NIB_PROVIDER='chat_completions', NIB_API_KEY='mock')
+        pins = self.root / 'home/executables'
+        child = subprocess.Popen([self.target, 'ask', '-'], cwd=self.root, env=env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def sweep():
+            result = subprocess.run([self.target, 'js', '1+1'], cwd=self.root, env=env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), '2')
+        try:
+            deadline = time.monotonic() + 15
+            while not list(pins.glob('*/nib')):
+                self.assertIsNone(child.poll(), 'session exited before pinning')
+                self.assertLess(time.monotonic(), deadline, 'session did not pin its executable')
+                time.sleep(.02)
+            pin, = pins.glob('*/nib')
+            self.assertTrue(os.path.samefile(pin, self.target))
+            self.assertEqual(pin.parent.stat().st_mode & 0o777, 0o700)
+            sweep()
+            self.assertEqual(list(pins.glob('*/nib')), [pin])
+            child.kill()
+            child.communicate(timeout=15)
+            self.assertTrue(pin.exists())
+            sweep()
+            self.assertFalse(pin.parent.exists())
+            self.assertEqual(list(pins.glob('*/lease')), [])
+        finally:
             if child.poll() is None:
                 child.kill()
             child.communicate()

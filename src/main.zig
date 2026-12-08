@@ -88,6 +88,9 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         .home = try config.home(init.arena.allocator(), init.environ_map),
         .user_home = config.userHome(init.environ_map) orelse "",
     };
+    const executable = @import("tools/executable.zig");
+    try executable.init(init.arena.allocator(), init.io, options.home);
+    defer executable.deinit(init.io);
     var effort: ?[]const u8 = null;
     var agent_input = false;
     var ask = false;
@@ -363,6 +366,7 @@ test {
     _ = @import("tools.zig");
     _ = @import("tools/policy.zig");
     _ = @import("tools/process.zig");
+    _ = @import("tools/executable.zig");
     _ = @import("tools/walk.zig");
     _ = @import("tools/regex.zig");
     _ = @import("tools/grep.zig");

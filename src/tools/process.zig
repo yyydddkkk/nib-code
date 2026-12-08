@@ -8,11 +8,7 @@ const Execution = @import("../sandbox/timing.zig").Execution;
 
 pub const helper_command = "__tool_exec";
 
-pub fn selfExecutable(io: std.Io, a: std.mem.Allocator) ![]const u8 {
-    // Linux resolves this at exec time to the running image, even after atomic replacement.
-    if (builtin.os.tag == .linux) return a.dupe(u8, "/proc/self/exe");
-    return std.process.executablePathAlloc(io, a);
-}
+pub const selfExecutable = @import("executable.zig").path;
 
 pub fn helper(io: std.Io, args: []const []const u8) !noreturn {
     if (!detach_tty) return error.UnsupportedOs;
