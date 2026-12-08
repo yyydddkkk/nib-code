@@ -470,9 +470,12 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         output = next(event["run_end"]["output"] for event in checked if "run_end" in event)
         for key in ("NIB_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
             assert key not in output, output
-        cross = ask("plain text", "--resume", session, ok=False, overrides={"NIB_PROVIDER": "chat_completions", "NIB_API_KEY": "mock"})
-        message = cross[-1]["error"]["message"]
-        assert "SessionProviderMismatch" in message or "different provider" in message, cross
+        config_path = tmp / "nib/config.toml"
+        config_path.write_text(f'[codex]\nbase_url = "http://127.0.0.1:{port}"\n')
+        cross = ask("plain text", "--resume", session, overrides={"NIB_PROVIDER": "chat_completions", "NIB_API_KEY": "mock"})
+        assert cross[0]["start"]["session_id"] == session
+        assert requests()[-1]["path"] == "/codex/responses"
+        config_path.unlink()
         log = tmp / f"nib/sessions/{session}.jsonl"
         committed_history, _ = replay(log)
         for prompt in ("stream incomplete", "stream failed", "stream truncated"):
@@ -489,8 +492,16 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
             assert records[-1]["diagnostic"]["attempts"] == expected
         print("Codex 401 reread, repeated-401 login guidance, credentials and tool isolation passed")
 
-        changed_cfg = {"NIB_MODEL": "gpt-6-sol"}
-        changed_model = ask("plain text", "--resume", tool_id, overrides=changed_cfg)
+        tool_log = tmp / f"nib/sessions/{tool_id}.jsonl"
+        original_model = json.loads(tool_log.read_text().splitlines()[0])["model"]
+
+        def select_logged_model(model):
+            history, records = replay(tool_log)
+            with tool_log.open("a") as f:
+                f.write(json.dumps({"from": len(history), "model": model, "messages": [], "context_tokens": records[-1]["context_tokens"]}) + "\n")
+
+        select_logged_model("gpt-6-sol")
+        changed_model = ask("plain text", "--resume", tool_id)
         assert changed_model[0]["start"]["session_id"] == tool_id
         body = requests()[-1]["body"]
         assert body["model"] == "gpt-6-sol"
@@ -506,10 +517,11 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         original_items = [i for m in mixed_history[:-1] if m.get("reasoning") for i in json.loads(m["reasoning"]["data"]) if i["type"] == "reasoning"]
         changed_items = [i for i in json.loads(mixed_history[-1]["reasoning"]["data"]) if i["type"] == "reasoning"]
         assert original_items and changed_items
-        ask("plain text", "--resume", tool_id, overrides=changed_cfg)
+        ask("plain text", "--resume", tool_id, overrides={"NIB_MODEL": original_model})
         replayed = [i for i in requests()[-1]["body"]["input"] if i.get("type") == "reasoning"]
         assert replayed == changed_items
-        ask("plain text", "--resume", tool_id)
+        select_logged_model(original_model)
+        ask("plain text", "--resume", tool_id, overrides={"NIB_MODEL": "gpt-6-sol"})
         replayed = [i for i in requests()[-1]["body"]["input"] if i.get("type") == "reasoning"]
         assert replayed == original_items
         print("Codex cross-model resume preserves messages and sends only matching encrypted reasoning")
