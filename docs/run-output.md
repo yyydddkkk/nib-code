@@ -185,21 +185,21 @@ A failed configured `after_edit` hook adds `{"hook":{"command":"...","exit_code"
 
 `tools.mcp("server.tool", args)` returns `{ok, content, structured?, error?}`; `tools.mcp_schema("server.tool")` returns its full input JSON Schema. Servers must be enabled in configuration. Server/transport failures return data; malformed arguments reject. Text remains complete inside JS and uses the shared Run display budget. MCP images use the same image store and four-image limit as view; nonvision models get `[image omitted]`. Calls/results are recorded and replayed normally. Wire requests time out after 60 seconds (stdio discovery probe: two seconds); wire messages over 16 MiB fail without truncation. See [MCP tools](mcp.md).
 
-## Repairing failed scripts
+## Rerunning completed scripts
 
 The model can call `rerun({base: "12:0", edits: [{old_text: "...", new_text: "..."}]})`.
-A completed script failure includes its Session-scoped source reference: the 1-based
-assistant Step ordinal and 0-based Run index, as in replay. A `rerun` keeps the original Run's resolved `cwd`, even after Session resume. Each edit must have
+Both successful and failed Runs with committed results can be rerun using their Session-scoped source reference: the 1-based
+assistant Step ordinal and 0-based Run index, as in replay. Failed scripts include the reference in their output; successful Runs do not add a reference to their output. Omit `edits` or pass `[]` to repeat the script unchanged. A `rerun` keeps the original Run's resolved `cwd`, even after Session resume. Each edit must have
 nonempty `old_text` matching exactly once. Each edit searches the copy left by the
 previous edits. Rejected edits report their 1-based index in the submitted order
 without echoing `old_text`, and execute nothing. Syntax errors can include a
-bounded source-line excerpt with a caret when the column can be mapped accurately. Successful, pending, unknown and foreign
+bounded source-line excerpt with a caret when the column can be mapped accurately. Pending, canceled, timed-out, unknown and foreign
 sources are rejected. Older logs without explicit source/terminal metadata cannot
 provide bases.
 
 This starts a new ordinary Run in a fresh Sandbox, from the beginning. Syntax and
 runtime failures can be repaired; prior effects may repeat. The original source and
-result remain unchanged. A failed repair gets its own reference. Local log metadata
+result remain unchanged. Each completed rerun gets its own reference. Local log metadata
 stores the base, original arguments and full resolved source; model-visible arguments
 stay unchanged. Resume resolves the same references, and offline replay executes the
 recorded source against recorded tool results rather than applying the edits again.

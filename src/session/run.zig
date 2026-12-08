@@ -102,13 +102,11 @@ pub fn execute(s: *Session, call: provider.ToolCall, sink: Sink, cancel: *const 
     var requested_cwd: ?[]const u8 = null;
     const code: []const u8 = if (rerun) resolve: {
         const args = std.json.parseFromSliceLeaky(Rerun, args_allocator, call.function.arguments, .{}) catch
-            return .{ .ok = false, .output = "error: expected {base: string, edits: [{old_text: string, new_text: string}]}" };
+            return .{ .ok = false, .output = "error: expected {base: string, edits?: [{old_text: string, new_text: string}]}" };
         base = args.base;
         const source = try s.log.findSource(s.io, args_allocator, args.base) orelse
             return .{ .ok = false, .output = "error: base source unavailable in this Session" };
         requested_cwd = source.cwd;
-        if (!source.failed) return .{ .ok = false, .output = "error: base must be a completed failed script" };
-        if (args.edits.len == 0) return .{ .ok = false, .output = "error: at least one edit is required" };
         switch (try patch(args_allocator, source.code, args.edits)) {
             .source => |patched| break :resolve try a.dupe(u8, patched),
             .invalid => |invalid| return .{ .ok = false, .output = try std.fmt.allocPrint(a, "error: edit {d} of {d}: {s}; each edit searches the source after earlier edits", .{
@@ -379,7 +377,7 @@ test "custom Run takes cwd only from its first line and scopes view" {
 }
 
 const Edit = struct { old_text: []const u8, new_text: []const u8 };
-const Rerun = struct { base: []const u8, edits: []const Edit };
+const Rerun = struct { base: []const u8, edits: []const Edit = &.{} };
 
 const Patch = union(enum) {
     source: []const u8,

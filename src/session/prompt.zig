@@ -12,7 +12,7 @@ pub const tools_json =
     \\"parameters":{"type":"object","properties":{"code":{"type":"string",
     \\"description":"JavaScript source. Top-level await is allowed; the last expression's value is returned."},"cwd":{"type":"string","description":"Optional working directory for this Run's file, search, and bash tools. Relative to the Session directory. Does not change writable roots."}},
     \\"required":["code"]}}},
-    \\{"type":"function","function":{"name":"rerun","description":"Apply exact edits to a failed Run source reference and execute from the beginning in a fresh sandbox. Prior effects may repeat. Each old_text must match exactly once; edits apply in order.","parameters":{"type":"object","properties":{"base":{"type":"string"},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["base","edits"]}}}]
+    \\{"type":"function","function":{"name":"rerun","description":"Execute a completed Run again from the beginning in a fresh sandbox, optionally applying exact edits. Base is the Session's 1-based assistant Step and 0-based Run index (e.g. 12:0). Prior effects may repeat. Each old_text must match exactly once; edits apply in order.","parameters":{"type":"object","properties":{"base":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string","minLength":1},"new_text":{"type":"string"}},"required":["old_text","new_text"]}}},"required":["base"]}}}]
 ;
 
 /// Prompt lines that compensate for current models. Each id is registered in
