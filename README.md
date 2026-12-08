@@ -110,13 +110,28 @@ Ten idle full-screen nib instances use **43.6 MB total RSS** (decimal MB). Other
 
 ## Design philosophy
 
-| | |
-| :--- | :--- |
-| 01 · Quality and performance | 06 · Mechanisms over rules |
-| 02 · Trust and partnership | 07 · Agent-first code |
-| 03 · Extreme lightness | 08 · Measure, don't guess |
-| 04 · Independent judgment | 09 · Simplicity and restraint |
-| 05 · Context purity | 10 · Faith in the future |
+<table>
+  <tr>
+    <td>01 · Quality and performance</td>
+    <td>06 · Mechanisms over rules</td>
+  </tr>
+  <tr>
+    <td>02 · Trust and partnership</td>
+    <td>07 · Agent-first code</td>
+  </tr>
+  <tr>
+    <td>03 · Extreme lightness</td>
+    <td>08 · Measure, don't guess</td>
+  </tr>
+  <tr>
+    <td>04 · Independent judgment</td>
+    <td>09 · Simplicity and restraint</td>
+  </tr>
+  <tr>
+    <td>05 · Context purity</td>
+    <td>10 · Faith in the future</td>
+  </tr>
+</table>
 
 > Today's patch may be tomorrow's shackle.
 
@@ -124,7 +139,7 @@ We do not chase trends. We believe intelligence will grow, and that people and A
 
 ## Capabilities
 
-| | |
+| Area | Capabilities |
 | :--- | :--- |
 | Execution | JavaScript Runs, concurrent tools, background tasks, subagents |
 | Sessions | Resume, context compaction, [offline replay](docs/replay.md) |
