@@ -108,6 +108,10 @@ fn modelText(a: Allocator, text: []const u8, selection: ModelSelection, reset_ef
 }
 
 pub fn saveModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, current: provider.Config, selection: ModelSelection) !provider.Config {
+    return saveModelWithEffort(a, io, env, home_path, current, selection, null);
+}
+
+pub fn saveModelWithEffort(a: Allocator, io: std.Io, env: *const Env, home_path: []const u8, current: provider.Config, selection: ModelSelection, effort: ?[]const u8) !provider.Config {
     const path = try std.fs.path.join(a, &.{ home_path, "config.toml" });
     const text = try parse_mod.read(a, io, path);
     var selected_env = try env.clone(a);
@@ -129,7 +133,12 @@ pub fn saveModel(a: Allocator, io: std.Io, env: *const Env, home_path: []const u
         cfg.thinking = current.thinking;
         cfg.reasoning_effort = current.reasoning_effort;
     }
-    const updated = try modelText(a, text, .{ .provider = selection.provider, .model = cfg.model }, changed);
+    var updated: []const u8 = try modelText(a, text, .{ .provider = selection.provider, .model = cfg.model }, changed);
+    if (effort) |value| {
+        try cfg.setEffort(value);
+        const file = try parse_mod.parse(a, a, updated, path, &detail);
+        updated = try effortText(a, updated, file, value);
+    }
     try std.Io.Dir.cwd().createDirPath(io, home_path);
     _ = try atomic_file.replace(io, a, path, updated, .{ .permissions = atomic_file.private_file, .sync = true });
     return cfg;

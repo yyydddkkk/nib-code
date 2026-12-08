@@ -33,12 +33,11 @@ pub fn setEnabled(a: std.mem.Allocator, io: std.Io, home: []const u8, name: []co
     return package;
 }
 
-pub fn list(a: std.mem.Allocator, io: std.Io, home: []const u8) ![]const u8 {
-    const settings = try config.loadPlugins(a, io, home);
+pub fn installedNames(a: std.mem.Allocator, io: std.Io, home: []const u8) ![]const []const u8 {
     const directory = try std.fs.path.join(a, &.{ home, "plugins", "installed" });
     var names: std.ArrayList([]const u8) = .empty;
     var dir = std.Io.Dir.cwd().openDir(io, directory, .{ .iterate = true }) catch |err| {
-        if (err == error.FileNotFound) return "No plugins installed.";
+        if (err == error.FileNotFound) return &.{};
         return err;
     };
     defer dir.close(io);
@@ -51,8 +50,14 @@ pub fn list(a: std.mem.Allocator, io: std.Io, home: []const u8) ![]const u8 {
             return std.mem.lessThan(u8, x, y);
         }
     }.less);
+    return names.toOwnedSlice(a);
+}
+
+pub fn list(a: std.mem.Allocator, io: std.Io, home: []const u8) ![]const u8 {
+    const settings = try config.loadPlugins(a, io, home);
+    const names = try installedNames(a, io, home);
     var out: std.ArrayList(u8) = .empty;
-    for (names.items) |name| {
+    for (names) |name| {
         const package = get(a, io, home, name) catch |err| {
             try out.print(a, "{s} · {s} · unavailable: {s}\n", .{ name, if (config.skillEnabled(settings, name)) "on" else "off", @errorName(err) });
             continue;
@@ -60,7 +65,7 @@ pub fn list(a: std.mem.Allocator, io: std.Io, home: []const u8) ![]const u8 {
         try out.print(a, "{s} · {s} · {s}\n", .{ name, if (config.skillEnabled(settings, name)) "on" else "off", try package.summary(a) });
         for (package.unsupported) |item| try out.print(a, "  Unsupported: {s}\n", .{item});
     }
-    if (names.items.len == 0) return "No plugins installed.";
+    if (names.len == 0) return "No plugins installed.";
     try out.appendSlice(a, "Applies to new sessions.");
     return out.items;
 }

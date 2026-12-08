@@ -112,6 +112,8 @@ pub const Text = struct {
     activity: [512]u8 = undefined,
     narrow_activity: [512]u8 = undefined,
     orbit_cell: ?orbit.Cell = null,
+    menu_start: u16 = 0,
+    menu_indices: [11]?usize = @splat(null),
 
     pub fn placeOrbit(text: *Text, win: @import("vaxis").Window, label: []const u8, s: Status) void {
         if (s.hasOrbit() and label.len > orbit.prefix.len and std.mem.startsWith(u8, label, orbit.prefix) and win.width > orbit.columns and win.height > 0) {

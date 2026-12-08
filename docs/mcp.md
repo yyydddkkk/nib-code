@@ -2,7 +2,7 @@
 
 MCP servers extend nib with tools. Servers are off by default. Configure them in
 `$NIB_HOME/config.toml`, then enable them with `/mcp on <id>` (or `[mcp]` switches).
-`/mcp` lists configured servers, switches, and the last known tool count or failure.
+`/mcp` opens a filterable menu of configured servers, switches, and the last known tool count or failure. Space or Enter toggles the selected server.
 `/mcp off <id>` disables a server for new Sessions. Changes are saved atomically,
 preserving comments and other settings.
 

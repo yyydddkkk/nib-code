@@ -41,19 +41,18 @@ pub fn openMenu(app: *App) !void {
 }
 
 pub fn command(app: *App, arg: []const u8) !void {
-    const gpa = app.gpa;
-    var arena: std.heap.ArenaAllocator = .init(gpa);
+    var arena: std.heap.ArenaAllocator = .init(app.gpa);
     defer arena.deinit();
     const a = arena.allocator();
     const list = try auth.services(a, app.io, app.environ, app.session.options.home);
     var words = std.mem.tokenizeAny(u8, arg, " \t\n");
     const first = words.next() orelse return openMenu(app);
     if (std.mem.eql(u8, first, "logout")) {
-        const id = words.next() orelse return app.transcript.add(gpa, .err, "usage: /provider logout <service>");
+        const id = words.next() orelse return app.commandResult(.err, "usage: /provider logout <service>");
         const svc = auth.find(list, id) orelse return app.report(.err, "unknown service {s} · /provider lists services", .{id});
         return logout(app, svc);
     }
-    if (words.next() != null) return app.transcript.add(gpa, .err, "usage: /provider [service] · /provider + adds an endpoint · /provider logout <service>");
+    if (words.next() != null) return app.commandResult(.err, "usage: /provider [service] · /provider + adds an endpoint · /provider logout <service>");
     if (std.mem.eql(u8, first, add_value)) {
         const ids = try a.alloc([]const u8, list.len);
         for (list, ids) |svc, *id| id.* = svc.id;
@@ -74,7 +73,7 @@ fn logout(app: *App, svc: auth.Service) !void {
     const text = try auth.signOutText(arena.allocator(), svc.name, out);
     if (out.removed and std.mem.eql(u8, svc.id, app.cfg.name())) dropKey(app);
     app.refreshCredentials();
-    try app.transcript.add(gpa, .info, text);
+    try app.commandResult(.info, text);
 }
 
 /// The running Session must stop using a key that was just removed from the store.
@@ -117,11 +116,14 @@ pub fn key(app: *App, k: vaxis.Key) !void {
         app.menu.unpin();
         return advance(app, outcome);
     }
+    const service = try app.gpa.dupe(u8, value);
+    defer app.gpa.free(service);
     app.menu.unpin();
-    try command(app, value);
+    try command(app, service);
 }
 
 pub fn cancel(app: *App) void {
+    app.panel.clear();
     app.menu.unpin();
     app.flow.reset();
 }
@@ -140,9 +142,10 @@ pub fn pasted(app: *App, text: []const u8) !void {
 }
 
 fn submit(app: *App) !void {
+    app.panel.clear();
     const f = &app.flow;
     if (f.kind == .key) {
-        if (f.text.items.len == 0) return app.transcript.add(app.gpa, .err, "API key cannot be empty");
+        if (f.text.items.len == 0) return app.commandResult(.err, "API key cannot be empty");
         const id = try app.gpa.dupe(u8, f.service_id);
         defer app.gpa.free(id);
         auth.setKey(app.gpa, app.io, app.session.options.home, id, f.text.items) catch |err| return app.report(.err, "could not store key: {s}", .{@errorName(err)});
@@ -150,7 +153,7 @@ fn submit(app: *App) !void {
         return commands.select(app, .{ .provider = id, .model = null }, null);
     }
     const outcome = try f.submitEntry(launch(app));
-    if (outcome == .invalid) return app.transcript.add(app.gpa, .err, outcome.invalid);
+    if (outcome == .invalid) return app.commandResult(.err, outcome.invalid);
     try advance(app, outcome);
 }
 
@@ -195,6 +198,7 @@ pub fn result(app: *App, r: *flow.Result) !void {
         .ignored => {},
         .prompt => |p| try app.report(.info, "Open {s} and enter code {s}", .{ p.url, p.code }),
         .signed_in => |l| {
+            app.panel.clear();
             app.refreshCredentials();
             if (!l.ok) return app.report(if (l.canceled) .info else .err, "{s}", .{l.message});
             const note = try std.fmt.allocPrint(gpa, "Codex · signed in · {s}", .{l.message});
@@ -212,7 +216,7 @@ pub fn result(app: *App, r: *flow.Result) !void {
             }
             try app.menu.pin(rows);
         },
-        .listing_failed => try app.transcript.add(gpa, .info, "Could not list models · type the model id"),
+        .listing_failed => try app.commandResult(.info, "Could not list models · type the model id"),
     }
 }
 

@@ -8,6 +8,7 @@ const ChangeText = @import("transcript.zig").ChangeText;
 const provider = @import("../provider.zig");
 const auth = @import("../auth.zig");
 const providers = @import("providers.zig");
+const vaxis = @import("vaxis");
 
 pub const Command = enum { simple, help, new, @"resume", compact, undo, provider, model, effort, fast, copy, reflect, btw, js, tasks, stop, status, skills, mcp, plugins };
 
@@ -101,6 +102,8 @@ pub const Candidate = struct {
     service: ?[]const u8 = null,
     /// An `@` file completion: `value` is the text that replaces the mention.
     is_path: bool = false,
+    toggle: ?bool = null,
+    disabled: bool = false,
 
     pub fn group(c: Candidate) ?Group {
         return if (c.value == null) specs.get(c.command).group else null;
@@ -226,11 +229,15 @@ fn modelSelection(app: *App, arg: []const u8) !config.ModelSelection {
 
 /// `note` replaces the confirmation line's service/model text.
 pub fn select(app: *App, selection: config.ModelSelection, note: ?[]const u8) !void {
+    return selectWithEffort(app, selection, note, null);
+}
+
+fn selectWithEffort(app: *App, selection: config.ModelSelection, note: ?[]const u8, effort: ?[]const u8) !void {
     if (app.turn != null) return app.report(.err, "Turn running · retry command when it ends", .{});
     const gpa = app.gpa;
     const session = app.session;
     const a = app.config_allocator orelse gpa;
-    const cfg = config.saveModel(a, app.io, app.environ, session.options.home, app.cfg, selection) catch |err| {
+    const cfg = config.saveModelWithEffort(a, app.io, app.environ, session.options.home, app.cfg, selection, effort) catch |err| {
         return app.report(.err, "could not select model: {s} · check provider and context_window", .{@errorName(err)});
     };
     app.dropPrediction();
@@ -253,12 +260,180 @@ pub fn select(app: *App, selection: config.ModelSelection, note: ?[]const u8) !v
     app.refreshCredentials();
     const override = if (app.environ.get("NIB_PROVIDER") != null and app.environ.get("NIB_MODEL") != null) " · NIB_PROVIDER/NIB_MODEL override at startup" else if (app.environ.get("NIB_PROVIDER") != null) " · NIB_PROVIDER overrides at startup" else if (app.environ.get("NIB_MODEL") != null) " · NIB_MODEL overrides at startup" else "";
     const fast = if (fresh and !app.signed_out and cfg.codexServiceTier() != null) " · Fast" else "";
-    if (note) |text| {
+    if (effort != null and override.len == 0 and note == null) {
+        try app.report(.info, "{s} · {s} · {s}{s}{s}", .{ cfg.name(), cfg.model, cfg.effectiveEffort(), if (fresh) " · new session" else "", fast });
+    } else if (note) |text| {
         try app.report(.info, "{s}{s}{s}{s}", .{ text, if (fresh) " · new session" else "", fast, override });
     } else try app.report(.info, "{s} · {s}{s}{s}{s}", .{ cfg.name(), cfg.model, if (fresh) " · new session" else "", fast, override });
 }
 
-pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
+fn effortAvailable(selection: config.ModelSelection, value: []const u8) bool {
+    if (!std.mem.eql(u8, value, "none")) return true;
+    if (std.mem.eql(u8, selection.provider, "codex") or std.mem.eql(u8, selection.provider, "openai")) {
+        for (@import("../provider/responses.zig").models) |entry| {
+            if (std.mem.eql(u8, entry.id, selection.model orelse "")) return entry.can_disable_reasoning;
+        }
+    }
+    return true;
+}
+
+pub fn openEffort(app: *App, model: ?[]const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(app.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const selection = if (model) |arg| modelSelection(app, arg) catch return app.commandResult(.err, "usage: /model <model>") else config.ModelSelection{ .provider = app.cfg.name(), .model = app.cfg.model };
+    const same = std.mem.eql(u8, selection.provider, app.cfg.name()) and std.mem.eql(u8, selection.model orelse "", app.cfg.model);
+    const current = if (same) (if (app.cfg.thinking == false) "off" else app.cfg.reasoning_effort orelse "default") else "default";
+    var rows: std.ArrayList(Candidate) = .empty;
+    var selected: usize = 0;
+    for (effort_choices) |choice| {
+        const active = std.mem.eql(u8, choice.value, current);
+        if (!active and !effortAvailable(selection, choice.value)) continue;
+        if (active) selected = rows.items.len;
+        try rows.append(a, .{ .command = .effort, .value = choice.value, .label = choice.label, .detail = if (active) "current" else "" });
+    }
+    try app.menu.pin(rows.items);
+    app.menu.pin_kind = .effort;
+    app.menu.sel = selected;
+    const pa = app.menu.pin_arena.allocator();
+    app.menu.pending_model = if (model) |arg| try pa.dupe(u8, arg) else null;
+    app.menu.hint = if (model != null) try std.fmt.allocPrint(pa, "{s} · {s} · Choose reasoning effort", .{ selection.provider, selection.model orelse "" }) else "Choose reasoning effort";
+}
+
+fn toggleRow(a: std.mem.Allocator, rows: *std.ArrayList(Candidate), c: Command, name: []const u8, detail: []const u8, enabled: bool, disabled: bool) !void {
+    try rows.append(a, .{ .command = c, .value = try std.fmt.allocPrint(a, "{s} {s}", .{ if (enabled) "off" else "on", name }), .label = name, .detail = detail, .toggle = enabled, .disabled = disabled });
+}
+
+fn openToggles(app: *App, c: Command) !void {
+    var arena: std.heap.ArenaAllocator = .init(app.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const home = app.session.options.home;
+    var rows: std.ArrayList(Candidate) = .empty;
+    switch (c) {
+        .skills => {
+            const module = @import("../session/skills.zig");
+            const cwd = try std.process.currentPathAlloc(app.io, a);
+            const root = try @import("../session/instructions.zig").projectRoot(app.io, a, cwd);
+            const found = try module.load(app.io, a, home, app.session.options.user_home, root);
+            const settings = try config.loadSkills(a, app.io, home);
+            for (found.skills) |skill| {
+                const source = try module.source(a, skill.location, home, app.session.options.user_home, root);
+                const detail = try std.fmt.allocPrint(a, "{s} · {s}", .{ source, if (skill.disabled) "model invocation disabled" else std.mem.sliceTo(skill.description, '\n') });
+                try toggleRow(a, &rows, c, skill.name, detail, !skill.disabled and config.skillEnabled(settings, skill.name), skill.disabled);
+            }
+            for (settings) |setting| {
+                if (!setting.enabled) continue;
+                for (found.skills) |skill| {
+                    if (std.mem.eql(u8, setting.name, skill.name)) break;
+                } else try toggleRow(a, &rows, c, setting.name, "missing", true, false);
+            }
+        },
+        .plugins => {
+            const plugin = @import("../plugin.zig");
+            const settings = try config.loadPlugins(a, app.io, home);
+            for (try plugin.installedNames(a, app.io, home)) |name| {
+                const enabled = config.skillEnabled(settings, name);
+                const package = plugin.get(a, app.io, home, name) catch |err| {
+                    try toggleRow(a, &rows, c, name, try std.fmt.allocPrint(a, "unavailable: {s}", .{@errorName(err)}), enabled, !enabled);
+                    continue;
+                };
+                const summary = try package.summary(a);
+                const detail = if (package.unsupported.len > 0) try std.fmt.allocPrint(a, "{s} · Unsupported: {s}", .{ summary, try std.mem.join(a, ", ", package.unsupported) }) else summary;
+                try toggleRow(a, &rows, c, name, detail, enabled, false);
+            }
+        },
+        .mcp => {
+            const client = app.session.tools.mcp_client;
+            if (client) |mcp| mcp.mutex.lockUncancelable(app.io);
+            defer if (client) |mcp| mcp.mutex.unlock(app.io);
+            for (try config.loadMcp(a, app.io, home)) |server| {
+                const detail = if (client) |mcp| blk: {
+                    if (mcp.state(server.id)) |state| {
+                        if (state.failure) |reason| break :blk try std.fmt.allocPrint(a, "failed: {s}", .{reason});
+                        if (state.listed) break :blk try std.fmt.allocPrint(a, "{d} tools", .{state.tools.len});
+                    }
+                    break :blk "";
+                } else "";
+                try toggleRow(a, &rows, c, server.id, detail, server.enabled, false);
+            }
+        },
+        else => unreachable,
+    }
+    if (rows.items.len == 0) return app.commandResult(.info, switch (c) {
+        .skills => "No skills found.",
+        .plugins => "No plugins installed.",
+        .mcp => "No MCP servers configured.",
+        else => unreachable,
+    });
+    try app.menu.pin(rows.items);
+    app.menu.pin_kind = .toggle;
+    var count: usize = 0;
+    for (rows.items) |row| if (row.toggle == true) {
+        count += 1;
+    };
+    app.menu.hint = try std.fmt.allocPrint(app.menu.pin_arena.allocator(), "{s} · {d}/{d} on · Space toggle · Applies to new sessions", .{ slashName(c), count, rows.items.len });
+}
+
+pub fn pinnedKey(app: *App, k: vaxis.Key) !void {
+    const menu = &app.menu;
+    const gpa = app.gpa;
+    if (k.matches(vaxis.Key.escape, .{})) {
+        const back = menu.pending_model != null;
+        menu.unpin();
+        app.panel.clear();
+        if (back) {
+            try app.input.replace(gpa, "/model ");
+            menu.inputChanged(app.input.text());
+        }
+        return;
+    }
+    if (k.matches(vaxis.Key.up, .{})) return menu.move("", false);
+    if (k.matches(vaxis.Key.down, .{})) return menu.move("", true);
+    if (k.matches(vaxis.Key.enter, .{}) or (menu.pin_kind == .toggle and k.matches(' ', .{}))) {
+        const chosen = menu.selected("") orelse return;
+        if (chosen.disabled) return;
+        const arg = try gpa.dupe(u8, chosen.value.?);
+        defer gpa.free(arg);
+        app.panel.clear();
+        if (menu.pin_kind == .toggle) {
+            const query = menu.query;
+            const len = menu.query_len;
+            const index = menu.sel;
+            const command = chosen.command;
+            try execute(app, command, arg, "");
+            if (!app.panel.failed and std.mem.indexOf(u8, app.panel.text.items, "Unsupported:") == null) app.panel.clear();
+            try openToggles(app, command);
+            menu.query = query;
+            menu.query_len = len;
+            menu.sel = @min(index, menu.items("").len -| 1);
+        } else {
+            const pending = if (menu.pending_model) |model| try gpa.dupe(u8, model) else null;
+            defer if (pending) |model| gpa.free(model);
+            menu.unpin();
+            if (pending) |model| {
+                const selection = modelSelection(app, model) catch return app.commandResult(.err, "usage: /model <model>");
+                try selectWithEffort(app, selection, null, arg);
+            } else try execute(app, .effort, arg, "");
+        }
+        return;
+    }
+    if (menu.pin_kind != .toggle) return;
+    if (k.matches(vaxis.Key.backspace, .{})) {
+        if (menu.query_len > 0) {
+            menu.query_len -= 1;
+            while (menu.query_len > 0 and menu.query[menu.query_len] & 0xc0 == 0x80) menu.query_len -= 1;
+        }
+    } else if (k.text) |text| {
+        if (text.len <= menu.query.len - menu.query_len) {
+            @memcpy(menu.query[menu.query_len..][0..text.len], text);
+            menu.query_len += text.len;
+        }
+    }
+    menu.sel = 0;
+}
+
+pub fn execute(app: *App, c: Command, arg: []const u8, _: []const u8) !void {
     if (c == .reflect and reflect.issueRepo(app) == null) return app.report(.err, "unknown command /reflect · /help lists commands", .{});
     const gpa = app.gpa;
     const session = app.session;
@@ -291,7 +466,7 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
             defer arena.deinit();
             const a = arena.allocator();
             const plugin = @import("../plugin.zig");
-            if (arg.len == 0) return app.report(.info, "{s}", .{try plugin.list(a, app.io, session.options.home)});
+            if (arg.len == 0) return openToggles(app, .plugins);
             var words = std.mem.tokenizeAny(u8, arg, " \t");
             const action = words.next().?;
             const name = words.next() orelse return app.report(.err, "usage: /plugins [on|off <name>]", .{});
@@ -311,8 +486,8 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
             if (arg.len > 0) {
                 var words = std.mem.tokenizeAny(u8, arg, " \t");
                 const action = words.next().?;
-                const id = words.next() orelse return app.transcript.add(gpa, .err, "usage: /mcp [on|off <id>]");
-                if (words.next() != null or (!std.mem.eql(u8, action, "on") and !std.mem.eql(u8, action, "off"))) return app.transcript.add(gpa, .err, "usage: /mcp [on|off <id>]");
+                const id = words.next() orelse return app.commandResult(.err, "usage: /mcp [on|off <id>]");
+                if (words.next() != null or (!std.mem.eql(u8, action, "on") and !std.mem.eql(u8, action, "off"))) return app.commandResult(.err, "usage: /mcp [on|off <id>]");
                 const exists = for (servers) |server| {
                     if (std.mem.eql(u8, server.id, id)) break true;
                 } else false;
@@ -320,20 +495,7 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
                 config.saveMcp(gpa, app.io, session.options.home, id, std.mem.eql(u8, action, "on")) catch |err| return app.report(.err, "could not save MCP settings: {s}", .{@errorName(err)});
                 return app.report(.info, "{s}: {s} · Applies to new sessions.", .{ id, action });
             }
-            var text: std.ArrayList(u8) = .empty;
-            const mcp_client = session.tools.mcp_client;
-            if (mcp_client) |client| client.mutex.lockUncancelable(app.io);
-            defer if (mcp_client) |client| client.mutex.unlock(app.io);
-            for (servers) |server| {
-                try text.print(a, "{s}  {s}", .{ server.id, if (server.enabled) @as([]const u8, "on") else "off" });
-                if (server.enabled) if (mcp_client) |client| if (client.state(server.id)) |state| {
-                    if (state.failure) |reason| try text.print(a, " · failed: {s}", .{reason}) else if (state.listed) try text.print(a, " · {d} tools", .{state.tools.len});
-                };
-                try text.append(a, '\n');
-            }
-            if (servers.len == 0) try text.appendSlice(a, "No MCP servers configured.\n");
-            try text.appendSlice(a, "Applies to new sessions.");
-            try app.transcript.add(gpa, .info, text.items);
+            return openToggles(app, .mcp);
         },
         .skills => {
             var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -343,12 +505,11 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
             const cwd = try std.process.currentPathAlloc(app.io, a);
             const root = try @import("../session/instructions.zig").projectRoot(app.io, a, cwd);
             const found = try module.load(app.io, a, session.options.home, session.options.user_home, root);
-            const settings = try config.loadSkills(a, app.io, session.options.home);
             if (arg.len > 0) {
                 var words = std.mem.tokenizeAny(u8, arg, " \t");
                 const action = words.next().?;
-                const name = words.next() orelse return app.transcript.add(gpa, .err, "usage: /skills [on|off <name>]");
-                if (words.next() != null or (!std.mem.eql(u8, action, "on") and !std.mem.eql(u8, action, "off"))) return app.transcript.add(gpa, .err, "usage: /skills [on|off <name>]");
+                const name = words.next() orelse return app.commandResult(.err, "usage: /skills [on|off <name>]");
+                if (words.next() != null or (!std.mem.eql(u8, action, "on") and !std.mem.eql(u8, action, "off"))) return app.commandResult(.err, "usage: /skills [on|off <name>]");
                 const enabled = std.mem.eql(u8, action, "on");
                 const skill = for (found.skills) |skill| {
                     if (std.mem.eql(u8, skill.name, name)) break skill;
@@ -358,71 +519,49 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
                 config.saveSkill(gpa, app.io, session.options.home, name, enabled) catch |err| return app.report(.err, "could not save skills: {s}", .{@errorName(err)});
                 return app.report(.info, "{s}: {s} · Applies to new sessions.", .{ name, action });
             }
-            var text: std.ArrayList(u8) = .empty;
-            for (found.skills) |skill| {
-                const source = try module.source(a, skill.location, session.options.home, session.options.user_home, root);
-                const on = !skill.disabled and config.skillEnabled(settings, skill.name);
-                try text.print(a, "{s} · {s} · {s}\n  ", .{ skill.name, source, if (on) @as([]const u8, "on") else "off" });
-                const description = try a.dupe(u8, skill.description);
-                for (description) |*byte| if (std.ascii.isWhitespace(byte.*)) {
-                    byte.* = ' ';
-                };
-                const preview = @import("format.zig").fit(description, 48);
-                try text.print(a, "{s}{s}", .{ preview.text, preview.suffix });
-                try text.append(a, '\n');
-            }
-            if (found.skills.len == 0) try text.appendSlice(a, "No skills found.\n");
-            for (settings) |setting| {
-                if (!setting.enabled) continue;
-                const exists = for (found.skills) |skill| {
-                    if (std.mem.eql(u8, setting.name, skill.name)) break true;
-                } else false;
-                if (!exists) try text.print(a, "{s} · missing · on\n", .{setting.name});
-            }
-            try text.appendSlice(a, "Applies to new sessions.");
-            try app.transcript.add(gpa, .info, text.items);
+            return openToggles(app, .skills);
         },
         .tasks => {
             var arena: std.heap.ArenaAllocator = .init(gpa);
             defer arena.deinit();
             const list = try session.tools.background.snapshot(arena.allocator(), app.io);
             const text = try @import("tasks.zig").format(arena.allocator(), list, @import("../sandbox/timing.zig").Execution.now(app.io));
-            try app.transcript.add(gpa, .info, text);
+            try app.commandResult(.info, text);
         },
         .stop => {
-            if (arg.len == 0 or std.mem.indexOfAny(u8, arg, " \t\n") != null) return app.transcript.add(gpa, .err, "usage: /stop <id>");
+            if (arg.len == 0 or std.mem.indexOfAny(u8, arg, " \t\n") != null) return app.commandResult(.err, "usage: /stop <id>");
             if (app.turn != null) {
                 try session.tools.background.requestStop(gpa, app.io, arg);
                 try app.report(.info, "{s}: user stop requested", .{arg});
             } else {
                 const text = try @import("../tools/stop.zig").userStop(&session.tools, gpa, arg);
                 defer gpa.free(text);
-                try app.transcript.add(gpa, .info, text);
+                try app.commandResult(.info, text);
             }
         },
         .undo => {
-            if (app.turn != null) return app.transcript.add(gpa, .err, "Turn running · retry command when it ends");
-            if (arg.len != 0) return app.transcript.add(gpa, .err, "usage: /undo");
+            if (app.turn != null) return app.commandResult(.err, "Turn running · retry command when it ends");
+            if (arg.len != 0) return app.commandResult(.err, "usage: /undo");
             const text = session.undo() catch |err| return app.report(.err, "undo failed: {s}; re-read files before continuing", .{@errorName(err)});
             defer gpa.free(text);
             app.context = session.context_tokens;
-            try app.transcript.add(gpa, .info, text);
+            try app.commandResult(.info, text);
         },
         .help => {
             const text = try helpText(gpa, reflect.issueRepo(app));
             defer gpa.free(text);
-            try app.transcript.add(gpa, .info, text);
+            try app.commandResult(.info, text);
         },
         .new, .@"resume" => {
             const id = if (c == .new) null else app.menu.resolveSession(app.io, session, arg) catch |err| {
-                return app.transcript.add(gpa, .err, switch (err) {
+                return app.commandResult(.err, switch (err) {
                     error.MissingSessionId => "usage: /resume <id> · type /resume and a space to pick one",
                     error.UnknownSession => "no session here starts with that id",
                     error.AmbiguousSession => "several sessions start with that id; type more of it",
                     else => @errorName(err),
                 });
             };
-            if (id != null and std.mem.eql(u8, id.?, session.id)) return app.transcript.add(gpa, .info, "already in this session");
+            if (id != null and std.mem.eql(u8, id.?, session.id)) return app.commandResult(.info, "already in this session");
             session.reopen(id) catch |err| return app.report(.err, "could not open session: {s}", .{@errorName(err)});
             app.dropPrediction();
             session.tools.recovery.enabled = true;
@@ -438,14 +577,14 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
             try app.report(.info, "{s} session {s}{s}", .{ if (c == .new) "new" else "resumed", session.id[0..8], fast });
         },
         .copy => {
-            const answer = app.transcript.lastAnswer() orelse return app.transcript.add(gpa, .err, "no answer to copy yet");
+            const answer = app.transcript.lastAnswer() orelse return app.commandResult(.err, "no answer to copy yet");
             try app.vx.copyToSystemClipboard(app.w, answer, gpa);
             try app.report(.info, "copied {d} bytes (needs a terminal with OSC 52 clipboard support)", .{answer.len});
         },
         .provider => try providers.command(app, arg),
         .model => {
-            if (arg.len == 0) return app.transcript.add(gpa, .err, "usage: /model <model> · type /model and a space to pick one");
-            const selection = modelSelection(app, arg) catch return app.transcript.add(gpa, .err, "usage: /model <model>");
+            if (arg.len == 0) return app.commandResult(.err, "usage: /model <model> · type /model and a space to pick one");
+            const selection = modelSelection(app, arg) catch return app.commandResult(.err, "usage: /model <model>");
             try select(app, selection, null);
         },
         .fast => {
@@ -461,7 +600,7 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
         },
         .effort => {
             if (arg.len > 0) {
-                app.cfg.setEffort(arg) catch return app.transcript.add(gpa, .err, "usage: /effort [default|off|none|minimal|low|medium|high|xhigh|max]");
+                app.cfg.setEffort(arg) catch return app.commandResult(.err, "usage: /effort [default|off|none|minimal|low|medium|high|xhigh|max]");
                 session.cfg.thinking = app.cfg.thinking;
                 session.cfg.reasoning_effort = app.cfg.reasoning_effort;
                 session.tools.cfg = session.cfg;
@@ -472,26 +611,21 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
                 try app.report(.info, "effort: {s} · saved to {s}/config.toml (environment and --effort override saved preferences)", .{ app.cfg.effectiveEffort(), session.options.home });
                 return;
             }
-            try app.report(.info, "effort: {s} · thinking: {s} · configured: {s} (model support varies)", .{
-                app.cfg.effectiveEffort(),
-                if (app.cfg.thinking) |on| (if (on) "on" else "off") else "default",
-                app.cfg.reasoning_effort orelse "default",
-            });
+            try openEffort(app, null);
         },
         .btw => app.startSideRequest(arg),
         .js => {
-            if (arg.len == 0) return app.transcript.add(gpa, .err, "usage: /js <code>");
-            try app.transcript.add(gpa, .user, line);
+            if (arg.len == 0) return app.commandResult(.err, "usage: /js <code>");
             defer app.transcript.next_run = session.tools.run_id;
             const ran = try session.run(arg, null);
             const r = ran.outcome;
             app.usage = session.usage;
             defer r.deinit(gpa);
-            if (r.logs.len > 0) try app.transcript.add(gpa, .info, std.mem.trimEnd(u8, r.logs, "\n"));
-            try app.transcript.add(gpa, if (r.ok) .info else .err, r.text);
+            if (r.logs.len > 0) try app.commandResult(.info, std.mem.trimEnd(u8, r.logs, "\n"));
+            try app.commandResult(if (r.ok) .info else .err, r.text);
             var changes: ChangeText = try .init(gpa, ran.changes);
             defer changes.deinit(gpa);
-            if (changes.diff.len > 0) try app.transcript.add(gpa, .info, std.mem.trimEnd(u8, changes.diff, "\n"));
+            if (changes.diff.len > 0) try app.commandResult(.info, std.mem.trimEnd(u8, changes.diff, "\n"));
         },
         .compact => {
             app.dropPrediction();
@@ -501,14 +635,14 @@ pub fn execute(app: *App, c: Command, arg: []const u8, line: []const u8) !void {
             app.activity = .start(app.io, .compacting);
         },
         .reflect => {
-            if (!app.credentialed()) return app.transcript.add(gpa, .err, "No provider · /provider to sign in");
+            if (!app.credentialed()) return app.commandResult(.err, "No provider · /provider to sign in");
             const log_path = try std.fmt.allocPrint(gpa, "{s}/sessions/{s}.jsonl", .{ session.options.home, session.id });
             defer gpa.free(log_path);
             const text = try reflect.prompt(gpa, session.id, log_path, reflect.issueRepo(app).?, arg);
             errdefer gpa.free(text);
             const focus = try gpa.dupe(u8, arg);
             errdefer gpa.free(focus);
-            try app.transcript.add(gpa, .user, line);
+            try app.report(.info, "Reflecting…", .{});
             app.dropPrediction();
             app.turn = try Turn.spawn(gpa, session, app.loop, text, false);
             app.live_steps = 0;
