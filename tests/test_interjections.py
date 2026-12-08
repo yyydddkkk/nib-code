@@ -90,13 +90,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Terminal:
-    def __init__(self, cwd, env, startup_reply=None):
+    def __init__(self, cwd, env, startup_reply=None, args=()):
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
 
         # Acquire the controlling TTY after exec; preexec_fn can deadlock after threads start.
         bootstrap = "import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execv(sys.argv[1], sys.argv[1:])"
-        self.child = subprocess.Popen([sys.executable, "-c", bootstrap, str(BIN)], cwd=cwd, env=env,
+        self.child = subprocess.Popen([sys.executable, "-c", bootstrap, str(BIN), *args], cwd=cwd, env=env,
                                       stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
         os.close(slave)
         self.output = b""
