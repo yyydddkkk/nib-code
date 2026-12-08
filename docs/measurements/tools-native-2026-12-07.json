@@ -1,0 +1,1291 @@
+{
+  "harness": {
+    "kind": "conditions",
+    "sandbox": "workspace",
+    "concurrency": 8
+  },
+  "workloads": [
+    {
+      "workload": "grep_small_miss",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 771.4712820625297,
+      "result_mib_per_second": 0.02354343512153716,
+      "result_bytes_per_run": 32,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 1.234686,
+        "p95_ms": 1.645716,
+        "p99_ms": 2.142586
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.914584,
+        "p95_ms": 1.368949,
+        "p99_ms": 1.610127
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.604995,
+        "p95_ms": 0.919766,
+        "p99_ms": 0.999483
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.493421,
+        "p95_ms": 0.73786,
+        "p99_ms": 0.755318
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.003012,
+        "p95_ms": 0.004788,
+        "p99_ms": 0.005206
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_small_rare_regex",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 1110.0502484225854,
+      "result_mib_per_second": 0.11962478453803267,
+      "result_bytes_per_run": 113,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 0.85954,
+        "p95_ms": 1.278754,
+        "p99_ms": 1.459586
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.827422,
+        "p95_ms": 1.141374,
+        "p99_ms": 1.294486
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.53023,
+        "p95_ms": 0.72758,
+        "p99_ms": 0.84053
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.441843,
+        "p95_ms": 0.624999,
+        "p99_ms": 0.733722
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.004341,
+        "p95_ms": 0.007242,
+        "p99_ms": 0.008448
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_small_limited",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 1109.2233977586923,
+      "result_mib_per_second": 2.7059492602031083,
+      "result_bytes_per_run": 2558,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 0.861196,
+        "p95_ms": 1.180765,
+        "p99_ms": 1.38345
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.839286,
+        "p95_ms": 1.171981,
+        "p99_ms": 1.372221
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.506638,
+        "p95_ms": 0.750638,
+        "p99_ms": 0.834868
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.412873,
+        "p95_ms": 0.606953,
+        "p99_ms": 0.653188
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.020297,
+        "p95_ms": 0.032772,
+        "p99_ms": 0.050307
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "glob_small_all",
+      "tool": "glob",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 2063.58746674374,
+      "result_mib_per_second": 3.5837104577449335,
+      "result_bytes_per_run": 1821,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 0.455722,
+        "p95_ms": 0.636322,
+        "p99_ms": 0.806859
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.433717,
+        "p95_ms": 0.59911,
+        "p99_ms": 0.806537
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.132532,
+        "p95_ms": 0.197267,
+        "p99_ms": 0.257916
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.080024,
+        "p95_ms": 0.112747,
+        "p99_ms": 0.121928
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.006186,
+        "p95_ms": 0.011917,
+        "p99_ms": 0.014443
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "glob_small_limited",
+      "tool": "glob",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 2335.9403673668007,
+      "result_mib_per_second": 2.0584191317052114,
+      "result_bytes_per_run": 924,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 0.404518,
+        "p95_ms": 0.578669,
+        "p99_ms": 0.777563
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.388288,
+        "p95_ms": 0.587515,
+        "p99_ms": 0.728409
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.116762,
+        "p95_ms": 0.183499,
+        "p99_ms": 0.254919
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.071735,
+        "p95_ms": 0.095371,
+        "p99_ms": 0.106202
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.003956,
+        "p95_ms": 0.007978,
+        "p99_ms": 0.008694
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_large_miss",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 266.63763516095037,
+      "result_mib_per_second": 0.00813713486208955,
+      "result_bytes_per_run": 32,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 3.573495,
+        "p95_ms": 4.776353,
+        "p99_ms": 6.007707
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 4.001527,
+        "p95_ms": 6.202675,
+        "p99_ms": 6.764331
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 3.672454,
+        "p95_ms": 5.667688,
+        "p99_ms": 6.144686
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 3.499391,
+        "p95_ms": 5.541428,
+        "p99_ms": 5.975526
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.005346,
+        "p95_ms": 0.010223,
+        "p99_ms": 0.011321
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_large_rare_regex",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 149.45691534285191,
+      "result_mib_per_second": 0.01610625403761126,
+      "result_bytes_per_run": 113,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 5.921857,
+        "p95_ms": 9.845457,
+        "p99_ms": 12.682956
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 6.940087,
+        "p95_ms": 9.849185,
+        "p99_ms": 10.950728
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 6.379713,
+        "p95_ms": 8.929184,
+        "p99_ms": 10.149591
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 6.278745,
+        "p95_ms": 8.68538,
+        "p99_ms": 9.643413
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.012383,
+        "p95_ms": 0.018745,
+        "p99_ms": 0.021188
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_large_limited",
+      "tool": "grep",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 382.86646972500427,
+      "result_mib_per_second": 0.9340023322644815,
+      "result_bytes_per_run": 2558,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 2.559785,
+        "p95_ms": 3.304681,
+        "p99_ms": 3.50658
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 2.372578,
+        "p95_ms": 2.973275,
+        "p99_ms": 3.262302
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 1.834049,
+        "p95_ms": 2.310675,
+        "p99_ms": 2.404027
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 1.649099,
+        "p95_ms": 2.075917,
+        "p99_ms": 2.236331
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.033895,
+        "p95_ms": 0.050994,
+        "p99_ms": 0.066256
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "glob_large_all",
+      "tool": "glob",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 391.47538699700647,
+      "result_mib_per_second": 10.715231973839838,
+      "result_bytes_per_run": 28701,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 2.571111,
+        "p95_ms": 3.117979,
+        "p99_ms": 3.294975
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 2.310781,
+        "p95_ms": 2.928884,
+        "p99_ms": 3.152081
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 1.014116,
+        "p95_ms": 1.24616,
+        "p99_ms": 1.335034
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.755339,
+        "p95_ms": 0.954607,
+        "p99_ms": 0.970586
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.087113,
+        "p95_ms": 0.112027,
+        "p99_ms": 0.149073
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "glob_large_limited",
+      "tool": "glob",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 1451.044690507766,
+      "result_mib_per_second": 1.278653425244499,
+      "result_bytes_per_run": 924,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 0.678804,
+        "p95_ms": 0.872094,
+        "p99_ms": 0.917419
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 0.600515,
+        "p95_ms": 0.835191,
+        "p99_ms": 0.911935
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.228499,
+        "p95_ms": 0.353123,
+        "p99_ms": 0.377294
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.112114,
+        "p95_ms": 0.137993,
+        "p99_ms": 0.150752
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.00538,
+        "p95_ms": 0.010774,
+        "p99_ms": 0.01333
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "grep_small_concurrent8",
+      "tool": "grep",
+      "calls_per_run": 8,
+      "recorded": false,
+      "calls_per_second": 1904.473875760504,
+      "result_mib_per_second": 0.05811993029054272,
+      "result_bytes_per_run": 256,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 4.094563,
+        "p95_ms": 5.12662,
+        "p99_ms": 6.126778
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 3.797888,
+        "p95_ms": 4.565214,
+        "p99_ms": 5.044526
+      },
+      "call": {
+        "n": 800,
+        "p50_ms": 2.943855,
+        "p95_ms": 3.826756,
+        "p99_ms": 4.263937
+      },
+      "host": {
+        "n": 800,
+        "p50_ms": 1.937388,
+        "p95_ms": 3.040659,
+        "p99_ms": 3.469632
+      },
+      "bridge": {
+        "n": 800,
+        "p50_ms": 0.001682,
+        "p95_ms": 0.005353,
+        "p99_ms": 0.007577
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "glob_small_concurrent8",
+      "tool": "glob",
+      "calls_per_run": 8,
+      "recorded": false,
+      "calls_per_second": 6173.080904120541,
+      "result_mib_per_second": 10.720424963382248,
+      "result_bytes_per_run": 14568,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 1.226117,
+        "p95_ms": 1.664731,
+        "p99_ms": 2.006941
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 1.150583,
+        "p95_ms": 1.452194,
+        "p99_ms": 1.710515
+      },
+      "call": {
+        "n": 800,
+        "p50_ms": 0.712009,
+        "p95_ms": 0.884495,
+        "p99_ms": 1.056032
+      },
+      "host": {
+        "n": 800,
+        "p50_ms": 0.075364,
+        "p95_ms": 0.131516,
+        "p99_ms": 0.144598
+      },
+      "bridge": {
+        "n": 800,
+        "p50_ms": 0.005214,
+        "p95_ms": 0.012107,
+        "p99_ms": 0.01429
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "bash_builtin",
+      "tool": "bash",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 229.97905546245045,
+      "result_mib_per_second": 0.0059217781996595015,
+      "result_bytes_per_run": 27,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 4.306412,
+        "p95_ms": 4.862544,
+        "p99_ms": 5.939543
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 3.300089,
+        "p95_ms": 4.074227,
+        "p99_ms": 4.552509
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 2.922564,
+        "p95_ms": 3.707789,
+        "p99_ms": 4.130787
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 2.805807,
+        "p95_ms": 3.294928,
+        "p99_ms": 4.03588
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.013755,
+        "p95_ms": 0.018677,
+        "p99_ms": 0.023292
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "bash_external",
+      "tool": "bash",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 227.28184902311796,
+      "result_mib_per_second": 0.007369597307954798,
+      "result_bytes_per_run": 34,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 4.310941,
+        "p95_ms": 5.085629,
+        "p99_ms": 5.316835
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 4.492015,
+        "p95_ms": 5.337166,
+        "p99_ms": 5.562788
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 4.142874,
+        "p95_ms": 4.977346,
+        "p99_ms": 5.103988
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 4.002942,
+        "p95_ms": 4.81994,
+        "p99_ms": 4.962065
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.015643,
+        "p95_ms": 0.020138,
+        "p99_ms": 0.023356
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "bash_concurrent8",
+      "tool": "bash",
+      "calls_per_run": 8,
+      "recorded": false,
+      "calls_per_second": 625.8821084642616,
+      "result_mib_per_second": 0.0167128553743356,
+      "result_bytes_per_run": 224,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 12.21921,
+        "p95_ms": 16.730037,
+        "p99_ms": 18.888044
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 15.321171,
+        "p95_ms": 19.549978,
+        "p99_ms": 21.553345
+      },
+      "call": {
+        "n": 800,
+        "p50_ms": 11.877179,
+        "p95_ms": 17.064052,
+        "p99_ms": 19.953907
+      },
+      "host": {
+        "n": 800,
+        "p50_ms": 9.34785,
+        "p95_ms": 14.415452,
+        "p99_ms": 16.484925
+      },
+      "bridge": {
+        "n": 800,
+        "p50_ms": 0.005553,
+        "p95_ms": 0.070648,
+        "p99_ms": 1.047128
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "read_262144_x1_no_record",
+      "tool": "read",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 407.87601903591644,
+      "result_mib_per_second": 101.98067418548808,
+      "result_bytes_per_run": 262174,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 2.40541,
+        "p95_ms": 2.854908,
+        "p99_ms": 3.657192
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 1.959494,
+        "p95_ms": 2.403857,
+        "p99_ms": 2.873466
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 0.762975,
+        "p95_ms": 1.001925,
+        "p99_ms": 1.083329
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.409898,
+        "p95_ms": 0.535309,
+        "p99_ms": 0.618537
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.205224,
+        "p95_ms": 0.257878,
+        "p99_ms": 0.329861
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "read_1048576_x1_no_record",
+      "tool": "read",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 164.0074531022164,
+      "result_mib_per_second": 164.01214539308808,
+      "result_bytes_per_run": 1048606,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 5.996338,
+        "p95_ms": 7.17594,
+        "p99_ms": 9.096669
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 4.904125,
+        "p95_ms": 6.14666,
+        "p99_ms": 6.565614
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 2.103285,
+        "p95_ms": 2.658069,
+        "p99_ms": 2.851379
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 1.253899,
+        "p95_ms": 1.633061,
+        "p99_ms": 1.756459
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.668329,
+        "p95_ms": 0.866114,
+        "p99_ms": 0.936937
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "read_262144_x8_no_record",
+      "tool": "read",
+      "calls_per_run": 8,
+      "recorded": false,
+      "calls_per_second": 891.7815756488474,
+      "result_mib_per_second": 222.97090798774803,
+      "result_bytes_per_run": 2097392,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 8.795054,
+        "p95_ms": 10.438199,
+        "p99_ms": 11.473785
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 9.307085,
+        "p95_ms": 11.969158,
+        "p99_ms": 12.819163
+      },
+      "call": {
+        "n": 800,
+        "p50_ms": 5.280345,
+        "p95_ms": 8.759092,
+        "p99_ms": 10.306246
+      },
+      "host": {
+        "n": 800,
+        "p50_ms": 0.54351,
+        "p95_ms": 0.740168,
+        "p99_ms": 0.951437
+      },
+      "bridge": {
+        "n": 800,
+        "p50_ms": 0.174073,
+        "p95_ms": 0.341929,
+        "p99_ms": 0.678129
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "bash_output_1m_no_record",
+      "tool": "bash",
+      "calls_per_run": 1,
+      "recorded": false,
+      "calls_per_second": 90.65919230702937,
+      "result_mib_per_second": 90.6615267092971,
+      "result_bytes_per_run": 1048603,
+      "record_bytes_per_run": 0,
+      "run": {
+        "n": 100,
+        "p50_ms": 10.928591,
+        "p95_ms": 12.146036,
+        "p99_ms": 12.459395
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 10.169763,
+        "p95_ms": 11.11429,
+        "p99_ms": 11.954618
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 7.52885,
+        "p95_ms": 8.309982,
+        "p99_ms": 8.775393
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 6.313495,
+        "p95_ms": 6.979998,
+        "p99_ms": 7.483001
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.975352,
+        "p95_ms": 1.100166,
+        "p99_ms": 1.126279
+      },
+      "record_settle": null,
+      "record_finish": null
+    },
+    {
+      "workload": "read_262144_x1_record",
+      "tool": "read",
+      "calls_per_run": 1,
+      "recorded": true,
+      "calls_per_second": 112.58439830311985,
+      "result_mib_per_second": 28.149320641252654,
+      "result_bytes_per_run": 262174,
+      "record_bytes_per_run": 262509,
+      "run": {
+        "n": 100,
+        "p50_ms": 8.779646,
+        "p95_ms": 9.613254,
+        "p99_ms": 10.083373
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 7.024083,
+        "p95_ms": 7.587053,
+        "p99_ms": 8.615253
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 1.070661,
+        "p95_ms": 1.301992,
+        "p99_ms": 1.446813
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 0.339688,
+        "p95_ms": 0.40847,
+        "p99_ms": 0.4407
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.140197,
+        "p95_ms": 0.19201,
+        "p99_ms": 0.200876
+      },
+      "record_settle": {
+        "n": 100,
+        "p50_ms": 0.379612,
+        "p95_ms": 0.496128,
+        "p99_ms": 0.527445
+      },
+      "record_finish": {
+        "n": 100,
+        "p50_ms": 6.439666,
+        "p95_ms": 7.016496,
+        "p99_ms": 7.57031
+      }
+    },
+    {
+      "workload": "read_1048576_x1_record",
+      "tool": "read",
+      "calls_per_run": 1,
+      "recorded": true,
+      "calls_per_second": 86.67457432322385,
+      "result_mib_per_second": 86.67705410268638,
+      "result_bytes_per_run": 1048606,
+      "record_bytes_per_run": 1048908,
+      "run": {
+        "n": 100,
+        "p50_ms": 11.056163,
+        "p95_ms": 13.758367,
+        "p99_ms": 21.314982
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 12.218353,
+        "p95_ms": 17.155584,
+        "p99_ms": 20.682035
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 3.969647,
+        "p95_ms": 6.341999,
+        "p99_ms": 9.445046
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 1.280013,
+        "p95_ms": 2.330611,
+        "p99_ms": 3.761882
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.631612,
+        "p95_ms": 1.034702,
+        "p99_ms": 1.275709
+      },
+      "record_settle": {
+        "n": 100,
+        "p50_ms": 1.803072,
+        "p95_ms": 3.086323,
+        "p99_ms": 4.030831
+      },
+      "record_finish": {
+        "n": 100,
+        "p50_ms": 5.462654,
+        "p95_ms": 6.126977,
+        "p99_ms": 9.11451
+      }
+    },
+    {
+      "workload": "read_262144_x8_record",
+      "tool": "read",
+      "calls_per_run": 8,
+      "recorded": true,
+      "calls_per_second": 409.88424881110103,
+      "result_mib_per_second": 102.48278908519897,
+      "result_bytes_per_run": 2097392,
+      "record_bytes_per_run": 2099281,
+      "run": {
+        "n": 100,
+        "p50_ms": 18.976598,
+        "p95_ms": 23.002205,
+        "p99_ms": 25.935196
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 18.434619,
+        "p95_ms": 21.467328,
+        "p99_ms": 24.214237
+      },
+      "call": {
+        "n": 800,
+        "p50_ms": 6.867711,
+        "p95_ms": 12.133237,
+        "p99_ms": 13.738458
+      },
+      "host": {
+        "n": 800,
+        "p50_ms": 0.51042,
+        "p95_ms": 0.679341,
+        "p99_ms": 0.78046
+      },
+      "bridge": {
+        "n": 800,
+        "p50_ms": 0.164289,
+        "p95_ms": 0.274632,
+        "p99_ms": 0.377994
+      },
+      "record_settle": {
+        "n": 800,
+        "p50_ms": 0.488353,
+        "p95_ms": 0.736907,
+        "p99_ms": 1.119689
+      },
+      "record_finish": {
+        "n": 100,
+        "p50_ms": 5.702856,
+        "p95_ms": 6.440618,
+        "p99_ms": 6.668823
+      }
+    },
+    {
+      "workload": "bash_output_1m_record",
+      "tool": "bash",
+      "calls_per_run": 1,
+      "recorded": true,
+      "calls_per_second": 56.43690148701246,
+      "result_mib_per_second": 56.43835469244549,
+      "result_bytes_per_run": 1048603,
+      "record_bytes_per_run": 1048907,
+      "run": {
+        "n": 100,
+        "p50_ms": 17.408076,
+        "p95_ms": 19.688431,
+        "p99_ms": 25.248613
+      },
+      "traced_run": {
+        "n": 100,
+        "p50_ms": 18.201194,
+        "p95_ms": 22.145999,
+        "p99_ms": 24.934097
+      },
+      "call": {
+        "n": 100,
+        "p50_ms": 9.925925,
+        "p95_ms": 12.657037,
+        "p99_ms": 14.609084
+      },
+      "host": {
+        "n": 100,
+        "p50_ms": 6.848823,
+        "p95_ms": 8.614541,
+        "p99_ms": 10.631771
+      },
+      "bridge": {
+        "n": 100,
+        "p50_ms": 0.987304,
+        "p95_ms": 1.34952,
+        "p99_ms": 1.629973
+      },
+      "record_settle": {
+        "n": 100,
+        "p50_ms": 1.731077,
+        "p95_ms": 2.423811,
+        "p99_ms": 2.706925
+      },
+      "record_finish": {
+        "n": 100,
+        "p50_ms": 5.50213,
+        "p95_ms": 6.286722,
+        "p99_ms": 6.722974
+      }
+    }
+  ],
+  "conditions": {
+    "before": {
+      "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+      "cpu": "Intel(R) Core(TM) 5 220H",
+      "power": {
+        "0": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "1": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "2": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "3": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        }
+      },
+      "affinity": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "load": [
+        2.2412109375,
+        1.62255859375,
+        1.3134765625
+      ],
+      "zig": "0.17.0",
+      "commit": "a9ae10b2dea1c21fcfe81cff312b6eae55e28bc6",
+      "diff_sha256": "83e5bc04ffa091dc9d380bb65e4e591d0fc48aa481ff9b9f10d5876d90cfa259"
+    },
+    "after": {
+      "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+      "cpu": "Intel(R) Core(TM) 5 220H",
+      "power": {
+        "0": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "1": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "2": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        },
+        "3": {
+          "scaling_governor": "powersave",
+          "scaling_min_freq": "400000",
+          "scaling_max_freq": "4900000"
+        }
+      },
+      "affinity": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "load": [
+        2.35009765625,
+        1.7197265625,
+        1.357421875
+      ],
+      "zig": "0.17.0",
+      "commit": "a9ae10b2dea1c21fcfe81cff312b6eae55e28bc6",
+      "diff_sha256": "83e5bc04ffa091dc9d380bb65e4e591d0fc48aa481ff9b9f10d5876d90cfa259"
+    },
+    "build": [
+      "zig",
+      "build",
+      "bench-tools",
+      "-Doptimize=ReleaseFast"
+    ],
+    "command": [
+      "/home/yang/.herdr/worktrees/nibcode/codex113/zig-out/bin/bench-tools",
+      "/home/yang/.herdr/worktrees/nibcode/codex113/.zig-cache/nib-tools-bench-ziwxcea4/manifest.json",
+      "/home/yang/.herdr/worktrees/nibcode/codex113/.zig-cache/nib-tools-bench-ziwxcea4/calls.jsonl",
+      "/home/yang/.herdr/worktrees/nibcode/codex113/.zig-cache/nib-tools-bench-ziwxcea4/home",
+      "100",
+      "10"
+    ],
+    "samples": 100,
+    "warmups": 10,
+    "fixture_filesystem": "Filesystem     Type 1K-blocks      Used Available Use% Mounted on\n/dev/nvme0n1p2 ext4 676501560 549311148  92752524  86% /home\n",
+    "fixture_tree_sizes": {
+      "small": [
+        64,
+        4096
+      ],
+      "large": [
+        1024,
+        16384
+      ]
+    },
+    "manifest": [
+      {
+        "name": "grep_small_miss",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"BENCH_MISSING_TOKEN\", \"literal\": true, \"path\": \"tree-small\", \"glob\": \"*.zig\"});__benchReceived(i);if(!(r.matches.length===0 && !r.truncated))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_small_rare_regex",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"^BENCH_RARE_[0-9]{4}$\", \"path\": \"tree-small\", \"glob\": \"*.zig\"});__benchReceived(i);if(!(r.matches.length===1 && !r.truncated && r.matches[0].path===\"tree-small/d001/f0063.zig\" && r.matches[0].line===2 && r.matches[0].text==='BENCH_RARE_0063'))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_small_limited",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"BENCH_COMMON\", \"literal\": true, \"path\": \"tree-small\", \"glob\": \"*.zig\", \"limit\": 32});__benchReceived(i);if(!(r.truncated && JSON.stringify(r.matches.map(m=>m.path))===JSON.stringify([\"tree-small/d000/f0000.zig\", \"tree-small/d000/f0001.zig\", \"tree-small/d000/f0002.zig\", \"tree-small/d000/f0003.zig\", \"tree-small/d000/f0004.zig\", \"tree-small/d000/f0005.zig\", \"tree-small/d000/f0006.zig\", \"tree-small/d000/f0007.zig\", \"tree-small/d000/f0008.zig\", \"tree-small/d000/f0009.zig\", \"tree-small/d000/f0010.zig\", \"tree-small/d000/f0011.zig\", \"tree-small/d000/f0012.zig\", \"tree-small/d000/f0013.zig\", \"tree-small/d000/f0014.zig\", \"tree-small/d000/f0015.zig\", \"tree-small/d000/f0016.zig\", \"tree-small/d000/f0017.zig\", \"tree-small/d000/f0018.zig\", \"tree-small/d000/f0019.zig\", \"tree-small/d000/f0020.zig\", \"tree-small/d000/f0021.zig\", \"tree-small/d000/f0022.zig\", \"tree-small/d000/f0023.zig\", \"tree-small/d000/f0024.zig\", \"tree-small/d000/f0025.zig\", \"tree-small/d000/f0026.zig\", \"tree-small/d000/f0027.zig\", \"tree-small/d000/f0028.zig\", \"tree-small/d000/f0029.zig\", \"tree-small/d000/f0030.zig\", \"tree-small/d000/f0031.zig\"]) && r.matches.every(m=>m.line===1 && m.text==='BENCH_COMMON')))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "glob_small_all",
+        "tool": "glob",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.glob({\"pattern\": \"*.zig\", \"path\": \"tree-small\", \"limit\": 64});__benchReceived(i);if(!(!r.truncated && JSON.stringify(r.paths)===JSON.stringify([\"tree-small/d000/f0000.zig\", \"tree-small/d000/f0001.zig\", \"tree-small/d000/f0002.zig\", \"tree-small/d000/f0003.zig\", \"tree-small/d000/f0004.zig\", \"tree-small/d000/f0005.zig\", \"tree-small/d000/f0006.zig\", \"tree-small/d000/f0007.zig\", \"tree-small/d000/f0008.zig\", \"tree-small/d000/f0009.zig\", \"tree-small/d000/f0010.zig\", \"tree-small/d000/f0011.zig\", \"tree-small/d000/f0012.zig\", \"tree-small/d000/f0013.zig\", \"tree-small/d000/f0014.zig\", \"tree-small/d000/f0015.zig\", \"tree-small/d000/f0016.zig\", \"tree-small/d000/f0017.zig\", \"tree-small/d000/f0018.zig\", \"tree-small/d000/f0019.zig\", \"tree-small/d000/f0020.zig\", \"tree-small/d000/f0021.zig\", \"tree-small/d000/f0022.zig\", \"tree-small/d000/f0023.zig\", \"tree-small/d000/f0024.zig\", \"tree-small/d000/f0025.zig\", \"tree-small/d000/f0026.zig\", \"tree-small/d000/f0027.zig\", \"tree-small/d000/f0028.zig\", \"tree-small/d000/f0029.zig\", \"tree-small/d000/f0030.zig\", \"tree-small/d000/f0031.zig\", \"tree-small/d001/f0032.zig\", \"tree-small/d001/f0033.zig\", \"tree-small/d001/f0034.zig\", \"tree-small/d001/f0035.zig\", \"tree-small/d001/f0036.zig\", \"tree-small/d001/f0037.zig\", \"tree-small/d001/f0038.zig\", \"tree-small/d001/f0039.zig\", \"tree-small/d001/f0040.zig\", \"tree-small/d001/f0041.zig\", \"tree-small/d001/f0042.zig\", \"tree-small/d001/f0043.zig\", \"tree-small/d001/f0044.zig\", \"tree-small/d001/f0045.zig\", \"tree-small/d001/f0046.zig\", \"tree-small/d001/f0047.zig\", \"tree-small/d001/f0048.zig\", \"tree-small/d001/f0049.zig\", \"tree-small/d001/f0050.zig\", \"tree-small/d001/f0051.zig\", \"tree-small/d001/f0052.zig\", \"tree-small/d001/f0053.zig\", \"tree-small/d001/f0054.zig\", \"tree-small/d001/f0055.zig\", \"tree-small/d001/f0056.zig\", \"tree-small/d001/f0057.zig\", \"tree-small/d001/f0058.zig\", \"tree-small/d001/f0059.zig\", \"tree-small/d001/f0060.zig\", \"tree-small/d001/f0061.zig\", \"tree-small/d001/f0062.zig\", \"tree-small/d001/f0063.zig\"])))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "glob_small_limited",
+        "tool": "glob",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.glob({\"pattern\": \"*.zig\", \"path\": \"tree-small\", \"limit\": 32});__benchReceived(i);if(!(r.truncated && JSON.stringify(r.paths)===JSON.stringify([\"tree-small/d000/f0000.zig\", \"tree-small/d000/f0001.zig\", \"tree-small/d000/f0002.zig\", \"tree-small/d000/f0003.zig\", \"tree-small/d000/f0004.zig\", \"tree-small/d000/f0005.zig\", \"tree-small/d000/f0006.zig\", \"tree-small/d000/f0007.zig\", \"tree-small/d000/f0008.zig\", \"tree-small/d000/f0009.zig\", \"tree-small/d000/f0010.zig\", \"tree-small/d000/f0011.zig\", \"tree-small/d000/f0012.zig\", \"tree-small/d000/f0013.zig\", \"tree-small/d000/f0014.zig\", \"tree-small/d000/f0015.zig\", \"tree-small/d000/f0016.zig\", \"tree-small/d000/f0017.zig\", \"tree-small/d000/f0018.zig\", \"tree-small/d000/f0019.zig\", \"tree-small/d000/f0020.zig\", \"tree-small/d000/f0021.zig\", \"tree-small/d000/f0022.zig\", \"tree-small/d000/f0023.zig\", \"tree-small/d000/f0024.zig\", \"tree-small/d000/f0025.zig\", \"tree-small/d000/f0026.zig\", \"tree-small/d000/f0027.zig\", \"tree-small/d000/f0028.zig\", \"tree-small/d000/f0029.zig\", \"tree-small/d000/f0030.zig\", \"tree-small/d000/f0031.zig\"])))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_large_miss",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"BENCH_MISSING_TOKEN\", \"literal\": true, \"path\": \"tree-large\", \"glob\": \"*.zig\"});__benchReceived(i);if(!(r.matches.length===0 && !r.truncated))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_large_rare_regex",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"^BENCH_RARE_[0-9]{4}$\", \"path\": \"tree-large\", \"glob\": \"*.zig\"});__benchReceived(i);if(!(r.matches.length===1 && !r.truncated && r.matches[0].path===\"tree-large/d031/f1023.zig\" && r.matches[0].line===2 && r.matches[0].text==='BENCH_RARE_1023'))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_large_limited",
+        "tool": "grep",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({\"pattern\": \"BENCH_COMMON\", \"literal\": true, \"path\": \"tree-large\", \"glob\": \"*.zig\", \"limit\": 32});__benchReceived(i);if(!(r.truncated && JSON.stringify(r.matches.map(m=>m.path))===JSON.stringify([\"tree-large/d000/f0000.zig\", \"tree-large/d000/f0001.zig\", \"tree-large/d000/f0002.zig\", \"tree-large/d000/f0003.zig\", \"tree-large/d000/f0004.zig\", \"tree-large/d000/f0005.zig\", \"tree-large/d000/f0006.zig\", \"tree-large/d000/f0007.zig\", \"tree-large/d000/f0008.zig\", \"tree-large/d000/f0009.zig\", \"tree-large/d000/f0010.zig\", \"tree-large/d000/f0011.zig\", \"tree-large/d000/f0012.zig\", \"tree-large/d000/f0013.zig\", \"tree-large/d000/f0014.zig\", \"tree-large/d000/f0015.zig\", \"tree-large/d000/f0016.zig\", \"tree-large/d000/f0017.zig\", \"tree-large/d000/f0018.zig\", \"tree-large/d000/f0019.zig\", \"tree-large/d000/f0020.zig\", \"tree-large/d000/f0021.zig\", \"tree-large/d000/f0022.zig\", \"tree-large/d000/f0023.zig\", \"tree-large/d000/f0024.zig\", \"tree-large/d000/f0025.zig\", \"tree-large/d000/f0026.zig\", \"tree-large/d000/f0027.zig\", \"tree-large/d000/f0028.zig\", \"tree-large/d000/f0029.zig\", \"tree-large/d000/f0030.zig\", \"tree-large/d000/f0031.zig\"]) && r.matches.every(m=>m.line===1 && m.text==='BENCH_COMMON')))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "glob_large_all",
+        "tool": "glob",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.glob({\"pattern\": \"*.zig\", \"path\": \"tree-large\", \"limit\": 1024});__benchReceived(i);if(!(!r.truncated && JSON.stringify(r.paths)===JSON.stringify([\"tree-large/d000/f0000.zig\", \"tree-large/d000/f0001.zig\", \"tree-large/d000/f0002.zig\", \"tree-large/d000/f0003.zig\", \"tree-large/d000/f0004.zig\", \"tree-large/d000/f0005.zig\", \"tree-large/d000/f0006.zig\", \"tree-large/d000/f0007.zig\", \"tree-large/d000/f0008.zig\", \"tree-large/d000/f0009.zig\", \"tree-large/d000/f0010.zig\", \"tree-large/d000/f0011.zig\", \"tree-large/d000/f0012.zig\", \"tree-large/d000/f0013.zig\", \"tree-large/d000/f0014.zig\", \"tree-large/d000/f0015.zig\", \"tree-large/d000/f0016.zig\", \"tree-large/d000/f0017.zig\", \"tree-large/d000/f0018.zig\", \"tree-large/d000/f0019.zig\", \"tree-large/d000/f0020.zig\", \"tree-large/d000/f0021.zig\", \"tree-large/d000/f0022.zig\", \"tree-large/d000/f0023.zig\", \"tree-large/d000/f0024.zig\", \"tree-large/d000/f0025.zig\", \"tree-large/d000/f0026.zig\", \"tree-large/d000/f0027.zig\", \"tree-large/d000/f0028.zig\", \"tree-large/d000/f0029.zig\", \"tree-large/d000/f0030.zig\", \"tree-large/d000/f0031.zig\", \"tree-large/d001/f0032.zig\", \"tree-large/d001/f0033.zig\", \"tree-large/d001/f0034.zig\", \"tree-large/d001/f0035.zig\", \"tree-large/d001/f0036.zig\", \"tree-large/d001/f0037.zig\", \"tree-large/d001/f0038.zig\", \"tree-large/d001/f0039.zig\", \"tree-large/d001/f0040.zig\", \"tree-large/d001/f0041.zig\", \"tree-large/d001/f0042.zig\", \"tree-large/d001/f0043.zig\", \"tree-large/d001/f0044.zig\", \"tree-large/d001/f0045.zig\", \"tree-large/d001/f0046.zig\", \"tree-large/d001/f0047.zig\", \"tree-large/d001/f0048.zig\", \"tree-large/d001/f0049.zig\", \"tree-large/d001/f0050.zig\", \"tree-large/d001/f0051.zig\", \"tree-large/d001/f0052.zig\", \"tree-large/d001/f0053.zig\", \"tree-large/d001/f0054.zig\", \"tree-large/d001/f0055.zig\", \"tree-large/d001/f0056.zig\", \"tree-large/d001/f0057.zig\", \"tree-large/d001/f0058.zig\", \"tree-large/d001/f0059.zig\", \"tree-large/d001/f0060.zig\", \"tree-large/d001/f0061.zig\", \"tree-large/d001/f0062.zig\", \"tree-large/d001/f0063.zig\", \"tree-large/d002/f0064.zig\", \"tree-large/d002/f0065.zig\", \"tree-large/d002/f0066.zig\", \"tree-large/d002/f0067.zig\", \"tree-large/d002/f0068.zig\", \"tree-large/d002/f0069.zig\", \"tree-large/d002/f0070.zig\", \"tree-large/d002/f0071.zig\", \"tree-large/d002/f0072.zig\", \"tree-large/d002/f0073.zig\", \"tree-large/d002/f0074.zig\", \"tree-large/d002/f0075.zig\", \"tree-large/d002/f0076.zig\", \"tree-large/d002/f0077.zig\", \"tree-large/d002/f0078.zig\", \"tree-large/d002/f0079.zig\", \"tree-large/d002/f0080.zig\", \"tree-large/d002/f0081.zig\", \"tree-large/d002/f0082.zig\", \"tree-large/d002/f0083.zig\", \"tree-large/d002/f0084.zig\", \"tree-large/d002/f0085.zig\", \"tree-large/d002/f0086.zig\", \"tree-large/d002/f0087.zig\", \"tree-large/d002/f0088.zig\", \"tree-large/d002/f0089.zig\", \"tree-large/d002/f0090.zig\", \"tree-large/d002/f0091.zig\", \"tree-large/d002/f0092.zig\", \"tree-large/d002/f0093.zig\", \"tree-large/d002/f0094.zig\", \"tree-large/d002/f0095.zig\", \"tree-large/d003/f0096.zig\", \"tree-large/d003/f0097.zig\", \"tree-large/d003/f0098.zig\", \"tree-large/d003/f0099.zig\", \"tree-large/d003/f0100.zig\", \"tree-large/d003/f0101.zig\", \"tree-large/d003/f0102.zig\", \"tree-large/d003/f0103.zig\", \"tree-large/d003/f0104.zig\", \"tree-large/d003/f0105.zig\", \"tree-large/d003/f0106.zig\", \"tree-large/d003/f0107.zig\", \"tree-large/d003/f0108.zig\", \"tree-large/d003/f0109.zig\", \"tree-large/d003/f0110.zig\", \"tree-large/d003/f0111.zig\", \"tree-large/d003/f0112.zig\", \"tree-large/d003/f0113.zig\", \"tree-large/d003/f0114.zig\", \"tree-large/d003/f0115.zig\", \"tree-large/d003/f0116.zig\", \"tree-large/d003/f0117.zig\", \"tree-large/d003/f0118.zig\", \"tree-large/d003/f0119.zig\", \"tree-large/d003/f0120.zig\", \"tree-large/d003/f0121.zig\", \"tree-large/d003/f0122.zig\", \"tree-large/d003/f0123.zig\", \"tree-large/d003/f0124.zig\", \"tree-large/d003/f0125.zig\", \"tree-large/d003/f0126.zig\", \"tree-large/d003/f0127.zig\", \"tree-large/d004/f0128.zig\", \"tree-large/d004/f0129.zig\", \"tree-large/d004/f0130.zig\", \"tree-large/d004/f0131.zig\", \"tree-large/d004/f0132.zig\", \"tree-large/d004/f0133.zig\", \"tree-large/d004/f0134.zig\", \"tree-large/d004/f0135.zig\", \"tree-large/d004/f0136.zig\", \"tree-large/d004/f0137.zig\", \"tree-large/d004/f0138.zig\", \"tree-large/d004/f0139.zig\", \"tree-large/d004/f0140.zig\", \"tree-large/d004/f0141.zig\", \"tree-large/d004/f0142.zig\", \"tree-large/d004/f0143.zig\", \"tree-large/d004/f0144.zig\", \"tree-large/d004/f0145.zig\", \"tree-large/d004/f0146.zig\", \"tree-large/d004/f0147.zig\", \"tree-large/d004/f0148.zig\", \"tree-large/d004/f0149.zig\", \"tree-large/d004/f0150.zig\", \"tree-large/d004/f0151.zig\", \"tree-large/d004/f0152.zig\", \"tree-large/d004/f0153.zig\", \"tree-large/d004/f0154.zig\", \"tree-large/d004/f0155.zig\", \"tree-large/d004/f0156.zig\", \"tree-large/d004/f0157.zig\", \"tree-large/d004/f0158.zig\", \"tree-large/d004/f0159.zig\", \"tree-large/d005/f0160.zig\", \"tree-large/d005/f0161.zig\", \"tree-large/d005/f0162.zig\", \"tree-large/d005/f0163.zig\", \"tree-large/d005/f0164.zig\", \"tree-large/d005/f0165.zig\", \"tree-large/d005/f0166.zig\", \"tree-large/d005/f0167.zig\", \"tree-large/d005/f0168.zig\", \"tree-large/d005/f0169.zig\", \"tree-large/d005/f0170.zig\", \"tree-large/d005/f0171.zig\", \"tree-large/d005/f0172.zig\", \"tree-large/d005/f0173.zig\", \"tree-large/d005/f0174.zig\", \"tree-large/d005/f0175.zig\", \"tree-large/d005/f0176.zig\", \"tree-large/d005/f0177.zig\", \"tree-large/d005/f0178.zig\", \"tree-large/d005/f0179.zig\", \"tree-large/d005/f0180.zig\", \"tree-large/d005/f0181.zig\", \"tree-large/d005/f0182.zig\", \"tree-large/d005/f0183.zig\", \"tree-large/d005/f0184.zig\", \"tree-large/d005/f0185.zig\", \"tree-large/d005/f0186.zig\", \"tree-large/d005/f0187.zig\", \"tree-large/d005/f0188.zig\", \"tree-large/d005/f0189.zig\", \"tree-large/d005/f0190.zig\", \"tree-large/d005/f0191.zig\", \"tree-large/d006/f0192.zig\", \"tree-large/d006/f0193.zig\", \"tree-large/d006/f0194.zig\", \"tree-large/d006/f0195.zig\", \"tree-large/d006/f0196.zig\", \"tree-large/d006/f0197.zig\", \"tree-large/d006/f0198.zig\", \"tree-large/d006/f0199.zig\", \"tree-large/d006/f0200.zig\", \"tree-large/d006/f0201.zig\", \"tree-large/d006/f0202.zig\", \"tree-large/d006/f0203.zig\", \"tree-large/d006/f0204.zig\", \"tree-large/d006/f0205.zig\", \"tree-large/d006/f0206.zig\", \"tree-large/d006/f0207.zig\", \"tree-large/d006/f0208.zig\", \"tree-large/d006/f0209.zig\", \"tree-large/d006/f0210.zig\", \"tree-large/d006/f0211.zig\", \"tree-large/d006/f0212.zig\", \"tree-large/d006/f0213.zig\", \"tree-large/d006/f0214.zig\", \"tree-large/d006/f0215.zig\", \"tree-large/d006/f0216.zig\", \"tree-large/d006/f0217.zig\", \"tree-large/d006/f0218.zig\", \"tree-large/d006/f0219.zig\", \"tree-large/d006/f0220.zig\", \"tree-large/d006/f0221.zig\", \"tree-large/d006/f0222.zig\", \"tree-large/d006/f0223.zig\", \"tree-large/d007/f0224.zig\", \"tree-large/d007/f0225.zig\", \"tree-large/d007/f0226.zig\", \"tree-large/d007/f0227.zig\", \"tree-large/d007/f0228.zig\", \"tree-large/d007/f0229.zig\", \"tree-large/d007/f0230.zig\", \"tree-large/d007/f0231.zig\", \"tree-large/d007/f0232.zig\", \"tree-large/d007/f0233.zig\", \"tree-large/d007/f0234.zig\", \"tree-large/d007/f0235.zig\", \"tree-large/d007/f0236.zig\", \"tree-large/d007/f0237.zig\", \"tree-large/d007/f0238.zig\", \"tree-large/d007/f0239.zig\", \"tree-large/d007/f0240.zig\", \"tree-large/d007/f0241.zig\", \"tree-large/d007/f0242.zig\", \"tree-large/d007/f0243.zig\", \"tree-large/d007/f0244.zig\", \"tree-large/d007/f0245.zig\", \"tree-large/d007/f0246.zig\", \"tree-large/d007/f0247.zig\", \"tree-large/d007/f0248.zig\", \"tree-large/d007/f0249.zig\", \"tree-large/d007/f0250.zig\", \"tree-large/d007/f0251.zig\", \"tree-large/d007/f0252.zig\", \"tree-large/d007/f0253.zig\", \"tree-large/d007/f0254.zig\", \"tree-large/d007/f0255.zig\", \"tree-large/d008/f0256.zig\", \"tree-large/d008/f0257.zig\", \"tree-large/d008/f0258.zig\", \"tree-large/d008/f0259.zig\", \"tree-large/d008/f0260.zig\", \"tree-large/d008/f0261.zig\", \"tree-large/d008/f0262.zig\", \"tree-large/d008/f0263.zig\", \"tree-large/d008/f0264.zig\", \"tree-large/d008/f0265.zig\", \"tree-large/d008/f0266.zig\", \"tree-large/d008/f0267.zig\", \"tree-large/d008/f0268.zig\", \"tree-large/d008/f0269.zig\", \"tree-large/d008/f0270.zig\", \"tree-large/d008/f0271.zig\", \"tree-large/d008/f0272.zig\", \"tree-large/d008/f0273.zig\", \"tree-large/d008/f0274.zig\", \"tree-large/d008/f0275.zig\", \"tree-large/d008/f0276.zig\", \"tree-large/d008/f0277.zig\", \"tree-large/d008/f0278.zig\", \"tree-large/d008/f0279.zig\", \"tree-large/d008/f0280.zig\", \"tree-large/d008/f0281.zig\", \"tree-large/d008/f0282.zig\", \"tree-large/d008/f0283.zig\", \"tree-large/d008/f0284.zig\", \"tree-large/d008/f0285.zig\", \"tree-large/d008/f0286.zig\", \"tree-large/d008/f0287.zig\", \"tree-large/d009/f0288.zig\", \"tree-large/d009/f0289.zig\", \"tree-large/d009/f0290.zig\", \"tree-large/d009/f0291.zig\", \"tree-large/d009/f0292.zig\", \"tree-large/d009/f0293.zig\", \"tree-large/d009/f0294.zig\", \"tree-large/d009/f0295.zig\", \"tree-large/d009/f0296.zig\", \"tree-large/d009/f0297.zig\", \"tree-large/d009/f0298.zig\", \"tree-large/d009/f0299.zig\", \"tree-large/d009/f0300.zig\", \"tree-large/d009/f0301.zig\", \"tree-large/d009/f0302.zig\", \"tree-large/d009/f0303.zig\", \"tree-large/d009/f0304.zig\", \"tree-large/d009/f0305.zig\", \"tree-large/d009/f0306.zig\", \"tree-large/d009/f0307.zig\", \"tree-large/d009/f0308.zig\", \"tree-large/d009/f0309.zig\", \"tree-large/d009/f0310.zig\", \"tree-large/d009/f0311.zig\", \"tree-large/d009/f0312.zig\", \"tree-large/d009/f0313.zig\", \"tree-large/d009/f0314.zig\", \"tree-large/d009/f0315.zig\", \"tree-large/d009/f0316.zig\", \"tree-large/d009/f0317.zig\", \"tree-large/d009/f0318.zig\", \"tree-large/d009/f0319.zig\", \"tree-large/d010/f0320.zig\", \"tree-large/d010/f0321.zig\", \"tree-large/d010/f0322.zig\", \"tree-large/d010/f0323.zig\", \"tree-large/d010/f0324.zig\", \"tree-large/d010/f0325.zig\", \"tree-large/d010/f0326.zig\", \"tree-large/d010/f0327.zig\", \"tree-large/d010/f0328.zig\", \"tree-large/d010/f0329.zig\", \"tree-large/d010/f0330.zig\", \"tree-large/d010/f0331.zig\", \"tree-large/d010/f0332.zig\", \"tree-large/d010/f0333.zig\", \"tree-large/d010/f0334.zig\", \"tree-large/d010/f0335.zig\", \"tree-large/d010/f0336.zig\", \"tree-large/d010/f0337.zig\", \"tree-large/d010/f0338.zig\", \"tree-large/d010/f0339.zig\", \"tree-large/d010/f0340.zig\", \"tree-large/d010/f0341.zig\", \"tree-large/d010/f0342.zig\", \"tree-large/d010/f0343.zig\", \"tree-large/d010/f0344.zig\", \"tree-large/d010/f0345.zig\", \"tree-large/d010/f0346.zig\", \"tree-large/d010/f0347.zig\", \"tree-large/d010/f0348.zig\", \"tree-large/d010/f0349.zig\", \"tree-large/d010/f0350.zig\", \"tree-large/d010/f0351.zig\", \"tree-large/d011/f0352.zig\", \"tree-large/d011/f0353.zig\", \"tree-large/d011/f0354.zig\", \"tree-large/d011/f0355.zig\", \"tree-large/d011/f0356.zig\", \"tree-large/d011/f0357.zig\", \"tree-large/d011/f0358.zig\", \"tree-large/d011/f0359.zig\", \"tree-large/d011/f0360.zig\", \"tree-large/d011/f0361.zig\", \"tree-large/d011/f0362.zig\", \"tree-large/d011/f0363.zig\", \"tree-large/d011/f0364.zig\", \"tree-large/d011/f0365.zig\", \"tree-large/d011/f0366.zig\", \"tree-large/d011/f0367.zig\", \"tree-large/d011/f0368.zig\", \"tree-large/d011/f0369.zig\", \"tree-large/d011/f0370.zig\", \"tree-large/d011/f0371.zig\", \"tree-large/d011/f0372.zig\", \"tree-large/d011/f0373.zig\", \"tree-large/d011/f0374.zig\", \"tree-large/d011/f0375.zig\", \"tree-large/d011/f0376.zig\", \"tree-large/d011/f0377.zig\", \"tree-large/d011/f0378.zig\", \"tree-large/d011/f0379.zig\", \"tree-large/d011/f0380.zig\", \"tree-large/d011/f0381.zig\", \"tree-large/d011/f0382.zig\", \"tree-large/d011/f0383.zig\", \"tree-large/d012/f0384.zig\", \"tree-large/d012/f0385.zig\", \"tree-large/d012/f0386.zig\", \"tree-large/d012/f0387.zig\", \"tree-large/d012/f0388.zig\", \"tree-large/d012/f0389.zig\", \"tree-large/d012/f0390.zig\", \"tree-large/d012/f0391.zig\", \"tree-large/d012/f0392.zig\", \"tree-large/d012/f0393.zig\", \"tree-large/d012/f0394.zig\", \"tree-large/d012/f0395.zig\", \"tree-large/d012/f0396.zig\", \"tree-large/d012/f0397.zig\", \"tree-large/d012/f0398.zig\", \"tree-large/d012/f0399.zig\", \"tree-large/d012/f0400.zig\", \"tree-large/d012/f0401.zig\", \"tree-large/d012/f0402.zig\", \"tree-large/d012/f0403.zig\", \"tree-large/d012/f0404.zig\", \"tree-large/d012/f0405.zig\", \"tree-large/d012/f0406.zig\", \"tree-large/d012/f0407.zig\", \"tree-large/d012/f0408.zig\", \"tree-large/d012/f0409.zig\", \"tree-large/d012/f0410.zig\", \"tree-large/d012/f0411.zig\", \"tree-large/d012/f0412.zig\", \"tree-large/d012/f0413.zig\", \"tree-large/d012/f0414.zig\", \"tree-large/d012/f0415.zig\", \"tree-large/d013/f0416.zig\", \"tree-large/d013/f0417.zig\", \"tree-large/d013/f0418.zig\", \"tree-large/d013/f0419.zig\", \"tree-large/d013/f0420.zig\", \"tree-large/d013/f0421.zig\", \"tree-large/d013/f0422.zig\", \"tree-large/d013/f0423.zig\", \"tree-large/d013/f0424.zig\", \"tree-large/d013/f0425.zig\", \"tree-large/d013/f0426.zig\", \"tree-large/d013/f0427.zig\", \"tree-large/d013/f0428.zig\", \"tree-large/d013/f0429.zig\", \"tree-large/d013/f0430.zig\", \"tree-large/d013/f0431.zig\", \"tree-large/d013/f0432.zig\", \"tree-large/d013/f0433.zig\", \"tree-large/d013/f0434.zig\", \"tree-large/d013/f0435.zig\", \"tree-large/d013/f0436.zig\", \"tree-large/d013/f0437.zig\", \"tree-large/d013/f0438.zig\", \"tree-large/d013/f0439.zig\", \"tree-large/d013/f0440.zig\", \"tree-large/d013/f0441.zig\", \"tree-large/d013/f0442.zig\", \"tree-large/d013/f0443.zig\", \"tree-large/d013/f0444.zig\", \"tree-large/d013/f0445.zig\", \"tree-large/d013/f0446.zig\", \"tree-large/d013/f0447.zig\", \"tree-large/d014/f0448.zig\", \"tree-large/d014/f0449.zig\", \"tree-large/d014/f0450.zig\", \"tree-large/d014/f0451.zig\", \"tree-large/d014/f0452.zig\", \"tree-large/d014/f0453.zig\", \"tree-large/d014/f0454.zig\", \"tree-large/d014/f0455.zig\", \"tree-large/d014/f0456.zig\", \"tree-large/d014/f0457.zig\", \"tree-large/d014/f0458.zig\", \"tree-large/d014/f0459.zig\", \"tree-large/d014/f0460.zig\", \"tree-large/d014/f0461.zig\", \"tree-large/d014/f0462.zig\", \"tree-large/d014/f0463.zig\", \"tree-large/d014/f0464.zig\", \"tree-large/d014/f0465.zig\", \"tree-large/d014/f0466.zig\", \"tree-large/d014/f0467.zig\", \"tree-large/d014/f0468.zig\", \"tree-large/d014/f0469.zig\", \"tree-large/d014/f0470.zig\", \"tree-large/d014/f0471.zig\", \"tree-large/d014/f0472.zig\", \"tree-large/d014/f0473.zig\", \"tree-large/d014/f0474.zig\", \"tree-large/d014/f0475.zig\", \"tree-large/d014/f0476.zig\", \"tree-large/d014/f0477.zig\", \"tree-large/d014/f0478.zig\", \"tree-large/d014/f0479.zig\", \"tree-large/d015/f0480.zig\", \"tree-large/d015/f0481.zig\", \"tree-large/d015/f0482.zig\", \"tree-large/d015/f0483.zig\", \"tree-large/d015/f0484.zig\", \"tree-large/d015/f0485.zig\", \"tree-large/d015/f0486.zig\", \"tree-large/d015/f0487.zig\", \"tree-large/d015/f0488.zig\", \"tree-large/d015/f0489.zig\", \"tree-large/d015/f0490.zig\", \"tree-large/d015/f0491.zig\", \"tree-large/d015/f0492.zig\", \"tree-large/d015/f0493.zig\", \"tree-large/d015/f0494.zig\", \"tree-large/d015/f0495.zig\", \"tree-large/d015/f0496.zig\", \"tree-large/d015/f0497.zig\", \"tree-large/d015/f0498.zig\", \"tree-large/d015/f0499.zig\", \"tree-large/d015/f0500.zig\", \"tree-large/d015/f0501.zig\", \"tree-large/d015/f0502.zig\", \"tree-large/d015/f0503.zig\", \"tree-large/d015/f0504.zig\", \"tree-large/d015/f0505.zig\", \"tree-large/d015/f0506.zig\", \"tree-large/d015/f0507.zig\", \"tree-large/d015/f0508.zig\", \"tree-large/d015/f0509.zig\", \"tree-large/d015/f0510.zig\", \"tree-large/d015/f0511.zig\", \"tree-large/d016/f0512.zig\", \"tree-large/d016/f0513.zig\", \"tree-large/d016/f0514.zig\", \"tree-large/d016/f0515.zig\", \"tree-large/d016/f0516.zig\", \"tree-large/d016/f0517.zig\", \"tree-large/d016/f0518.zig\", \"tree-large/d016/f0519.zig\", \"tree-large/d016/f0520.zig\", \"tree-large/d016/f0521.zig\", \"tree-large/d016/f0522.zig\", \"tree-large/d016/f0523.zig\", \"tree-large/d016/f0524.zig\", \"tree-large/d016/f0525.zig\", \"tree-large/d016/f0526.zig\", \"tree-large/d016/f0527.zig\", \"tree-large/d016/f0528.zig\", \"tree-large/d016/f0529.zig\", \"tree-large/d016/f0530.zig\", \"tree-large/d016/f0531.zig\", \"tree-large/d016/f0532.zig\", \"tree-large/d016/f0533.zig\", \"tree-large/d016/f0534.zig\", \"tree-large/d016/f0535.zig\", \"tree-large/d016/f0536.zig\", \"tree-large/d016/f0537.zig\", \"tree-large/d016/f0538.zig\", \"tree-large/d016/f0539.zig\", \"tree-large/d016/f0540.zig\", \"tree-large/d016/f0541.zig\", \"tree-large/d016/f0542.zig\", \"tree-large/d016/f0543.zig\", \"tree-large/d017/f0544.zig\", \"tree-large/d017/f0545.zig\", \"tree-large/d017/f0546.zig\", \"tree-large/d017/f0547.zig\", \"tree-large/d017/f0548.zig\", \"tree-large/d017/f0549.zig\", \"tree-large/d017/f0550.zig\", \"tree-large/d017/f0551.zig\", \"tree-large/d017/f0552.zig\", \"tree-large/d017/f0553.zig\", \"tree-large/d017/f0554.zig\", \"tree-large/d017/f0555.zig\", \"tree-large/d017/f0556.zig\", \"tree-large/d017/f0557.zig\", \"tree-large/d017/f0558.zig\", \"tree-large/d017/f0559.zig\", \"tree-large/d017/f0560.zig\", \"tree-large/d017/f0561.zig\", \"tree-large/d017/f0562.zig\", \"tree-large/d017/f0563.zig\", \"tree-large/d017/f0564.zig\", \"tree-large/d017/f0565.zig\", \"tree-large/d017/f0566.zig\", \"tree-large/d017/f0567.zig\", \"tree-large/d017/f0568.zig\", \"tree-large/d017/f0569.zig\", \"tree-large/d017/f0570.zig\", \"tree-large/d017/f0571.zig\", \"tree-large/d017/f0572.zig\", \"tree-large/d017/f0573.zig\", \"tree-large/d017/f0574.zig\", \"tree-large/d017/f0575.zig\", \"tree-large/d018/f0576.zig\", \"tree-large/d018/f0577.zig\", \"tree-large/d018/f0578.zig\", \"tree-large/d018/f0579.zig\", \"tree-large/d018/f0580.zig\", \"tree-large/d018/f0581.zig\", \"tree-large/d018/f0582.zig\", \"tree-large/d018/f0583.zig\", \"tree-large/d018/f0584.zig\", \"tree-large/d018/f0585.zig\", \"tree-large/d018/f0586.zig\", \"tree-large/d018/f0587.zig\", \"tree-large/d018/f0588.zig\", \"tree-large/d018/f0589.zig\", \"tree-large/d018/f0590.zig\", \"tree-large/d018/f0591.zig\", \"tree-large/d018/f0592.zig\", \"tree-large/d018/f0593.zig\", \"tree-large/d018/f0594.zig\", \"tree-large/d018/f0595.zig\", \"tree-large/d018/f0596.zig\", \"tree-large/d018/f0597.zig\", \"tree-large/d018/f0598.zig\", \"tree-large/d018/f0599.zig\", \"tree-large/d018/f0600.zig\", \"tree-large/d018/f0601.zig\", \"tree-large/d018/f0602.zig\", \"tree-large/d018/f0603.zig\", \"tree-large/d018/f0604.zig\", \"tree-large/d018/f0605.zig\", \"tree-large/d018/f0606.zig\", \"tree-large/d018/f0607.zig\", \"tree-large/d019/f0608.zig\", \"tree-large/d019/f0609.zig\", \"tree-large/d019/f0610.zig\", \"tree-large/d019/f0611.zig\", \"tree-large/d019/f0612.zig\", \"tree-large/d019/f0613.zig\", \"tree-large/d019/f0614.zig\", \"tree-large/d019/f0615.zig\", \"tree-large/d019/f0616.zig\", \"tree-large/d019/f0617.zig\", \"tree-large/d019/f0618.zig\", \"tree-large/d019/f0619.zig\", \"tree-large/d019/f0620.zig\", \"tree-large/d019/f0621.zig\", \"tree-large/d019/f0622.zig\", \"tree-large/d019/f0623.zig\", \"tree-large/d019/f0624.zig\", \"tree-large/d019/f0625.zig\", \"tree-large/d019/f0626.zig\", \"tree-large/d019/f0627.zig\", \"tree-large/d019/f0628.zig\", \"tree-large/d019/f0629.zig\", \"tree-large/d019/f0630.zig\", \"tree-large/d019/f0631.zig\", \"tree-large/d019/f0632.zig\", \"tree-large/d019/f0633.zig\", \"tree-large/d019/f0634.zig\", \"tree-large/d019/f0635.zig\", \"tree-large/d019/f0636.zig\", \"tree-large/d019/f0637.zig\", \"tree-large/d019/f0638.zig\", \"tree-large/d019/f0639.zig\", \"tree-large/d020/f0640.zig\", \"tree-large/d020/f0641.zig\", \"tree-large/d020/f0642.zig\", \"tree-large/d020/f0643.zig\", \"tree-large/d020/f0644.zig\", \"tree-large/d020/f0645.zig\", \"tree-large/d020/f0646.zig\", \"tree-large/d020/f0647.zig\", \"tree-large/d020/f0648.zig\", \"tree-large/d020/f0649.zig\", \"tree-large/d020/f0650.zig\", \"tree-large/d020/f0651.zig\", \"tree-large/d020/f0652.zig\", \"tree-large/d020/f0653.zig\", \"tree-large/d020/f0654.zig\", \"tree-large/d020/f0655.zig\", \"tree-large/d020/f0656.zig\", \"tree-large/d020/f0657.zig\", \"tree-large/d020/f0658.zig\", \"tree-large/d020/f0659.zig\", \"tree-large/d020/f0660.zig\", \"tree-large/d020/f0661.zig\", \"tree-large/d020/f0662.zig\", \"tree-large/d020/f0663.zig\", \"tree-large/d020/f0664.zig\", \"tree-large/d020/f0665.zig\", \"tree-large/d020/f0666.zig\", \"tree-large/d020/f0667.zig\", \"tree-large/d020/f0668.zig\", \"tree-large/d020/f0669.zig\", \"tree-large/d020/f0670.zig\", \"tree-large/d020/f0671.zig\", \"tree-large/d021/f0672.zig\", \"tree-large/d021/f0673.zig\", \"tree-large/d021/f0674.zig\", \"tree-large/d021/f0675.zig\", \"tree-large/d021/f0676.zig\", \"tree-large/d021/f0677.zig\", \"tree-large/d021/f0678.zig\", \"tree-large/d021/f0679.zig\", \"tree-large/d021/f0680.zig\", \"tree-large/d021/f0681.zig\", \"tree-large/d021/f0682.zig\", \"tree-large/d021/f0683.zig\", \"tree-large/d021/f0684.zig\", \"tree-large/d021/f0685.zig\", \"tree-large/d021/f0686.zig\", \"tree-large/d021/f0687.zig\", \"tree-large/d021/f0688.zig\", \"tree-large/d021/f0689.zig\", \"tree-large/d021/f0690.zig\", \"tree-large/d021/f0691.zig\", \"tree-large/d021/f0692.zig\", \"tree-large/d021/f0693.zig\", \"tree-large/d021/f0694.zig\", \"tree-large/d021/f0695.zig\", \"tree-large/d021/f0696.zig\", \"tree-large/d021/f0697.zig\", \"tree-large/d021/f0698.zig\", \"tree-large/d021/f0699.zig\", \"tree-large/d021/f0700.zig\", \"tree-large/d021/f0701.zig\", \"tree-large/d021/f0702.zig\", \"tree-large/d021/f0703.zig\", \"tree-large/d022/f0704.zig\", \"tree-large/d022/f0705.zig\", \"tree-large/d022/f0706.zig\", \"tree-large/d022/f0707.zig\", \"tree-large/d022/f0708.zig\", \"tree-large/d022/f0709.zig\", \"tree-large/d022/f0710.zig\", \"tree-large/d022/f0711.zig\", \"tree-large/d022/f0712.zig\", \"tree-large/d022/f0713.zig\", \"tree-large/d022/f0714.zig\", \"tree-large/d022/f0715.zig\", \"tree-large/d022/f0716.zig\", \"tree-large/d022/f0717.zig\", \"tree-large/d022/f0718.zig\", \"tree-large/d022/f0719.zig\", \"tree-large/d022/f0720.zig\", \"tree-large/d022/f0721.zig\", \"tree-large/d022/f0722.zig\", \"tree-large/d022/f0723.zig\", \"tree-large/d022/f0724.zig\", \"tree-large/d022/f0725.zig\", \"tree-large/d022/f0726.zig\", \"tree-large/d022/f0727.zig\", \"tree-large/d022/f0728.zig\", \"tree-large/d022/f0729.zig\", \"tree-large/d022/f0730.zig\", \"tree-large/d022/f0731.zig\", \"tree-large/d022/f0732.zig\", \"tree-large/d022/f0733.zig\", \"tree-large/d022/f0734.zig\", \"tree-large/d022/f0735.zig\", \"tree-large/d023/f0736.zig\", \"tree-large/d023/f0737.zig\", \"tree-large/d023/f0738.zig\", \"tree-large/d023/f0739.zig\", \"tree-large/d023/f0740.zig\", \"tree-large/d023/f0741.zig\", \"tree-large/d023/f0742.zig\", \"tree-large/d023/f0743.zig\", \"tree-large/d023/f0744.zig\", \"tree-large/d023/f0745.zig\", \"tree-large/d023/f0746.zig\", \"tree-large/d023/f0747.zig\", \"tree-large/d023/f0748.zig\", \"tree-large/d023/f0749.zig\", \"tree-large/d023/f0750.zig\", \"tree-large/d023/f0751.zig\", \"tree-large/d023/f0752.zig\", \"tree-large/d023/f0753.zig\", \"tree-large/d023/f0754.zig\", \"tree-large/d023/f0755.zig\", \"tree-large/d023/f0756.zig\", \"tree-large/d023/f0757.zig\", \"tree-large/d023/f0758.zig\", \"tree-large/d023/f0759.zig\", \"tree-large/d023/f0760.zig\", \"tree-large/d023/f0761.zig\", \"tree-large/d023/f0762.zig\", \"tree-large/d023/f0763.zig\", \"tree-large/d023/f0764.zig\", \"tree-large/d023/f0765.zig\", \"tree-large/d023/f0766.zig\", \"tree-large/d023/f0767.zig\", \"tree-large/d024/f0768.zig\", \"tree-large/d024/f0769.zig\", \"tree-large/d024/f0770.zig\", \"tree-large/d024/f0771.zig\", \"tree-large/d024/f0772.zig\", \"tree-large/d024/f0773.zig\", \"tree-large/d024/f0774.zig\", \"tree-large/d024/f0775.zig\", \"tree-large/d024/f0776.zig\", \"tree-large/d024/f0777.zig\", \"tree-large/d024/f0778.zig\", \"tree-large/d024/f0779.zig\", \"tree-large/d024/f0780.zig\", \"tree-large/d024/f0781.zig\", \"tree-large/d024/f0782.zig\", \"tree-large/d024/f0783.zig\", \"tree-large/d024/f0784.zig\", \"tree-large/d024/f0785.zig\", \"tree-large/d024/f0786.zig\", \"tree-large/d024/f0787.zig\", \"tree-large/d024/f0788.zig\", \"tree-large/d024/f0789.zig\", \"tree-large/d024/f0790.zig\", \"tree-large/d024/f0791.zig\", \"tree-large/d024/f0792.zig\", \"tree-large/d024/f0793.zig\", \"tree-large/d024/f0794.zig\", \"tree-large/d024/f0795.zig\", \"tree-large/d024/f0796.zig\", \"tree-large/d024/f0797.zig\", \"tree-large/d024/f0798.zig\", \"tree-large/d024/f0799.zig\", \"tree-large/d025/f0800.zig\", \"tree-large/d025/f0801.zig\", \"tree-large/d025/f0802.zig\", \"tree-large/d025/f0803.zig\", \"tree-large/d025/f0804.zig\", \"tree-large/d025/f0805.zig\", \"tree-large/d025/f0806.zig\", \"tree-large/d025/f0807.zig\", \"tree-large/d025/f0808.zig\", \"tree-large/d025/f0809.zig\", \"tree-large/d025/f0810.zig\", \"tree-large/d025/f0811.zig\", \"tree-large/d025/f0812.zig\", \"tree-large/d025/f0813.zig\", \"tree-large/d025/f0814.zig\", \"tree-large/d025/f0815.zig\", \"tree-large/d025/f0816.zig\", \"tree-large/d025/f0817.zig\", \"tree-large/d025/f0818.zig\", \"tree-large/d025/f0819.zig\", \"tree-large/d025/f0820.zig\", \"tree-large/d025/f0821.zig\", \"tree-large/d025/f0822.zig\", \"tree-large/d025/f0823.zig\", \"tree-large/d025/f0824.zig\", \"tree-large/d025/f0825.zig\", \"tree-large/d025/f0826.zig\", \"tree-large/d025/f0827.zig\", \"tree-large/d025/f0828.zig\", \"tree-large/d025/f0829.zig\", \"tree-large/d025/f0830.zig\", \"tree-large/d025/f0831.zig\", \"tree-large/d026/f0832.zig\", \"tree-large/d026/f0833.zig\", \"tree-large/d026/f0834.zig\", \"tree-large/d026/f0835.zig\", \"tree-large/d026/f0836.zig\", \"tree-large/d026/f0837.zig\", \"tree-large/d026/f0838.zig\", \"tree-large/d026/f0839.zig\", \"tree-large/d026/f0840.zig\", \"tree-large/d026/f0841.zig\", \"tree-large/d026/f0842.zig\", \"tree-large/d026/f0843.zig\", \"tree-large/d026/f0844.zig\", \"tree-large/d026/f0845.zig\", \"tree-large/d026/f0846.zig\", \"tree-large/d026/f0847.zig\", \"tree-large/d026/f0848.zig\", \"tree-large/d026/f0849.zig\", \"tree-large/d026/f0850.zig\", \"tree-large/d026/f0851.zig\", \"tree-large/d026/f0852.zig\", \"tree-large/d026/f0853.zig\", \"tree-large/d026/f0854.zig\", \"tree-large/d026/f0855.zig\", \"tree-large/d026/f0856.zig\", \"tree-large/d026/f0857.zig\", \"tree-large/d026/f0858.zig\", \"tree-large/d026/f0859.zig\", \"tree-large/d026/f0860.zig\", \"tree-large/d026/f0861.zig\", \"tree-large/d026/f0862.zig\", \"tree-large/d026/f0863.zig\", \"tree-large/d027/f0864.zig\", \"tree-large/d027/f0865.zig\", \"tree-large/d027/f0866.zig\", \"tree-large/d027/f0867.zig\", \"tree-large/d027/f0868.zig\", \"tree-large/d027/f0869.zig\", \"tree-large/d027/f0870.zig\", \"tree-large/d027/f0871.zig\", \"tree-large/d027/f0872.zig\", \"tree-large/d027/f0873.zig\", \"tree-large/d027/f0874.zig\", \"tree-large/d027/f0875.zig\", \"tree-large/d027/f0876.zig\", \"tree-large/d027/f0877.zig\", \"tree-large/d027/f0878.zig\", \"tree-large/d027/f0879.zig\", \"tree-large/d027/f0880.zig\", \"tree-large/d027/f0881.zig\", \"tree-large/d027/f0882.zig\", \"tree-large/d027/f0883.zig\", \"tree-large/d027/f0884.zig\", \"tree-large/d027/f0885.zig\", \"tree-large/d027/f0886.zig\", \"tree-large/d027/f0887.zig\", \"tree-large/d027/f0888.zig\", \"tree-large/d027/f0889.zig\", \"tree-large/d027/f0890.zig\", \"tree-large/d027/f0891.zig\", \"tree-large/d027/f0892.zig\", \"tree-large/d027/f0893.zig\", \"tree-large/d027/f0894.zig\", \"tree-large/d027/f0895.zig\", \"tree-large/d028/f0896.zig\", \"tree-large/d028/f0897.zig\", \"tree-large/d028/f0898.zig\", \"tree-large/d028/f0899.zig\", \"tree-large/d028/f0900.zig\", \"tree-large/d028/f0901.zig\", \"tree-large/d028/f0902.zig\", \"tree-large/d028/f0903.zig\", \"tree-large/d028/f0904.zig\", \"tree-large/d028/f0905.zig\", \"tree-large/d028/f0906.zig\", \"tree-large/d028/f0907.zig\", \"tree-large/d028/f0908.zig\", \"tree-large/d028/f0909.zig\", \"tree-large/d028/f0910.zig\", \"tree-large/d028/f0911.zig\", \"tree-large/d028/f0912.zig\", \"tree-large/d028/f0913.zig\", \"tree-large/d028/f0914.zig\", \"tree-large/d028/f0915.zig\", \"tree-large/d028/f0916.zig\", \"tree-large/d028/f0917.zig\", \"tree-large/d028/f0918.zig\", \"tree-large/d028/f0919.zig\", \"tree-large/d028/f0920.zig\", \"tree-large/d028/f0921.zig\", \"tree-large/d028/f0922.zig\", \"tree-large/d028/f0923.zig\", \"tree-large/d028/f0924.zig\", \"tree-large/d028/f0925.zig\", \"tree-large/d028/f0926.zig\", \"tree-large/d028/f0927.zig\", \"tree-large/d029/f0928.zig\", \"tree-large/d029/f0929.zig\", \"tree-large/d029/f0930.zig\", \"tree-large/d029/f0931.zig\", \"tree-large/d029/f0932.zig\", \"tree-large/d029/f0933.zig\", \"tree-large/d029/f0934.zig\", \"tree-large/d029/f0935.zig\", \"tree-large/d029/f0936.zig\", \"tree-large/d029/f0937.zig\", \"tree-large/d029/f0938.zig\", \"tree-large/d029/f0939.zig\", \"tree-large/d029/f0940.zig\", \"tree-large/d029/f0941.zig\", \"tree-large/d029/f0942.zig\", \"tree-large/d029/f0943.zig\", \"tree-large/d029/f0944.zig\", \"tree-large/d029/f0945.zig\", \"tree-large/d029/f0946.zig\", \"tree-large/d029/f0947.zig\", \"tree-large/d029/f0948.zig\", \"tree-large/d029/f0949.zig\", \"tree-large/d029/f0950.zig\", \"tree-large/d029/f0951.zig\", \"tree-large/d029/f0952.zig\", \"tree-large/d029/f0953.zig\", \"tree-large/d029/f0954.zig\", \"tree-large/d029/f0955.zig\", \"tree-large/d029/f0956.zig\", \"tree-large/d029/f0957.zig\", \"tree-large/d029/f0958.zig\", \"tree-large/d029/f0959.zig\", \"tree-large/d030/f0960.zig\", \"tree-large/d030/f0961.zig\", \"tree-large/d030/f0962.zig\", \"tree-large/d030/f0963.zig\", \"tree-large/d030/f0964.zig\", \"tree-large/d030/f0965.zig\", \"tree-large/d030/f0966.zig\", \"tree-large/d030/f0967.zig\", \"tree-large/d030/f0968.zig\", \"tree-large/d030/f0969.zig\", \"tree-large/d030/f0970.zig\", \"tree-large/d030/f0971.zig\", \"tree-large/d030/f0972.zig\", \"tree-large/d030/f0973.zig\", \"tree-large/d030/f0974.zig\", \"tree-large/d030/f0975.zig\", \"tree-large/d030/f0976.zig\", \"tree-large/d030/f0977.zig\", \"tree-large/d030/f0978.zig\", \"tree-large/d030/f0979.zig\", \"tree-large/d030/f0980.zig\", \"tree-large/d030/f0981.zig\", \"tree-large/d030/f0982.zig\", \"tree-large/d030/f0983.zig\", \"tree-large/d030/f0984.zig\", \"tree-large/d030/f0985.zig\", \"tree-large/d030/f0986.zig\", \"tree-large/d030/f0987.zig\", \"tree-large/d030/f0988.zig\", \"tree-large/d030/f0989.zig\", \"tree-large/d030/f0990.zig\", \"tree-large/d030/f0991.zig\", \"tree-large/d031/f0992.zig\", \"tree-large/d031/f0993.zig\", \"tree-large/d031/f0994.zig\", \"tree-large/d031/f0995.zig\", \"tree-large/d031/f0996.zig\", \"tree-large/d031/f0997.zig\", \"tree-large/d031/f0998.zig\", \"tree-large/d031/f0999.zig\", \"tree-large/d031/f1000.zig\", \"tree-large/d031/f1001.zig\", \"tree-large/d031/f1002.zig\", \"tree-large/d031/f1003.zig\", \"tree-large/d031/f1004.zig\", \"tree-large/d031/f1005.zig\", \"tree-large/d031/f1006.zig\", \"tree-large/d031/f1007.zig\", \"tree-large/d031/f1008.zig\", \"tree-large/d031/f1009.zig\", \"tree-large/d031/f1010.zig\", \"tree-large/d031/f1011.zig\", \"tree-large/d031/f1012.zig\", \"tree-large/d031/f1013.zig\", \"tree-large/d031/f1014.zig\", \"tree-large/d031/f1015.zig\", \"tree-large/d031/f1016.zig\", \"tree-large/d031/f1017.zig\", \"tree-large/d031/f1018.zig\", \"tree-large/d031/f1019.zig\", \"tree-large/d031/f1020.zig\", \"tree-large/d031/f1021.zig\", \"tree-large/d031/f1022.zig\", \"tree-large/d031/f1023.zig\"])))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "glob_large_limited",
+        "tool": "glob",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.glob({\"pattern\": \"*.zig\", \"path\": \"tree-large\", \"limit\": 32});__benchReceived(i);if(!(r.truncated && JSON.stringify(r.paths)===JSON.stringify([\"tree-large/d000/f0000.zig\", \"tree-large/d000/f0001.zig\", \"tree-large/d000/f0002.zig\", \"tree-large/d000/f0003.zig\", \"tree-large/d000/f0004.zig\", \"tree-large/d000/f0005.zig\", \"tree-large/d000/f0006.zig\", \"tree-large/d000/f0007.zig\", \"tree-large/d000/f0008.zig\", \"tree-large/d000/f0009.zig\", \"tree-large/d000/f0010.zig\", \"tree-large/d000/f0011.zig\", \"tree-large/d000/f0012.zig\", \"tree-large/d000/f0013.zig\", \"tree-large/d000/f0014.zig\", \"tree-large/d000/f0015.zig\", \"tree-large/d000/f0016.zig\", \"tree-large/d000/f0017.zig\", \"tree-large/d000/f0018.zig\", \"tree-large/d000/f0019.zig\", \"tree-large/d000/f0020.zig\", \"tree-large/d000/f0021.zig\", \"tree-large/d000/f0022.zig\", \"tree-large/d000/f0023.zig\", \"tree-large/d000/f0024.zig\", \"tree-large/d000/f0025.zig\", \"tree-large/d000/f0026.zig\", \"tree-large/d000/f0027.zig\", \"tree-large/d000/f0028.zig\", \"tree-large/d000/f0029.zig\", \"tree-large/d000/f0030.zig\", \"tree-large/d000/f0031.zig\"])))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "grep_small_concurrent8",
+        "tool": "grep",
+        "calls": 8,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.grep({pattern:\"BENCH_MISSING_TOKEN\",literal:true,path:\"tree-small\",glob:\"*.zig\"});__benchReceived(i);if(!(r.matches.length===0 && !r.truncated))throw Error('wrong result '+i);};await Promise.all(Array.from({length:8},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "glob_small_concurrent8",
+        "tool": "glob",
+        "calls": 8,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.glob({pattern:\"*.zig\",path:\"tree-small\",limit:64});__benchReceived(i);if(!(r.paths.length===64 && !r.truncated && r.paths.every(p=>p.endsWith('.zig'))))throw Error('wrong result '+i);};await Promise.all(Array.from({length:8},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "bash_builtin",
+        "tool": "bash",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.bash({command:\":\"});__benchReceived(i);if(!(r.exit_code===0 && r.output===''))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "bash_external",
+        "tool": "bash",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.bash({command:\"/bin/echo bench\"});__benchReceived(i);if(!(r.exit_code===0 && r.output==='bench\\n'))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "bash_concurrent8",
+        "tool": "bash",
+        "calls": 8,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.bash({command:\"printf %s \"+i});__benchReceived(i);if(!(r.exit_code===0 && r.output===String(i)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:8},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_262144_x1_no_record",
+        "tool": "read",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-262144-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(262144)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_1048576_x1_no_record",
+        "tool": "read",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-1048576-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(1048576)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_262144_x8_no_record",
+        "tool": "read",
+        "calls": 8,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-262144-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(262144)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:8},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "bash_output_1m_no_record",
+        "tool": "bash",
+        "calls": 1,
+        "recorded": false,
+        "code": "const invoke=async i=>{const r=await tools.bash({command:\"cat payload-1048576-0.txt\"});__benchReceived(i);if(!(r.exit_code===0 && r.output==='A'.repeat(1048576)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_262144_x1_record",
+        "tool": "read",
+        "calls": 1,
+        "recorded": true,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-262144-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(262144)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_1048576_x1_record",
+        "tool": "read",
+        "calls": 1,
+        "recorded": true,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-1048576-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(1048576)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "read_262144_x8_record",
+        "tool": "read",
+        "calls": 8,
+        "recorded": true,
+        "code": "const invoke=async i=>{const r=await tools.read({path:\"payload-262144-\"+i+\".txt\",limit:1});__benchReceived(i);if(!(r.next_offset===null && r.text===String.fromCharCode(65+i).repeat(262144)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:8},(_,i)=>invoke(i))); true"
+      },
+      {
+        "name": "bash_output_1m_record",
+        "tool": "bash",
+        "calls": 1,
+        "recorded": true,
+        "code": "const invoke=async i=>{const r=await tools.bash({command:\"cat payload-1048576-0.txt\"});__benchReceived(i);if(!(r.exit_code===0 && r.output==='A'.repeat(1048576)))throw Error('wrong result '+i);};await Promise.all(Array.from({length:1},(_,i)=>invoke(i))); true"
+      }
+    ],
+    "run_and_report_ns": 29371938984,
+    "raw_sha256": "a72be739a507adf8a3877b9266806da694bde780e07a7285405d56b22cc4a6b2",
+    "harness_sha256": "e9e99e0a60ea50c14c4c0b4f01d6a02490f64bcb12768169eea3d7a390417d34",
+    "runner_sha256": "bedaed9b48c8ca9875ba7e40fe6dbe6a8ce8bb517e21c8cb5fdc5d35397352f7"
+  }
+}

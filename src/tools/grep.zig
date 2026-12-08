@@ -1,6 +1,8 @@
 const std = @import("std");
 const walk = @import("walk.zig");
 const regex = @import("regex.zig");
+const prefilter = @import("regex_prefilter.zig");
+const bench = @import("../sandbox/benchmark.zig");
 
 pub const Options = struct {
     pattern: []const u8,
@@ -30,6 +32,16 @@ pub const Result = struct {
 const max_line = 500;
 const max_file = 16 * 1024 * 1024;
 const max_workers = 8;
+// Each caller can scan itself; concurrent searches share only the additional worker budget.
+var extra_workers: std.atomic.Value(usize) = .init(0);
+
+fn reserveWorker() bool {
+    var active = extra_workers.load(.monotonic);
+    while (active < max_workers - 1) {
+        active = extra_workers.cmpxchgWeak(active, active + 1, .acq_rel, .monotonic) orelse return true;
+    }
+    return false;
+}
 
 /// Owns everything in `result`.
 pub const Search = struct {
@@ -47,65 +59,220 @@ pub fn search(io: std.Io, gpa: std.mem.Allocator, options: Options, walk_options
     errdefer s.arena.deinit();
     const a = s.arena.allocator();
 
+    const sample = if (comptime bench.enabled) bench.search else null;
+    const needle = if (options.literal and !options.ignore_case) options.pattern else null;
     var engine: regex.Engine = undefined;
-    try engine.init(walk_options.cancel);
-    defer engine.deinit();
-    const source = try a.dupeSentinel(u8, if (options.literal) try escape(a, options.pattern) else options.pattern, 0);
-    const compiled = try regex.Regex.compile(&engine, source, options.ignore_case, message);
-    defer compiled.deinit(&engine);
+    const compiled: ?regex.Regex = if (needle != null) null else compile: {
+        const begin = bench.searchStart(io, sample);
+        try engine.init(walk_options.cancel);
+        errdefer engine.deinit();
+        const source = try a.dupeSentinel(u8, if (options.literal) try escape(a, options.pattern) else options.pattern, 0);
+        const pattern = try regex.Regex.compile(&engine, source, options.ignore_case, message);
+        bench.searchEnd(io, sample, begin, "compile_ns");
+        break :compile pattern;
+    };
+    defer if (compiled) |pattern| {
+        pattern.deinit(&engine);
+        engine.deinit();
+    };
 
     var walk_filtered = walk_options;
     walk_filtered.filter = options.glob;
-    const files = try walk.files(io, a, options.path, walk_filtered);
     const limit = @max(options.limit, 1);
-    var shared: Shared = .{
-        .io = io,
-        .gpa = gpa,
-        .files = files,
-        .slots = try a.alloc([]const Match, files.len),
-        .regex = compiled,
-        .needle = if (options.literal and !options.ignore_case) options.pattern else null,
-        .required_literal = requiredLiteral(options),
-        .context = options.context,
-        .limit = limit,
-        .cancel = walk_options.cancel,
+    var batches: Batches = .{
+        .a = a,
+        .engine = if (compiled != null) &engine else null,
+        .shared = .{
+            .io = io,
+            .gpa = gpa,
+            .regex = compiled,
+            .needle = needle,
+            .required_literal = requiredLiteral(options),
+            .context = options.context,
+            .limit = limit,
+            .cancel = walk_options.cancel,
+            .sample = if (bench.enabled) sample else {},
+        },
+        .cpu_count = std.Thread.getCpuCount() catch 1,
     };
-    @memset(shared.slots, &.{});
-
-    const workers = @min(max_workers, files.len, std.Thread.getCpuCount() catch 1);
-    var threads: [max_workers]?std.Thread = @splat(null);
-    var arenas: [max_workers]std.heap.ArenaAllocator = undefined;
-    for (arenas[0..@max(workers, 1)]) |*arena| arena.* = .init(gpa);
-    defer for (arenas[0..@max(workers, 1)]) |*arena| arena.deinit();
-    if (workers <= 1) {
-        shared.work(&arenas[0], &engine);
-    } else {
-        for (threads[0..workers], arenas[0..workers]) |*thread, *arena|
-            thread.* = std.Thread.spawn(.{}, Shared.workOwnEngine, .{ &shared, arena }) catch null;
-        for (threads[0..workers]) |thread| if (thread) |t| t.join();
-    }
-    if (shared.failure) |err| return err;
-
-    var matches: std.ArrayList(Match) = .empty;
-    const processed = @min(shared.next.load(.acquire), files.len);
-    for (shared.slots[0..processed]) |slot| {
-        for (slot) |m| {
-            if (matches.items.len == limit) break;
-            try matches.append(a, try copyMatch(a, m));
-        }
-    }
-    const found = shared.found.load(.acquire);
-    s.result = .{ .matches = matches.items, .truncated = found > limit or (found >= limit and processed < files.len) };
+    defer batches.deinit();
+    try walk.enumerate(io, a, options.path, walk_filtered, .{ .ctx = &batches, .emit = Batches.emit });
+    try batches.flush();
+    s.result = .{ .matches = batches.matches.items, .truncated = batches.truncated };
     return s;
 }
+
+// Start with a small ordered prefix, then amortize worker startup for exhaustive searches.
+const Batches = struct {
+    const max_batch = 2048;
+    a: std.mem.Allocator,
+    engine: ?*regex.Engine,
+    shared: Shared,
+    cpu_count: usize,
+    files: [max_batch]walk.File = undefined,
+    count: usize = 0,
+    batch_size: usize = 64,
+    matches: std.ArrayList(Match) = .empty,
+    truncated: bool = false,
+    threads: [max_workers]std.Thread = undefined,
+    arenas: [max_workers]std.heap.ArenaAllocator = undefined,
+    worker_count: usize = 0,
+    started: bool = false,
+    parent_arena: std.heap.ArenaAllocator = undefined,
+    parent_scratch: []?[*]u8 = &.{},
+    mutex: std.Io.Mutex = .init,
+    ready: std.Io.Condition = .init,
+    done: std.Io.Condition = .init,
+    // Batch slices and worker arenas remain immutable to the caller until pending reaches zero.
+    generation: usize = 0,
+    pending: usize = 0,
+    stopping: bool = false,
+
+    fn deinit(b: *Batches) void {
+        const io = b.shared.io;
+        b.mutex.lockUncancelable(io);
+        b.stopping = true;
+        b.ready.broadcast(io);
+        b.mutex.unlock(io);
+        for (b.threads[0..b.worker_count]) |thread| thread.join();
+        for (b.arenas[0..b.worker_count]) |*arena| arena.deinit();
+        _ = extra_workers.fetchSub(b.worker_count, .acq_rel);
+        if (b.started) {
+            b.parent_arena.deinit();
+            b.shared.gpa.free(b.parent_scratch);
+        }
+    }
+
+    fn worker(b: *Batches, index: usize) void {
+        const s = &b.shared;
+        const sample = if (comptime bench.enabled) s.sample else null;
+        const begin = bench.searchStart(s.io, sample);
+        var engine: regex.Engine = undefined;
+        const matcher: ?*regex.Engine = if (s.regex != null) init: {
+            engine.init(s.cancel) catch |err| {
+                s.fail(err);
+                break :init null;
+            };
+            break :init &engine;
+        } else null;
+        defer if (matcher != null) engine.deinit();
+        const scratch: ?[]?[*]u8 = if (s.regex) |pattern|
+            s.gpa.alloc(?[*]u8, pattern.scratch_len) catch null
+        else
+            &.{};
+        if (scratch == null) s.fail(error.OutOfMemory);
+        defer if (scratch) |buf| s.gpa.free(buf);
+        var local: bench.Search = .{ .workers = 1, .worker_init_ns = if (matcher != null) bench.searchStart(s.io, sample) - begin else 0 };
+        var generation: usize = 0;
+        b.mutex.lockUncancelable(s.io);
+        while (true) {
+            while (!b.stopping and b.generation == generation) b.ready.waitUncancelable(s.io, &b.mutex);
+            if (b.stopping) break;
+            generation = b.generation;
+            b.mutex.unlock(s.io);
+            if ((s.regex == null or matcher != null) and scratch != null)
+                s.work(&b.arenas[index], matcher, scratch.?, if (sample != null) &local else null);
+            b.mutex.lockUncancelable(s.io);
+            if (sample) |p| {
+                p.merge(local);
+                local = .{};
+            }
+            b.pending -= 1;
+            if (b.pending == 0) b.done.signal(s.io);
+        }
+        b.mutex.unlock(s.io);
+    }
+
+    fn emit(ctx: *anyopaque, file: walk.File) !bool {
+        const b: *Batches = @ptrCast(@alignCast(ctx));
+        if (b.matches.items.len >= b.shared.limit) {
+            b.truncated = true;
+            return false;
+        }
+        b.files[b.count] = file;
+        b.count += 1;
+        if (b.count == b.batch_size) {
+            try b.flush();
+            b.batch_size = max_batch;
+        }
+        return true;
+    }
+
+    fn flush(b: *Batches) !void {
+        if (b.count == 0) return;
+        const shared = &b.shared;
+        const sample = if (comptime bench.enabled) shared.sample else null;
+        var slots: [max_batch][]const Match = undefined;
+        shared.files = b.files[0..b.count];
+        shared.slots = slots[0..b.count];
+        @memset(shared.slots, &.{});
+        shared.next.store(0, .release);
+        shared.found.store(b.matches.items.len, .release);
+
+        const scan_begin = bench.searchStart(shared.io, sample);
+        const first = !b.started;
+        if (first) {
+            b.started = true;
+            b.parent_arena = .init(shared.gpa);
+            if (shared.regex) |pattern| b.parent_scratch = try shared.gpa.alloc(?[*]u8, pattern.scratch_len);
+            const workers = @min(max_workers, b.count, @max(b.cpu_count, 1));
+            for (1..workers) |_| {
+                if (!reserveWorker()) break;
+                const i = b.worker_count;
+                b.arenas[i] = .init(shared.gpa);
+                b.threads[i] = std.Thread.spawn(.{}, worker, .{ b, i }) catch {
+                    b.arenas[i].deinit();
+                    _ = extra_workers.fetchSub(1, .acq_rel);
+                    continue;
+                };
+                b.worker_count += 1;
+            }
+        }
+        b.mutex.lockUncancelable(shared.io);
+        b.pending = b.worker_count;
+        b.generation += 1;
+        b.ready.broadcast(shared.io);
+        b.mutex.unlock(shared.io);
+
+        var local: bench.Search = .{ .workers = @intFromBool(first) };
+        shared.work(&b.parent_arena, b.engine, b.parent_scratch, if (sample != null) &local else null);
+
+        b.mutex.lockUncancelable(shared.io);
+        while (b.pending != 0) b.done.waitUncancelable(shared.io, &b.mutex);
+        if (sample) |p| p.merge(local);
+        b.mutex.unlock(shared.io);
+        try b.finishBatch(scan_begin, sample);
+        for (b.arenas[0..b.worker_count]) |*arena| _ = arena.reset(.retain_capacity);
+        _ = b.parent_arena.reset(.retain_capacity);
+    }
+
+    fn finishBatch(b: *Batches, scan_begin: i64, sample: ?*bench.Search) !void {
+        const shared = &b.shared;
+        bench.searchEnd(shared.io, sample, scan_begin, "scan_wall_ns");
+        if (shared.failure) |err| return err;
+
+        const collect_begin = bench.searchStart(shared.io, sample);
+        defer bench.searchEnd(shared.io, sample, collect_begin, "collect_ns");
+        const processed = @min(shared.next.load(.acquire), b.count);
+        for (shared.slots[0..processed]) |slot| {
+            for (slot) |m| {
+                if (b.matches.items.len == shared.limit) break;
+                try b.matches.append(b.a, try copyMatch(b.a, m));
+            }
+        }
+        const found = shared.found.load(.acquire);
+        b.truncated = b.truncated or found > shared.limit or (found >= shared.limit and processed < b.count);
+        b.count = 0;
+    }
+};
 
 const Shared = struct {
     io: std.Io,
     gpa: std.mem.Allocator,
-    files: []const walk.File,
+    files: []const walk.File = &.{},
     /// Indexed like `files`; each slot is written by the one worker that claimed the file.
-    slots: [][]const Match,
-    regex: regex.Regex,
+    slots: [][]const Match = &.{},
+    regex: ?regex.Regex,
     needle: ?[]const u8,
     required_literal: ?[]const u8,
     context: usize,
@@ -115,23 +282,16 @@ const Shared = struct {
     found: std.atomic.Value(usize) = .init(0),
     failure_mutex: std.Io.Mutex = .init,
     failure: ?anyerror = null,
-
-    fn workOwnEngine(s: *Shared, arena: *std.heap.ArenaAllocator) void {
-        var engine: regex.Engine = undefined;
-        engine.init(s.cancel) catch |err| return s.fail(err);
-        defer engine.deinit();
-        s.work(arena, &engine);
-    }
+    sample: if (bench.enabled) ?*bench.Search else void = if (bench.enabled) null else {},
 
     /// Files are claimed in index order, so the claimed ones always form a prefix
     /// and the first `limit` matches are the same as in a sequential scan.
-    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: *regex.Engine) void {
-        const scratch = arena.allocator().alloc(?[*]u8, s.regex.scratch_len) catch |err| return s.fail(err);
+    fn work(s: *Shared, arena: *std.heap.ArenaAllocator, engine: ?*regex.Engine, scratch: []?[*]u8, sample: ?*bench.Search) void {
         while (s.found.load(.acquire) < s.limit) {
             if (s.cancel) |c| if (c.load(.acquire)) return s.fail(error.Canceled);
             const i = s.next.fetchAdd(1, .acq_rel);
             if (i >= s.files.len) return;
-            const matches = s.scan(arena.allocator(), engine, s.files[i], scratch) catch |err| return s.fail(err);
+            const matches = s.scan(arena.allocator(), engine, s.files[i], scratch, sample) catch |err| return s.fail(err);
             s.slots[i] = matches;
             _ = s.found.fetchAdd(matches.len, .acq_rel);
         }
@@ -144,9 +304,22 @@ const Shared = struct {
         s.next.store(s.files.len, .release);
     }
 
-    fn scan(s: *Shared, a: std.mem.Allocator, engine: *regex.Engine, file: walk.File, scratch: []?[*]u8) ![]const Match {
-        const data = std.Io.Dir.cwd().readFileAlloc(s.io, file.absolute, s.gpa, .limited(max_file)) catch return &.{};
+    fn scan(s: *Shared, a: std.mem.Allocator, engine: ?*regex.Engine, file: walk.File, scratch: []?[*]u8, sample: ?*bench.Search) ![]const Match {
+        const data = read: {
+            const begin = bench.searchStart(s.io, sample);
+            defer bench.searchEnd(s.io, sample, begin, "read_ns");
+            if (comptime bench.enabled) if (sample) |p| {
+                p.files_scanned += 1;
+            };
+            break :read std.Io.Dir.cwd().readFileAlloc(s.io, file.absolute, s.gpa, .limited(max_file)) catch return &.{};
+        };
         defer s.gpa.free(data);
+        if (comptime bench.enabled) if (sample) |p| {
+            p.bytes_read += data.len;
+        };
+        const match_begin = bench.searchStart(s.io, sample);
+        var match_done = false;
+        defer if (!match_done) bench.searchEnd(s.io, sample, match_begin, "match_ns");
         if (std.mem.indexOfScalar(u8, data[0..@min(data.len, 8192)], 0) != null) return &.{};
 
         if (s.required_literal) |needle| {
@@ -158,19 +331,27 @@ const Shared = struct {
         if (s.needle) |needle| {
             try matchLines(u8, s.gpa, data, s.limit, &lines, Literal{ .needle = needle });
         } else if (isAscii(data) or !std.unicode.utf8ValidateSlice(data)) {
-            try matchLines(u8, s.gpa, data, s.limit, &lines, Pattern(u8){ .regex = s.regex, .engine = engine, .scratch = scratch });
+            try matchLines(u8, s.gpa, data, s.limit, &lines, Pattern(u8){ .regex = s.regex.?, .engine = engine.?, .scratch = scratch });
         } else {
             const wide = try std.unicode.utf8ToUtf16LeAlloc(s.gpa, data);
             defer s.gpa.free(wide);
-            try matchLines(u16, s.gpa, wide, s.limit, &lines, Pattern(u16){ .regex = s.regex, .engine = engine, .scratch = scratch });
+            try matchLines(u16, s.gpa, wide, s.limit, &lines, Pattern(u16){ .regex = s.regex.?, .engine = engine.?, .scratch = scratch });
         }
         if (lines.items.len == 0) return &.{};
+        bench.searchEnd(s.io, sample, match_begin, "match_ns");
+        match_done = true;
+        const materialize_begin = bench.searchStart(s.io, sample);
+        defer bench.searchEnd(s.io, sample, materialize_begin, "materialize_ns");
 
         var starts: std.ArrayList(usize) = .empty;
         defer starts.deinit(s.gpa);
         try starts.append(s.gpa, 0);
-        for (data, 0..) |ch, i| if (ch == '\n') try starts.append(s.gpa, i + 1);
-        const count = if (data.len > 0 and data[data.len - 1] == '\n') starts.items.len - 1 else starts.items.len;
+        const last_needed = lines.items[lines.items.len - 1].line +| s.context;
+        while (starts.items.len <= last_needed) {
+            const nl = std.mem.indexOfScalarPos(u8, data, starts.items[starts.items.len - 1], '\n') orelse break;
+            try starts.append(s.gpa, nl + 1);
+        }
+        const count = if (starts.items[starts.items.len - 1] == data.len and data.len > 0) starts.items.len - 1 else starts.items.len;
         const lineText = struct {
             fn get(text: []const u8, st: []const usize, n: usize) []const u8 {
                 const start = st[n - 1];
@@ -186,7 +367,7 @@ const Shared = struct {
             m.* = .{ .path = file.path, .line = n, .column = hit.offset + 1, .text = snippet.text };
             if (s.context == 0) continue;
             const first = if (n > s.context) n - s.context else 1;
-            const last = @min(n + s.context, count);
+            const last = @max(n, @min(n +| s.context, count));
             const before = try a.alloc([]const u8, n - first);
             for (before, first..) |*t, k| t.* = (try clip(a, lineText(data, starts.items, k), 0)).text;
             const after = try a.alloc([]const u8, last - n);
@@ -296,30 +477,9 @@ fn escape(a: std.mem.Allocator, literal: []const u8) ![]const u8 {
     return out.items;
 }
 
-// shortcut: only whole-word ASCII literals and anchored ASCII prefixes, use a regex parser for broader extraction.
 fn requiredLiteral(options: Options) ?[]const u8 {
     if (options.literal or options.ignore_case) return null;
-    const pattern = options.pattern;
-
-    if (pattern.len >= 7 and std.mem.startsWith(u8, pattern, "\\b") and
-        std.mem.endsWith(u8, pattern, "\\b"))
-    {
-        const word = pattern[2 .. pattern.len - 2];
-        for (word) |byte| if (!asciiWord(byte)) return null;
-        return word;
-    }
-
-    if (pattern.len < 4 or pattern[0] != '^') return null;
-    if (std.mem.indexOfScalar(u8, pattern, '|') != null) return null;
-    var end: usize = 1;
-    while (end < pattern.len and (asciiWord(pattern[end]) or pattern[end] == ' ')) : (end += 1) {}
-    if (end < 4) return null;
-    if (end < pattern.len and std.mem.indexOfScalar(u8, ".[(\\$", pattern[end]) == null) return null;
-    return pattern[1..end];
-}
-
-fn asciiWord(byte: u8) bool {
-    return std.ascii.isAlphanumeric(byte) or byte == '_';
+    return prefilter.requiredLiteral(options.pattern);
 }
 
 const testing = std.testing;
@@ -370,6 +530,46 @@ test "grep finds regex matches in path order, skipping ignored and binary files"
     try testing.expect(capped.result.truncated);
 }
 
+test "shared worker reservations are bounded and released" {
+    const before = extra_workers.load(.acquire);
+    try testing.expectEqual(@as(usize, 0), before);
+    var reserved: usize = 0;
+    defer _ = extra_workers.fetchSub(reserved, .acq_rel);
+    while (reserveWorker()) reserved += 1;
+    try testing.expectEqual(max_workers - 1, reserved);
+    try testing.expect(!reserveWorker());
+}
+
+test "ordered batches stop at a prefix and preserve final partial batches" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = testing.io;
+    const a = testing.allocator;
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    for (0..200) |i| {
+        var name_buf: [16]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buf, "{d:0>3}.txt", .{i});
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = if (i % 3 == 0) "needle\n" else "other\n" });
+    }
+    for ([_]usize{ 1, 32, 64, 67, 68, 200 }) |limit| {
+        var result = try run(root, .{ .pattern = "needle", .literal = true, .limit = limit });
+        defer result.deinit();
+        try testing.expectEqual(@min(limit, 67), result.result.matches.len);
+        if (limit != 67) try testing.expectEqual(limit < 67, result.result.truncated);
+        for (result.result.matches, 0..) |m, i| {
+            var name_buf: [16]u8 = undefined;
+            const name = try std.fmt.bufPrint(&name_buf, "{d:0>3}.txt", .{i * 3});
+            try testing.expectEqualStrings(name, std.fs.path.basename(m.path));
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), extra_workers.load(.acquire));
+    var cancel: std.atomic.Value(bool) = .init(true);
+    var message: [128]u8 = undefined;
+    try testing.expectError(error.Canceled, search(io, a, .{ .pattern = "needle", .path = root, .literal = true }, .{ .cancel = &cancel }, &message));
+    try testing.expectEqual(@as(usize, 0), extra_workers.load(.acquire));
+}
+
 test "grep prefilters only required case-sensitive literals" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -386,8 +586,13 @@ test "grep prefilters only required case-sensitive literals" {
         .{ .options = .{ .pattern = "\\bMissing\\b" }, .required = "Missing", .lines = &.{} },
         .{ .options = .{ .pattern = "\\bsession\\b", .ignore_case = true }, .required = null, .lines = &.{ 4, 5 } },
         .{ .options = .{ .pattern = "^alpha|beta" }, .required = null, .lines = &.{6} },
-        .{ .options = .{ .pattern = "^alpha?" }, .required = null, .lines = &.{7} },
-        .{ .options = .{ .pattern = "^alpha{0,2}" }, .required = null, .lines = &.{7} },
+        .{ .options = .{ .pattern = "^alpha?" }, .required = "alph", .lines = &.{7} },
+        .{ .options = .{ .pattern = "^alpha{0,2}" }, .required = "alph", .lines = &.{7} },
+        .{ .options = .{ .pattern = "(?:Session)(?:State)?$" }, .required = "Session", .lines = &.{ 3, 4 } },
+        .{ .options = .{ .pattern = ".*(?:beta|alpha?)$" }, .required = null, .lines = &.{ 6, 7 } },
+        .{ .options = .{ .pattern = "Session.*State" }, .required = "Session", .lines = &.{3} },
+        .{ .options = .{ .pattern = "(?:missing|pub) fn find" }, .required = " fn find", .lines = &.{2} },
+        .{ .options = .{ .pattern = "(?!missing)Session" }, .required = null, .lines = &.{ 3, 4 } },
     };
     for (cases) |case| {
         try testing.expectEqualDeep(case.required, requiredLiteral(case.options));
@@ -396,6 +601,47 @@ test "grep prefilters only required case-sensitive literals" {
         try testing.expectEqual(case.lines.len, result.result.matches.len);
         for (case.lines, result.result.matches) |expected, hit| try testing.expectEqual(expected, hit.line);
     }
+}
+
+test "case-sensitive literal search retains text and ordering without regex" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const text = "prefix\n中文 [a]+(b)\\c\r\nother\n[a]+(b)\\c";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b", .data = text });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a", .data = text });
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+    var result = try run(path, .{ .pattern = "[a]+(b)\\c", .literal = true, .context = 1 });
+    defer result.deinit();
+    const matches = result.result.matches;
+    try testing.expectEqual(@as(usize, 4), matches.len);
+    try testing.expect(!result.result.truncated);
+    for (matches, 0..) |m, i| {
+        try testing.expectEqual(@as(usize, if (i % 2 == 0) 2 else 4), m.line);
+        try testing.expectEqual(@as(usize, if (i % 2 == 0) 8 else 1), m.column);
+        try testing.expectEqualStrings(if (i < 2) "a" else "b", std.fs.path.basename(m.path));
+        try testing.expectEqualStrings(if (i % 2 == 0) "中文 [a]+(b)\\c" else "[a]+(b)\\c", m.text);
+        try testing.expectEqualStrings(if (i % 2 == 0) "prefix" else "other", m.before.?[0]);
+    }
+}
+
+test "line materialization covers only needed context and handles trailing newline" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(testing.allocator, ".zig-cache/tmp/{s}/text", .{tmp.sub_path});
+    defer testing.allocator.free(path);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "text", .data = "before\r\n中文 needle\r\nafter\nlast\n" });
+    var early = try run(path, .{ .pattern = "needle", .literal = true, .context = 1, .limit = 1 });
+    defer early.deinit();
+    const hit = early.result.matches[0];
+    try testing.expectEqual(@as(usize, 8), hit.column);
+    try testing.expectEqualStrings("中文 needle", hit.text);
+    try testing.expectEqualDeep(@as([]const []const u8, &.{"before"}), hit.before.?);
+    try testing.expectEqualDeep(@as([]const []const u8, &.{"after"}), hit.after.?);
+    var last = try run(path, .{ .pattern = "last", .literal = true, .context = 9 });
+    defer last.deinit();
+    try testing.expectEqual(@as(usize, 0), last.result.matches[0].after.?.len);
+    try testing.expectEqual(@as(usize, 3), last.result.matches[0].before.?.len);
 }
 
 test "grep handles UTF-8, literals, case and context" {

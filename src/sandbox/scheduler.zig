@@ -76,7 +76,15 @@ pub const State = struct {
             sandbox.tool_identity = .{};
             sandbox.bash_completion = null;
             st.mark(call, "tool_begin");
-            const result = h.call(h.ctx, st.gpa, call.name, call.args);
+            const result = result: {
+                if (comptime sandbox.benchmark.enabled) if (h.benchmark_probe) |probe| {
+                    sandbox.benchmark.search = &probe.slots[call.creation_index].search;
+                };
+                defer if (comptime sandbox.benchmark.enabled) {
+                    sandbox.benchmark.search = null;
+                };
+                break :result h.call(h.ctx, st.gpa, call.name, call.args);
+            };
             st.mark(call, "tool_end");
             const end_ms = if (timing) |t| t.elapsed() else 0;
             st.mutex.lockUncancelable(st.io);

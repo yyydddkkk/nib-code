@@ -123,6 +123,8 @@ Run tool concurrency, nib ask --json, and `tools.agent` are implemented; see ADR
 - [Lite line interface](lite.md): Linux x86-64 usage, RSS measurements, and an Apple silicon porting checklist.
 - [Idle memory experiments](memory-experiments.md): where idle RSS goes, what was tried, what to try next
 - [Native tool scheduling benchmark](scheduler-benchmark.md): model-free ReleaseFast phase timings, recording controls, observer overhead, and worker-reuse decision.
+- [Real-tool benchmark](tools-benchmark.md): standalone grep, glob, Bash and large-result latency distributions and throughput.
+- [Search performance experiments](search-performance.md): phase attribution, reference engine and incremental optimization plan.
 
 Observations, not goals or prohibitions. Numbers change; prefer latest measurements and date updates.
 
