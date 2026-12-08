@@ -193,9 +193,12 @@ def test_edit_run_shows_only_diff(tmp):
         def view():
             return "\n".join(screen(terminal.read(), 120, 32))
 
-        row = next(i for i, line in enumerate(view().split("\n")) if line.strip() == "edit 1 file")
+        shown = view()
+        assert "▸ sample.txt" in shown and "Changes" not in shown, shown
+        assert "after-edit" not in shown and "before-edit" not in shown, shown
+        row = next(i for i, line in enumerate(shown.split("\n")) if "▸ sample.txt" in line)
         terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
-        wait_for(lambda: "Changes" in view() and "after-edit" in view(), "edit diff opened")
+        wait_for(lambda: "after-edit" in view(), "edit diff opened")
         for simple in (False, True):
             if simple:
                 terminal.send("\x13")
@@ -219,9 +222,7 @@ def test_caught_edit_failure_keeps_result_and_script(tmp):
         terminal.wait_turn("caught-edit-done")
         def view():
             return "\n".join(screen(terminal.read(), 120, 32))
-        row = next(i for i, line in enumerate(view().split("\n")) if line.strip() == "edit 1 file")
-        terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
-        wait_for(lambda: "Changes" in view(), "caught edit opened")
+        wait_for(lambda: "▸ sample.txt" in view() and "caught-edit-error" in view(), "caught edit details visible")
         shown = view()
         assert "Result" in shown and "Script" in shown and "caught-edit-error" in shown, shown
 

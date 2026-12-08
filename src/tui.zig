@@ -1047,7 +1047,7 @@ pub const App = struct {
         const rows_only = switch (e.kind) {
             .assistant => false,
             .changes => e.open and entry_row >= 1,
-            .run => e.open,
+            .run => e.open or e.changes.files.len > 0,
             else => return null,
         };
         var grs: [512]open.Gr = undefined;
@@ -2274,7 +2274,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         app.gpa = t.allocator;
         app.io = t.io;
         app.flow = .{ .gpa = t.allocator };
-        const top = @import("tui/viewport.zig").Anchor{ .row = 3 + heading_rows - 1 };
+        const top = @import("tui/viewport.zig").Anchor{ .row = 1 + heading_rows - 1 };
         clickApp(&app, &vx, top, top);
         app.hovered = null;
         app.status_text = .{};
@@ -2287,13 +2287,12 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         const later: [30][6]u8 = @splat("later\n".*);
         try app.transcript.add(t.allocator, .info, std.mem.asBytes(&later));
         const e = &app.transcript.entries.items[0];
-        e.open = true;
 
         Frame.draw(&app);
         try t.expectEqual(top, app.body.?.top);
         _ = try app.handle(mouseEvent(7, 0, .motion));
         try t.expectEqual(@as(?usize, 0), app.hovered);
-        try t.expectEqual(@as(?u16, 3), app.hovered_row);
+        try t.expectEqual(@as(?u16, 1), app.hovered_row);
         Frame.draw(&app);
         try t.expectEqualDeep(Frame.color, vx.screen.readCell(width - 2, 0).?.style.bg);
         try t.expectEqualDeep(vaxis.Color.default, vx.screen.readCell(width - 2, 1).?.style.bg);
@@ -2302,7 +2301,7 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         try @import("tui/selection/history.zig").appendRow(&heading, t.allocator, &vx.screen, 0, 0, width - 1);
         try t.expect(std.mem.indexOf(u8, heading.items, "last-file.zig") != null);
         try Frame.click(&app, 0);
-        try t.expect(e.open and e.changes.files[0].open.?);
+        try t.expect(e.changes.files[0].open.?);
         try t.expect(e.changes.files[1].open == null);
 
         Frame.draw(&app);
@@ -2327,12 +2326,12 @@ test "scrolled Run layout drives wrapped heading hover and click but leaves bodi
         app.scroll.top = .{};
         Frame.draw(&app);
         try Frame.click(&app, 0);
-        try t.expect(!e.open);
+        try t.expect(!e.details.open.?);
         app.cfg.simple = true;
         Frame.draw(&app);
         try Frame.click(&app, 0);
         Frame.draw(&app);
-        try t.expect(e.open and e.changes.files[0].open.?);
+        try t.expect(e.changes.files[0].open.?);
         try t.expect(e.details.open.? and e.details.result_open.? and e.details.script_open);
         try t.expectEqualStrings("s", vx.screen.readCell(7, top.row + 7).?.char.grapheme);
     }

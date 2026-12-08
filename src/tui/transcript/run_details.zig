@@ -22,7 +22,6 @@ pub const Hit = struct { action: Action, rows: Rows };
 
 const Layout = struct {
     columns: Columns = .{},
-    changes: Rows = .{},
     details: Rows = .{},
     result: Rows = .{},
     preview: Rows = .{},
@@ -40,7 +39,6 @@ pub const State = struct {
     layout: Layout = .{},
 
     // vaxis retains printed slices until the frame is rendered.
-    changes_label: [80]u8 = undefined,
     result_label: [80]u8 = undefined,
     script_label: [80]u8 = undefined,
     preview_label: [100]u8 = undefined,
@@ -88,7 +86,7 @@ pub const State = struct {
             .script => s.script_open = !s.script_open,
             .file => |i| {
                 const f = &e.changes.files[i];
-                f.open = !f.expanded(e.changes.files.len == 1);
+                f.open = !f.expanded();
             },
         }
     }
@@ -160,24 +158,43 @@ const Painter = struct {
         }
     }
 
-    fn diff(p: *Painter, text: []const u8) void {
+    fn diff(p: *Painter, text: []const u8, base_bg: vaxis.Color) void {
         var lines: intraline.Lines = .{ .text = text };
         while (p.row < p.win.height) {
             const item = lines.next() orelse break;
             const style: vaxis.Style = switch (item.line[0]) {
-                '+' => .{ .fg = .{ .index = 2 } },
-                '-' => .{ .fg = .{ .index = 1 } },
+                '+' => .{ .fg = .{ .index = 2 }, .bg = diffBackground(base_bg, true) },
+                '-' => .{ .fg = .{ .index = 1 }, .bg = diffBackground(base_bg, false) },
                 ' ' => .{ .dim = true },
                 else => .{ .dim = true, .bold = true },
             };
+            const first = p.row;
             if (item.emphasis) |r| {
                 var strong = style;
                 strong.bold = true;
                 p.line(6, &.{ .{ .text = item.line[0..r.start], .style = style }, .{ .text = item.line[r.start..r.end], .style = strong }, .{ .text = item.line[r.end..], .style = style } }, null);
             } else p.line(6, &.{.{ .text = item.line, .style = style }}, null);
+            if (p.commit and style.bg != .default) {
+                for (first..@min(p.row, p.win.height)) |row| {
+                    for (@min(6, p.win.width -| 1)..p.win.width) |col| {
+                        var cell = p.win.readCell(@intCast(col), @intCast(row)) orelse continue;
+                        cell.style.bg = style.bg;
+                        cell.default = false;
+                        p.win.writeCell(@intCast(col), @intCast(row), cell);
+                    }
+                }
+            }
         }
     }
 };
+
+fn diffBackground(base: vaxis.Color, added: bool) vaxis.Color {
+    if (base != .rgb) return .default;
+    const tint: [3]u8 = if (added) .{ 30, 180, 65 } else .{ 210, 45, 55 };
+    var rgb: [3]u8 = undefined;
+    for (base.rgb, tint, &rgb) |b, t, *out| out.* = @intCast((@as(u16, b) * 7 + t) / 8);
+    return .{ .rgb = rgb };
+}
 
 const Columns = struct {
     added_end: u32 = 0,
@@ -205,13 +222,10 @@ pub fn draw(e: anytype, win: vaxis.Window, commit: bool, prefix_rows: u16) u16 {
     const layout = &s.layout;
     if (!commit) layout.* = .{ .columns = Columns.measure(win, e.changes.files) };
     if (e.changes.files.len > 0) {
-        p.row +|= 1;
-        const title = std.fmt.bufPrint(&s.changes_label, "Changes · {d} {s}", .{ e.changes.file_count, if (e.changes.file_count == 1) "file" else "files" }) catch unreachable;
-        p.line(2, &.{.{ .text = title, .style = .{ .dim = true, .bold = true } }}, &layout.changes);
         for (e.changes.files) |*f| {
-            const expanded = f.expanded(e.changes.files.len == 1);
+            const expanded = f.expanded();
             p.file(f, expanded, layout.columns);
-            if (expanded) p.diff(f.diff);
+            if (expanded) p.diff(f.diff, e.code_bg);
         }
     }
     if (e.changesOnly()) return p.row;

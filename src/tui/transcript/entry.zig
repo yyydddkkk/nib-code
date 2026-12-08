@@ -249,7 +249,7 @@ pub const Entry = struct {
             const rows = e.height(win);
             if (commit) {
                 const prefix_rows = e.printRunPrefix(win, true);
-                if (e.open) _ = run_details.draw(e, win, true, prefix_rows);
+                if (e.open or e.changes.files.len > 0) _ = run_details.draw(e, win, true, prefix_rows);
             }
             return rows;
         }
@@ -286,15 +286,15 @@ pub const Entry = struct {
     fn printRunPrefix(e: *Entry, win: vaxis.Window, commit: bool) u16 {
         var segs: [max_segments]vaxis.Segment = undefined;
         const shown = e.segments(&segs);
-        const simple_title = e.simple and !e.open;
+        const simple_title = e.simple and !e.open and e.changes.files.len == 0;
         const title = if (simple_title) e.simple_title.items else e.run_title.items;
         if (title.len > 0) title[0] = shown[0];
         const heading = win.print(if (title.len > 0) title else shown, .{ .wrap = if (!simple_title and e.title_wraps) .word else .none, .commit = commit });
         var rows = if (!simple_title and e.title_wraps) @max(1, heading.row +| @intFromBool(heading.col > 0)) else 1;
         if (!commit) e.title_rows = rows;
-        if (e.simple and !e.open and e.run != .running) return rows;
-        if (e.simple and !e.open) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
-        if (!e.open and e.changes.summary.len > 0) {
+        if (simple_title and e.run != .running) return rows;
+        if (simple_title) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
+        if (!e.open and e.changes.files.len == 0 and e.changes.summary.len > 0) {
             const r = win.child(.{ .x_off = 2, .y_off = rows }).printSegment(.{ .text = e.changes.summary, .style = .{ .dim = true } }, .{ .wrap = .word, .commit = commit });
             rows +|= @max(1, r.row +| @intFromBool(r.col > 0));
         }
@@ -316,9 +316,9 @@ pub const Entry = struct {
         if (e.kind == .run) {
             // Viewport layout has already measured the entry at this width.
             const rows = e.cachedHeight(win) orelse return null;
-            const parent_rows = if (e.open) e.title_rows else rows;
+            const parent_rows = if (e.open or e.changes.files.len > 0) e.title_rows else rows;
             if (row < parent_rows) return .{ .first = 0, .rows = parent_rows };
-            if (!e.open or row >= rows) return null;
+            if ((!e.open and e.changes.files.len == 0) or row >= rows) return null;
             const hit = e.details.hit(e.changes.files, row) orelse return null;
             return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
         }
@@ -327,7 +327,23 @@ pub const Entry = struct {
     }
 
     pub fn toggleControl(e: *Entry, control_hit: Control) void {
-        if (control_hit.action) |action| e.details.toggle(e, action) else e.open = !e.open;
+        if (control_hit.action) |action| {
+            e.details.toggle(e, action);
+        } else {
+            e.toggleParent();
+        }
+        e.cached = null;
+    }
+
+    pub fn toggleParent(e: *Entry) void {
+        if (e.kind == .run and e.changes.files.len > 0) {
+            if (e.changesOnly()) {
+                const expand = for (e.changes.files) |f| {
+                    if (f.expanded()) break false;
+                } else true;
+                for (e.changes.files) |*f| f.open = expand;
+            } else e.details.toggle(e, .details);
+        } else e.open = !e.open;
         e.cached = null;
     }
 
@@ -421,7 +437,7 @@ pub const Entry = struct {
         measure.height = std.math.maxInt(u16);
         const rows = if (e.kind == .run) blk: {
             const prefix_rows = e.printRunPrefix(measure, false);
-            break :blk if (e.open) run_details.draw(e, measure, false, prefix_rows) else prefix_rows;
+            break :blk if (e.open or e.changes.files.len > 0) run_details.draw(e, measure, false, prefix_rows) else prefix_rows;
         } else e.print(measure, false);
         e.cached = .{
             .width = win.width,
@@ -530,8 +546,9 @@ test "expanded edit and write Runs show only changes without hiding failures or 
             for (0..rows) |row| for (0..win.width) |col| {
                 try text.appendSlice(std.testing.allocator, screen.readCell(@intCast(col), @intCast(row)).?.char.grapheme);
             };
-            try std.testing.expect(std.mem.indexOf(u8, text.items, "Changes") != null);
-            try std.testing.expect(std.mem.indexOf(u8, text.items, "+after") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "Changes") == null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "a.zig") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text.items, "+after") == null);
             for ([_][]const u8{ "Result", "Script", "edit-result", "edit-script" }) |body| {
                 try std.testing.expectEqual(!c.changes_only, std.mem.indexOf(u8, text.items, body) != null);
             }

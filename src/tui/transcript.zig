@@ -261,7 +261,7 @@ pub const Transcript = struct {
 
     pub fn toggle(t: *Transcript, index: usize) void {
         const e = &t.entries.items[index];
-        if (e.collapsible()) e.open = !e.open;
+        if (e.collapsible()) e.toggleParent();
     }
 
     /// Latest Run, background or failure entry; Ctrl+O targets it.
@@ -863,7 +863,7 @@ test "restored waiting replies are notices rather than answers" {
     try testing.expect(t.lastAnswer() == null);
 }
 
-test "Run and background titles use the normal foreground while summaries stay dim" {
+test "Run and background titles use the normal foreground while file directories stay dim" {
     const gpa = testing.allocator;
     var screen = try vaxis.Screen.init(gpa, .{ .cols = 60, .rows = 8, .x_pixel = 0, .y_pixel = 0 });
     defer screen.deinit(gpa);
@@ -877,7 +877,7 @@ test "Run and background titles use the normal foreground while summaries stay d
     _ = e.print(win, true);
     try testing.expectEqualStrings("R", screen.readCell(2, 0).?.char.grapheme);
     try testing.expect(!screen.readCell(2, 0).?.style.dim);
-    try testing.expect(screen.readCell(2, 1).?.style.dim);
+    try testing.expect(screen.readCell(6, 1).?.style.dim);
     var segs: [max_segments]vaxis.Segment = undefined;
     var b: Entry = .{ .kind = .background, .run = .failed };
     defer b.deinit(gpa);
@@ -887,7 +887,7 @@ test "Run and background titles use the normal foreground while summaries stay d
     try testing.expect(!shown[1].style.dim);
 }
 
-test "a Run shows changed files in its summary and a colored diff when open" {
+test "a Run lists changed files directly with diffs closed" {
     const gpa = testing.allocator;
     var screen: vaxis.Screen = .{};
     const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 60, .height = 24, .screen = &screen };
@@ -901,14 +901,13 @@ test "a Run shows changed files in its summary and a colored diff when open" {
     try t.endRun(gpa, true, "", 300, try .init(gpa, &changes));
     const e = &t.entries.items[0];
     try testing.expectEqualStrings("Run", e.label.items);
-    try testing.expectEqual(@as(u16, 2), e.height(win));
-    toggleAll(&t);
+    try testing.expectEqual(@as(u16, 4), e.height(win));
     const text_view = try entryText(gpa, e, 60);
     defer gpa.free(text_view);
     try testing.expect(std.mem.indexOf(u8, text_view, "▸ src/a.zig   +1 −1") != null);
     try testing.expect(std.mem.indexOf(u8, text_view, "▸ b.md (new)  +1") != null);
     try testing.expect(std.mem.indexOf(u8, text_view, "-old") == null);
-    try testing.expectEqual(@as(u16, 6), e.height(win));
+    try testing.expectEqual(@as(u16, 4), e.height(win));
 
     var many: [3]Change = undefined;
     for (&many) |*c| c.* = .{ .path = "x", .added = 2, .removed = 1, .diff = "" };
@@ -927,15 +926,26 @@ test "an open Run emphasizes the changed middle of paired diff lines" {
     try t.startRun(gpa, "x");
     const diff = "-let count = 10; // total\n+let count = 11; // total\n";
     try t.endRun(gpa, true, "", 300, try .init(gpa, &.{.{ .path = "a.zig", .added = 1, .removed = 1, .diff = diff }}));
-    toggleAll(&t);
     const e = &t.entries.items[0];
-    const rows = e.print(win, true);
-    try testing.expectEqual(e.height(win), rows);
-    try testing.expectEqualStrings("0", screen.readCell(20, 4).?.char.grapheme);
-    try testing.expect(screen.readCell(20, 4).?.style.bold);
-    try testing.expect(!screen.readCell(19, 4).?.style.bold);
-    try testing.expectEqual(@as(u8, 1), screen.readCell(20, 4).?.style.fg.index);
-    try testing.expectEqual(@as(u8, 2), screen.readCell(20, 5).?.style.fg.index);
+    _ = e.height(win);
+    e.toggleControl(e.control(win, 1).?);
+    for ([_][3]u8{ .{ 20, 20, 20 }, .{ 245, 245, 245 } }) |bg| {
+        e.code_bg = .{ .rgb = bg };
+        const rows = e.print(win, true);
+        try testing.expectEqual(e.height(win), rows);
+        try testing.expectEqualStrings("0", screen.readCell(20, 2).?.char.grapheme);
+        try testing.expect(screen.readCell(20, 2).?.style.bold);
+        try testing.expect(!screen.readCell(19, 2).?.style.bold);
+        try testing.expectEqual(@as(u8, 1), screen.readCell(20, 2).?.style.fg.index);
+        try testing.expectEqual(@as(u8, 2), screen.readCell(20, 3).?.style.fg.index);
+        const removed = screen.readCell(20, 2).?.style.bg.rgb;
+        const added = screen.readCell(20, 3).?.style.bg.rgb;
+        try testing.expect(removed[0] > removed[1]);
+        try testing.expect(added[1] > added[0]);
+        try testing.expectEqualDeep(vaxis.Color{ .rgb = removed }, screen.readCell(39, 2).?.style.bg);
+        try testing.expectEqualDeep(vaxis.Color{ .rgb = added }, screen.readCell(39, 3).?.style.bg);
+        try testing.expectEqualDeep(vaxis.Color.default, screen.readCell(5, 2).?.style.bg);
+    }
 }
 
 test "agent tree stays visible folded, expanded and after Run ends" {
@@ -2013,7 +2023,7 @@ test "Simple collapsed Run shows path facts on its title row" {
             .files = &.{ .{ .tool = "read", .path = "src/a.zig" }, .{ .tool = "read", .path = "src/b.zig" } },
             .counts = &.{ .{ .name = "read", .count = 2 }, .{ .name = "edit", .count = 1 } },
             .changed = 1,
-            .simple = "  read src/a.zig · read src/b.zig · edit 1 file",
+            .simple = "  edit 1 file",
             .normal = "  edit 1 file",
         },
     };
@@ -2028,8 +2038,8 @@ test "Simple collapsed Run shows path facts on its title row" {
         try t.endRunWithSummary(gpa, true, "", 10, try .init(gpa, if (c.changed > 0) &changes else &.{}), .{ .counts = c.counts, .files = c.files });
         const e = &t.entries.items[0];
         e.simple = simple;
-        if (simple) try testing.expectEqual(@as(u16, 1), e.print(win, true));
-        if (!simple) _ = e.print(win, true);
+        const rows = e.print(win, true);
+        if (simple and c.changed == 0) try testing.expectEqual(@as(u16, 1), rows);
         const row = try firstRow(gpa, &screen, 60);
         defer gpa.free(row);
         const expected = if (simple) c.simple else c.normal;
@@ -2037,7 +2047,7 @@ test "Simple collapsed Run shows path facts on its title row" {
         const cyan = @import("transcript/label.zig").object.fg;
         try testing.expectEqual(cyan, screen.readCell(2, 0).?.style.fg);
         const filename: u16 = if (c.changed == 0) 10 else 11;
-        if (c.changed == 0 or simple) {
+        if (c.changed == 0) {
             try testing.expectEqual(.default, screen.readCell(filename - 1, 0).?.style.fg);
             try testing.expectEqual(cyan, screen.readCell(filename, 0).?.style.fg);
         }
@@ -2075,16 +2085,15 @@ test "Run detail controls preserve siblings and mode state at narrow and wide wi
             .{ .path = "b.zig", .added = 1, .removed = 0, .diff = "+second-body\n" },
         }));
         const e = &t.entries.items[0];
-        e.open = true;
         _ = e.height(win);
-        const file_hit = e.control(win, 3).?;
+        const file_hit = e.control(win, 1).?;
         try testing.expectEqual(@as(usize, 0), file_hit.action.?.file);
         if (width == 60) {
             try testing.expect(file_hit.rows > 1);
-            try testing.expectEqual(@as(usize, 0), e.control(win, 4).?.action.?.file);
+            try testing.expectEqual(@as(usize, 0), e.control(win, 2).?.action.?.file);
         }
         e.toggleControl(file_hit);
-        try testing.expect(e.open and e.changes.files[0].open.?);
+        try testing.expect(e.changes.files[0].open.?);
         try testing.expect(e.changes.files[1].open == null);
         try testing.expect(!e.details.script_open);
         e.details.open = true;
@@ -2113,7 +2122,11 @@ test "Run detail controls preserve siblings and mode state at narrow and wide wi
         e.simple = false;
         _ = e.height(win);
         e.toggleControl(e.control(win, 0).?);
-        try testing.expect(!e.open);
+        try testing.expect(!e.details.open.?);
+        const folded = try entryText(a, e, width);
+        defer a.free(folded);
+        try testing.expect(std.mem.indexOf(u8, folded, "+first-body") != null);
+        try testing.expect(std.mem.indexOf(u8, folded, "hidden-script") == null);
         _ = e.height(win);
         e.toggleControl(e.control(win, 0).?);
         try testing.expect(e.details.script_open and e.changes.files[0].open.?);
@@ -2143,7 +2156,7 @@ test "read-only Runs omit Changes and failed edits expose output without exposin
     e.cached = null;
     const failed = try entryText(a, e, 60);
     defer a.free(failed);
-    try testing.expect(std.mem.indexOf(u8, failed, "+small-diff") != null);
+    try testing.expect(std.mem.indexOf(u8, failed, "+small-diff") == null);
     try testing.expect(std.mem.indexOf(u8, failed, "read-result") != null);
     try testing.expect(std.mem.indexOf(u8, failed, "private-script") == null);
 }
@@ -2208,12 +2221,12 @@ test "file rows align counts by display width and distinguish paths from filenam
         defer screen.deinit(a);
         const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 20, .screen = &screen };
         _ = e.print(win, true);
-        try testing.expect(screen.readCell(6, 3).?.style.dim);
-        try testing.expect(!screen.readCell(10, 3).?.style.dim);
+        try testing.expect(screen.readCell(6, 1).?.style.dim);
+        try testing.expect(!screen.readCell(10, 1).?.style.dim);
         var last_digits: [2]u16 = .{ 0, 0 };
-        for (3..5) |row| for (0..width) |col| {
+        for (1..3) |row| for (0..width) |col| {
             const cell = screen.readCell(@intCast(col), @intCast(row)).?;
-            if (cell.style.fg == .index and cell.style.fg.index == 2 and std.mem.eql(u8, cell.char.grapheme, "8")) last_digits[row - 3] = @intCast(col);
+            if (cell.style.fg == .index and cell.style.fg.index == 2 and std.mem.eql(u8, cell.char.grapheme, "8")) last_digits[row - 1] = @intCast(col);
         };
         try testing.expect(last_digits[0] > 0);
         try testing.expectEqual(last_digits[0], last_digits[1]);
