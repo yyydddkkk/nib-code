@@ -188,9 +188,9 @@ Each execution independently appends bash events, empty messages, no history/tok
 
 - started: Session bN id, Session Run ordinal, full command, start cwd, detached.
 - superseded: old id/run, `superseded_by` new bN, `elapsed_ms` monotonic registration→supersession; at most once per old execution.
-- finished: id/run/elapsed_ms after group cleanup for normal/failure/timeout/cancel/supersession. Log-write failure may omit.
+- finished: id/run/elapsed_ms after group cleanup for normal/failure/timeout/cancel/supersession; `status` and `exit_code` (when available) preserve the terminal outcome. Older records omit those fields. Log-write failure may omit.
 
-Top-level at uses ms; old logs lack events. Resume skips history, restores b maxima, never restarts. Main logs now contain full shell commands; inspect sensitive arguments before sharing.
+Top-level at uses ms; old logs lack events. Resume restores b maxima and uses recorded bash lifecycle events and call IDs to reconstruct completed command rows in the Run transcript; it never restarts commands. Main logs now contain full shell commands; inspect sensitive arguments before sharing.
 
 stats `bash_superseded` counts selected superseded events, text “Bash supersessions”. --since filters event at; no Step/Turn/failure counts. Resolve data/background results retain existing recording/message paths; [semantics](tool-delegation.md#identical-commands-supersede-stale-execution).
 

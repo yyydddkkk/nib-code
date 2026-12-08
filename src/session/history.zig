@@ -75,6 +75,8 @@ fn clone(a: std.mem.Allocator, message: provider.Message) !provider.Message {
     if (message.executed_source) |code| copy.executed_source = try a.dupe(u8, code);
     if (message.run_cwd) |cwd| copy.run_cwd = try a.dupe(u8, cwd);
     if (message.tool_summary) |summary| copy.tool_summary = try summary.clone(a);
+    copy.bash_tasks = try copyPayload(a, message.bash_tasks);
+    copy.bash_replacements = try copyPayload(a, message.bash_replacements);
     if (message.images) |images| {
         const copies = try a.alloc(@import("../image.zig").Image, images.len);
         for (images, copies) |image, *copied| copied.* = try image.clone(a);
