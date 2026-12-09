@@ -215,7 +215,12 @@ def test_long_bash_heading_sticks_and_collapses(tmp):
 
         row = next(i for i, line in enumerate(view()) if 'seq 100 179' in line)
         terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
-        wait_for(lambda: any('100' in line and 'seq' not in line for line in view()), "output opened")
+        wait_for(lambda: any('Show full output' in line for line in view()), "output preview opened")
+        assert any(line.strip(' ▐') == '100' for line in view()), view()
+        assert any(line.strip(' ▐') == '179' for line in view()), view()
+        assert not any(line.strip(' ▐') == '130' for line in view()), view()
+        row = next(i for i, line in enumerate(view()) if 'Show full output' in line)
+        terminal.send(mouse(0, 10, row) + mouse(0, 10, row, release=True))
         terminal.send(mouse(65, 1, 10) * 8)
         wait_for(lambda: 'seq 100 179' in view()[0] and any('130' in line for line in view()), "sticky command heading")
         terminal.send(mouse(65, 1, 10) * 5)
