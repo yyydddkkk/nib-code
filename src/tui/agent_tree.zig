@@ -134,20 +134,8 @@ fn width(win: vaxis.Window, text: []const u8) u16 {
     return vaxis.gwidth.gwidth(text, win.screen.width_method);
 }
 
-const Fitted = struct { text: []const u8, suffix: []const u8 = "" };
-
-fn fit(win: vaxis.Window, text: []const u8, columns: u16, omitted: bool) Fitted {
-    if (!omitted and width(win, text) <= columns) return .{ .text = text };
-    if (columns == 0) return .{ .text = "" };
-    const available = columns -| width(win, "…");
-    var end: usize = 0;
-    var it = vaxis.unicode.graphemeIterator(text);
-    while (it.next()) |grapheme| {
-        const next = end + grapheme.bytes(text).len;
-        if (width(win, text[0..next]) > available) break;
-        end = next;
-    }
-    return .{ .text = text[0..end], .suffix = "…" };
+fn fit(win: vaxis.Window, text: []const u8, columns: u16, omitted: bool) @import("format.zig").Fitted {
+    return @import("format.zig").fitWidth(text, columns, win.screen.width_method, omitted);
 }
 
 const testing = std.testing;

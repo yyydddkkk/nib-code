@@ -1881,9 +1881,11 @@ test "Run detail previews retain complete results and per-file diffs" {
     e.cached = null;
     const preview = try entryText(a, e, 120);
     defer a.free(preview);
-    try testing.expect(std.mem.indexOf(u8, preview, "Preview · first 20 of 240 lines") != null);
-    try testing.expect(std.mem.indexOf(u8, preview, "result 19") != null);
-    try testing.expect(std.mem.indexOf(u8, preview, "result 20") == null);
+    try testing.expect(std.mem.indexOf(u8, preview, "… 231 rows omitted …") != null);
+    try testing.expect(std.mem.indexOf(u8, preview, "result 4") != null);
+    try testing.expect(std.mem.indexOf(u8, preview, "result 5") == null);
+    try testing.expect(std.mem.indexOf(u8, preview, "result 239") != null);
+    try testing.expect(std.mem.indexOf(u8, preview, "Show full result") != null);
     e.details.full_result = true;
     e.details.script_open = true;
     e.changes.files[0].open = true;
@@ -2285,5 +2287,111 @@ test "file rows align counts by display width and distinguish paths from filenam
         const rendered = try entryText(a, e, width);
         defer a.free(rendered);
         try testing.expect(std.mem.indexOf(u8, rendered, "−0") == null);
+    }
+}
+
+test "long single-line failures and background results have bounded clickable previews" {
+    const a = testing.allocator;
+    const output = "first-" ++ @as([5600]u8, @splat('x')) ++ "界👩‍💻-last";
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var t: Transcript = .{};
+        defer t.deinit(a);
+        try t.failure(a, output, .provider);
+        try t.backgroundResult(a, .agent, "a1", false, output);
+        t.entries.items[1].open = true;
+        var screen: vaxis.Screen = .{};
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 100, .screen = &screen };
+        for (t.entries.items) |*e| {
+            const preview = try entryText(a, e, width);
+            defer a.free(preview);
+            try testing.expectEqual(@as(u16, 12), e.height(win));
+            try testing.expect(std.mem.indexOf(u8, preview, "first-") != null);
+            try testing.expect(std.mem.indexOf(u8, preview, "-last") != null);
+            try testing.expect(std.mem.indexOf(u8, preview, "rows omitted") != null);
+            const hit = e.control(win, 11).?;
+            try testing.expect(hit.action.? == .full_result);
+            e.toggleControl(hit);
+            try testing.expect(e.height(win) > 12);
+            const full = try entryText(a, e, width);
+            defer a.free(full);
+            try testing.expect(std.mem.indexOf(u8, full, "rows omitted") == null);
+            try testing.expect(std.mem.indexOf(u8, full, "Show preview") != null);
+            e.toggleControl(e.control(win, e.height(win) - 1).?);
+            try testing.expectEqual(@as(u16, 12), e.height(win));
+            try testing.expectEqualStrings(output, e.text.items);
+        }
+    }
+}
+
+test "failed Run and script previews follow rendered width without losing disclosure state" {
+    const a = testing.allocator;
+    const output = "begin-" ++ @as([800]u8, @splat('x')) ++ "-end";
+    var t: Transcript = .{};
+    defer t.deinit(a);
+    try t.startRun(a, output);
+    try t.endRun(a, false, output, 1, .{});
+    const e = &t.entries.items[0];
+    var screen: vaxis.Screen = .{};
+    var win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = 60, .height = 100, .screen = &screen };
+    try testing.expectEqual(@as(u16, 14), e.height(win));
+    e.toggleControl(e.control(win, 12).?);
+    try testing.expect(e.details.full_result);
+    try testing.expect(e.height(win) > 14);
+    win.width = 160;
+    try testing.expect(e.height(win) < 14);
+    try testing.expect(e.details.full_result);
+    win.width = 60;
+    try testing.expect(e.height(win) > 14);
+    e.toggleControl(e.control(win, e.height(win) - 2).?);
+    try testing.expect(!e.details.full_result);
+    try testing.expectEqual(@as(u16, 14), e.height(win));
+    e.toggleControl(e.control(win, 13).?);
+    try testing.expectEqual(@as(u16, 25), e.height(win));
+    e.toggleControl(e.control(win, 24).?);
+    try testing.expect(e.details.full_script);
+    try testing.expect(!e.details.full_result);
+    e.simple = true;
+    try testing.expect(e.height(win) > 25);
+    try testing.expectEqualStrings(output, e.output.items);
+    try testing.expectEqualStrings(output, e.text.items);
+}
+
+test "inline Bash commands reserve status space and their output has independent disclosure" {
+    const a = testing.allocator;
+    const command = "echo 界👩‍💻" ++ @as([240]u8, @splat('x')) ++ "\nsecond line";
+    const output = "head\n" ++ @as([40]u8, @splat('\n')) ++ "tail";
+    for ([_]u16{ 60, 120, 160 }) |width| {
+        var t: Transcript = .{};
+        defer t.deinit(a);
+        try t.startRun(a, "script");
+        try t.endRunWithSummary(a, true, output, 1, .{}, .{
+            .counts = &.{.{ .name = "bash", .count = 2 }},
+            .operations = &.{
+                .{ .name = "bash", .detail = command, .duration_ms = 12000, .exit_code = 7, .output = output },
+                .{ .name = "bash", .detail = "echo short\necho next", .duration_ms = 2000, .output = "short" },
+            },
+        });
+        const e = &t.entries.items[0];
+        var screen: vaxis.Screen = .{};
+        const win: vaxis.Window = .{ .x_off = 0, .y_off = 0, .parent_x_off = 0, .parent_y_off = 0, .width = width, .height = 100, .screen = &screen };
+        const closed = try entryText(a, e, width);
+        defer a.free(closed);
+        try testing.expectEqual(@as(u16, 3), e.height(win));
+        try testing.expect(std.mem.indexOf(u8, closed, "… · 12s · exit 7") != null);
+        try testing.expect(std.mem.indexOf(u8, closed, "echo short… · 2s") != null);
+        e.toggleControl(e.control(win, 1).?);
+        const preview = try entryText(a, e, width);
+        defer a.free(preview);
+        try testing.expectEqual(@as(u16, 14), e.height(win));
+        try testing.expect(std.mem.indexOf(u8, preview, "rows omitted") != null);
+        try testing.expect(std.mem.indexOf(u8, preview, "tail") != null);
+        try testing.expectEqual(@as(usize, 0), e.control(win, 12).?.action.?.full_bash);
+        e.toggleControl(e.control(win, 12).?);
+        try testing.expect(e.height(win) > 14);
+        try testing.expect(!e.operation_states.items[1].open);
+        e.toggleControl(e.control(win, 1).?);
+        try testing.expectEqual(@as(u16, 3), e.height(win));
+        e.toggleControl(e.control(win, 1).?);
+        try testing.expect(e.height(win) > 14);
     }
 }

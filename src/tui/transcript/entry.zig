@@ -284,6 +284,12 @@ pub const Entry = struct {
         const folded = e.collapsible() and !e.open;
         const wrap: @FieldType(vaxis.Window.PrintOptions, "wrap") = if (folded) .none else if (e.kind == .background or e.kind == .failure) .grapheme else .word;
         const shown = segments(e, &segs);
+        if (e.kind == .background or e.kind == .failure) {
+            if (commit) _ = e.height(win);
+            _ = win.print(shown[0..if (e.kind == .background) 2 else 1], .{ .wrap = .none, .commit = commit });
+            if (folded or e.text.items.len == 0) return 1;
+            return run_details.drawStandalone(&e.details, win, commit, e.text.items);
+        }
         if (folded and e.kind == .user) {
             const suffix_width = vaxis.gwidth.gwidth(e.label.items, win.screen.width_method) + @as(u16, if (e.queued != null) 9 else 0);
             const available = win.width -| suffix_width;
@@ -356,6 +362,7 @@ pub const Entry = struct {
                 if (row >= rows) return null;
                 for (e.operation_states.items, 0..) |state, i| {
                     if (state.rows.count != 0 and row >= state.rows.first and row < state.rows.first +| state.rows.count) return .{ .first = state.rows.first, .rows = state.rows.count, .action = .{ .bash = i } };
+                    if (state.body.toggle.contains(row)) return .{ .first = state.body.toggle.first, .rows = state.body.toggle.count, .action = .{ .full_bash = i } };
                     if (state.heading_rows.count != 0 and row >= state.heading_rows.first and row < state.heading_rows.first +| state.heading_rows.count) return .{ .first = state.heading_rows.first, .rows = state.heading_rows.count, .group = i };
                 }
                 const hit = e.details.hit(e.changes.files, row) orelse return null;
@@ -366,6 +373,10 @@ pub const Entry = struct {
             if (row >= rows) return null;
             const hit = e.details.hit(e.changes.files, row) orelse return null;
             return .{ .first = hit.rows.first, .rows = hit.rows.count, .action = hit.action };
+        }
+        if ((e.kind == .background or e.kind == .failure) and e.open and e.details.standalone.toggle.contains(row)) {
+            const toggle = e.details.standalone.toggle;
+            return .{ .first = toggle.first, .rows = toggle.count, .action = .full_result };
         }
         const parent_rows = e.toggleRows(win);
         return if (row < parent_rows) .{ .first = 0, .rows = parent_rows } else null;

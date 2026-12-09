@@ -32,15 +32,23 @@ pub fn bytes(buf: []u8, n: u64) []const u8 {
 pub const Fitted = struct { text: []const u8, suffix: []const u8 = "" };
 
 pub fn fit(text: []const u8, columns: u16) Fitted {
+    return fitWidth(text, columns, .unicode, false);
+}
+
+pub fn fitWidth(text: []const u8, columns: u16, method: @import("vaxis").gwidth.Method, omitted: bool) Fitted {
     const vaxis = @import("vaxis");
-    if (vaxis.gwidth.gwidth(text, .unicode) <= columns) return .{ .text = text };
+    if (!omitted and vaxis.gwidth.gwidth(text, method) <= columns) return .{ .text = text };
     if (columns == 0) return .{ .text = "" };
+    const available = columns -| vaxis.gwidth.gwidth("…", method);
     var end: usize = 0;
+    var used: u16 = 0;
     var it = vaxis.unicode.graphemeIterator(text);
     while (it.next()) |grapheme| {
-        const next = end + grapheme.bytes(text).len;
-        if (vaxis.gwidth.gwidth(text[0..next], .unicode) > columns - 1) break;
-        end = next;
+        const cluster = grapheme.bytes(text);
+        const w = vaxis.gwidth.gwidth(cluster, method);
+        if (used +| w > available) break;
+        used += w;
+        end += cluster.len;
     }
     return .{ .text = text[0..end], .suffix = "…" };
 }
