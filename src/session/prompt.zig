@@ -19,18 +19,22 @@ pub const tools_json =
 /// docs/compromises.md; NIB_PATCHES_OFF=<id,...|all> drops them so their effect can be measured.
 pub const Patch = struct { id: []const u8, text: []const u8, applies_to: Profile.Set = Profile.all };
 
+const except_astra = Profile.all.differenceWith(.initOne(.astra));
+
 pub const patches = [_]Patch{
     .{
         .id = "json-escape",
+        .applies_to = except_astra,
         .text =
         \\For file/shell text with backticks, ${ or backslashes, use JSON-escaped double-quoted strings, not template literals, e.g. content: "` ${x} \\path \"quoted\"\n"
         ,
     },
-    .{ .id = "no-shell-search", .text = "Search with tools.grep/tools.glob, not shell rg/find/grep." },
+    .{ .id = "no-shell-search", .applies_to = except_astra, .text = "Search with tools.grep/tools.glob, not shell rg/find/grep." },
     .{
         .id = "expected-continuation",
         .text = "A Run can continue while results match expectations and return at the first unexpected result. Command output redirected to a file can be read within the same Run, returning only the needed portion.",
     },
+    .{ .id = "script-recovery", .applies_to = except_astra, .text = "A run script's syntax or runtime error means the script needs correction. Fix it and continue the task; do not end the Turn just because a script failed." },
 };
 
 fn patchLines(a: std.mem.Allocator, environ: ?*const std.process.Environ.Map, profile: Profile, continuation: Tuning.Continuation) ![]const u8 {
@@ -90,11 +94,10 @@ pub const system_template =
     \\- Top-level `await` works. Each Step is a full model round trip; one Run can read several files and make independent edits, returning only what you need.
 ++ std.fmt.comptimePrint("\n- Tool calls started without awaiting each one (e.g. Promise.all) run concurrently, up to {d} at a time. Use && for dependent shell commands. With semicolons, a bash call normally reports only the last command's exit status. For independent checks, use separate bash calls in the same Run (parallel only when safe) and inspect each exit_code or timed_out.\n", .{sandbox.tool_concurrency}) ++
     \\- Long Runs auto-background while awaiting tools; scripts and captured output stay intact. Continue useful work; no ps, cat/tail logs, sleep, empty Runs or timeout reruns to check/wait. Do not read their redirected logs before completion.
-++ "{s}" ++
-    \\- Default to doing the task yourself. Unless the user requests delegation, delegate only independent read-only investigations that can run in parallel with useful parent work and whose results can be discarded. Keep serial edits, builds, tests and reviews in the main loop. Waiting on a foreground agent is serial; background delegation does not help if you must wait for it to proceed.
+++ "{s}\n" ++
+    \\- Unless the user requests delegation, delegate only optional, independent read-only investigations in parallel with your own work. Keep serial edits, builds, tests and reviews in the main loop.
     \\- The last expression and console.log output share {s} per Run, truncated by console call and final result with markers; tool results inside JS remain complete. Locate with grep, then read needed line ranges. Large multi-file output can exceed this display budget: batch reads or print only needed snippets.
 ++ "\n{s}" ++
-    \\- A run script's syntax or runtime error means the script needs correction. Fix it and continue the task; do not end the Turn just because a script failed.
     \\{s}
     \\When the task is done, answer the user directly without calling the tool.
 ;
@@ -335,6 +338,7 @@ test "patches apply only to their profiles" {
     };
     const expected = [_]struct { Profile, []const u8 }{
         .{ .codex, "- A\n- B\n- C\n" },
+        .{ .astra, "- A\n- C\n" },
         .{ .deepseek, "- A\n- C\n" },
         .{ .claude, "- A\n" },
         .{ .default, "- A\n- C\n" },
@@ -352,8 +356,22 @@ test "patches apply only to their profiles" {
     try t.expectEqualStrings("- A\n- C\n", off);
 }
 
-test "every shipped patch applies to every profile" {
-    for (patches) |patch| try std.testing.expect(patch.applies_to.eql(Profile.all));
+test "Astra keeps continuation but omits legacy script and validation guidance" {
+    const t = std.testing;
+    const host: tools.Tools = .{
+        .io = t.io,
+        .home = "/unused",
+        .cfg = .{ .base_url = "", .api_key = "", .model = "gpt-6.3-astra" },
+        .tuning = Tuning.forProfile(.astra),
+    };
+    const text = try renderSystem(t.allocator, "/work", &host, .astra, null);
+    defer t.allocator.free(text);
+    for (patches) |patch| {
+        try t.expectEqual(std.mem.eql(u8, patch.id, "expected-continuation"), std.mem.indexOf(u8, text, patch.text) != null);
+    }
+    try t.expect(std.mem.indexOf(u8, text, validationRuleText(.single)) == null);
+    try t.expect(std.mem.indexOf(u8, text, "Prefer foreground") != null);
+    try t.expect(std.mem.indexOf(u8, text, "await tools.wait()") != null);
 }
 
 test "experiment labels hash exact base text and normalize actual disabled patches" {

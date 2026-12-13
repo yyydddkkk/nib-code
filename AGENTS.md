@@ -63,7 +63,7 @@ Directories follow the concepts in [CONTEXT.md](CONTEXT.md). `x.zig` is a concep
 
 Tools return complete data to JS. Never silently truncate it or insert notices into content to protect model context: `read → JS replacement → write` would write truncation markers back into files, corrupting data. The whole Run shares a model-side display budget (default 32 KiB, configurable), without changing data inside the Run. See [docs/run-output.md](docs/run-output.md) for explicit tool pagination/bounds, console capture limits, and Run execution timeouts.
 
-Prefer tools.grep/tools.glob for searches rather than rg/find/grep in bash. For file/command text containing backticks, `${`, or backslashes, use JSON-escaped double-quoted JS strings, not template strings or String.raw; sandbox tests verify tool-table examples byte for byte.
+Sandbox tests verify tool-table examples byte for byte.
 
 **Agents are the code's readers.** Avoid comments that restate code, explain thought processes, or record change history; stale comments mislead models more than absent comments. Write one line only where code cannot express information whose absence would cause incorrect changes: external limits, protocol quirks, memory ownership, concurrency invariants. Convey meaning through names, types, and tests; put explanations for people in `docs/`.
 

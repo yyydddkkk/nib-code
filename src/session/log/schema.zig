@@ -122,8 +122,8 @@ pub const ResumeAdaptation = struct {
             return if (std.mem.eql(u8, original_model, requested_model)) null else "unknown";
         };
         const model_profile = @import("../profile.zig");
-        const family = model_profile.Family.forModel(requested_model);
-        if (!std.mem.eql(u8, profile, @tagName(model_profile.Profile.forFamily(family)))) return profile;
+        const family, const expected = model_profile.resolve(requested_model);
+        if (!std.mem.eql(u8, profile, @tagName(expected))) return profile;
         if (adaptation.family) |recorded| {
             if (!std.mem.eql(u8, recorded, @tagName(family))) return profile;
         }
@@ -169,6 +169,9 @@ pub fn apply(history: *std.ArrayList(provider.Message), record: Record) void {
     for (history.items[record.from..]) |*message| {
         if (message.reasoning) |*reasoning| {
             if (reasoning.model == null and reasoning.tracksModel()) reasoning.model = record.model orelse "";
+            if (record.usage) |usage| {
+                if (usage.completion_tokens > 0 and reasoning.tracksModel()) reasoning.completion_tokens = usage.completion_tokens;
+            }
         }
         if (record.effort) |effort| {
             if (std.mem.eql(u8, message.role, "assistant")) message.step_effort = .{ .effort = effort };
