@@ -330,7 +330,12 @@ def test_during_run_tool_delivery(tmp):
         assert content.index("run-result") < content.index("[user message]\ninterjection one") < content.index("[user message]\ninterjection two"), content
         wait_for(lambda: finished(home, "run-finished"), "committed final Step")
         terminal.wait_turn("run-finished")
-        assert users(history(home)) == ["initial"]
+        saved = history(home)
+        assert users(saved) == ["initial"]
+        tool = next(m for m in saved if m["role"] == "tool")
+        assert "folded_users" not in messages[-1]
+        assert [tool["content"].encode()[span["start"]:span["end"]].decode()
+                for span in tool["folded_users"]] == ["interjection one", "interjection two"]
 
 
 def test_after_final_step_tool_delivery(tmp):

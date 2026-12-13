@@ -97,13 +97,18 @@ fn fold(s: *Session, pending: *std.ArrayList(provider.Message), sink: Sink) !inb
     const target = &pending.items[pending.items.len - 1];
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(s.gpa);
+    var users: std.ArrayList(provider.FoldedUser) = .empty;
+    defer users.deinit(s.gpa);
     try text.appendSlice(s.gpa, target.content orelse "");
     for (batch.items.items) |item| {
         try text.appendSlice(s.gpa, "\n\n");
         if (item.background == null) try text.appendSlice(s.gpa, "[user message]\n");
+        const start = text.items.len;
         try text.appendSlice(s.gpa, if (item.background == null) try s.expandSkills(item.text) else item.text);
+        if (item.background == null) try users.append(s.gpa, .{ .start = start, .end = text.items.len });
     }
     target.content = try s.history_arena.allocator().dupe(u8, text.items);
+    if (users.items.len != 0) target.folded_users = try s.history_arena.allocator().dupe(provider.FoldedUser, users.items);
     for (batch.items.items) |item| try announceDelivered(s, item, sink);
     return batch;
 }
@@ -178,6 +183,10 @@ test "tool delivery folds queued results and user messages into the last tool me
     try step.finishStep(.{ .context_tokens = 64 }, &runs, &.{}, false, .now(t.io, .awake));
     try t.expectEqual(@as(usize, 0), pending.items.len);
     try t.expectEqualStrings("output\n\n[background bash b1 finished]\n{\"exit_code\":0}\n\n[user message]\nwait, also fix x", session.history.items[before + 1].content.?);
+    const folded = session.history.items[before + 1];
+    try t.expectEqual(@as(usize, 1), folded.folded_users.?.len);
+    const user = folded.folded_users.?[0];
+    try t.expectEqualStrings("wait, also fix x", folded.content.?[user.start..user.end]);
     try t.expectEqualStrings("output", runs[0].output.?);
     try t.expectEqual(@as(usize, 1), ctx.inserted);
     try t.expectEqual(@as(usize, 1), ctx.events);

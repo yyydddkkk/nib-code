@@ -540,7 +540,7 @@ test "reasoning provenance survives legacy replay and compaction under a differe
     const a = arena.allocator();
     const data =
         \\{"provider":"codex","model":"old","messages":[{"role":"system","content":"base"}]}
-        \\{"from":1,"model":"old","messages":[{"role":"assistant","content":"old reply","reasoning":{"provider":"codex","data":"[]"}}]}
+        \\{"from":1,"model":"old","usage":{"completion_tokens":73},"messages":[{"role":"assistant","content":"old reply","reasoning":{"provider":"codex","data":"[]"}}]}
         \\{"from":2,"messages":[{"role":"assistant","reasoning":{"provider":"codex","data":"[]"}}]}
         \\
     ;
@@ -555,6 +555,7 @@ test "reasoning provenance survives legacy replay and compaction under a differe
     _ = try replay(a, a, compacted, &history, &tokens);
     const cfg: provider.Config = .{ .provider = .codex, .model = "new", .base_url = "", .api_key = "" };
     try t.expectEqualStrings("old", history.items[1].reasoning.?.model.?);
+    try t.expectEqual(@as(?u64, 73), history.items[1].reasoning.?.completion_tokens);
     try t.expect(!history.items[1].reasoning.?.compatible(cfg));
     try t.expect(!history.items[2].reasoning.?.compatible(cfg));
 }

@@ -33,7 +33,7 @@ fn compactWithPending(s: *Session, focus: []const u8, pending: []provider.Messag
         .dir = if (std.fs.path.isAbsolute(dir)) dir else try @import("../tools.zig").normalizedPath(s.io, temporary, dir),
         .write = false,
     } else null;
-    const plan = switch (try planHistory(temporary, history, pending, pending_tokens, s.cfg, save)) {
+    const plan = switch (try planHistory(temporary, history, s.context_tokens, pending, pending_tokens, s.cfg, save)) {
         .ready => |plan| plan,
         .too_few_steps => {
             try sink.emit(sink.ctx, .{ .notice = "compaction skipped: fewer than three complete Steps" });
@@ -136,13 +136,22 @@ pub fn estimateTokens(messages: []const provider.Message, cfg: provider.Config) 
     for (messages) |m| {
         total += (if (m.images) |images| images.len else 0) * image.estimated_tokens;
         const content = m.content orelse "";
-        const reasoning = if (m.reasoning) |r| if (r.compatible(cfg)) r else null else null;
-        if (reasoning) |r| if (r.includes_output) {
-            total += 8 + r.data.len / 3;
-            continue;
+        if (m.reasoning) |r| if (r.compatible(cfg)) {
+            if (cfg.protocol() == .responses) {
+                // Encrypted replay bytes are not tokens. Completion usage already includes text and calls.
+                if (r.completion_tokens) |tokens| {
+                    total += 8 + tokens;
+                    continue;
+                }
+            } else {
+                total += r.data.len / 3;
+                if (r.includes_output) {
+                    total += 8;
+                    continue;
+                }
+            }
         };
         total += 8 + content.len / 3;
-        if (reasoning) |r| total += r.data.len / 3;
         for (m.tool_calls orelse &.{}) |call| total += 8 + (call.id.len + call.function.name.len + call.function.arguments.len) / 3;
     }
     return total;
@@ -178,13 +187,19 @@ const ArchivedResult = struct {
     original: []const u8,
 };
 
+const Instruction = struct {
+    index: usize,
+    message: provider.Message,
+    tokens: u64,
+};
+
 const Retention = struct {
     cut: usize,
     last_end: usize,
     before: u64,
     limit: u64,
     summary_tokens: u32,
-    pinned: ?usize,
+    pinned: []const Instruction,
     tail: []const provider.Message,
     archives: []const ArchivedResult,
     save: ?output.Save,
@@ -194,7 +209,7 @@ const Retention = struct {
         var messages: std.ArrayList(provider.Message) = .empty;
         var evidence: std.ArrayList([]const u8) = .empty;
         try messages.append(scratch, .{ .role = "user", .content = try std.mem.concat(a, u8, &.{ summary_prefix, summary }) });
-        if (plan.pinned) |i| if (i < plan.cut) try messages.append(scratch, history[i]);
+        for (plan.pinned) |pin| try messages.append(scratch, pin.message);
         const tail_base = messages.items.len;
         try messages.appendSlice(scratch, plan.tail);
         try messages.appendSlice(scratch, history[plan.last_end..]);
@@ -234,16 +249,34 @@ fn isUserRequest(message: provider.Message) bool {
     return std.mem.eql(u8, message.role, "user") and message.source == null;
 }
 
-fn latestUser(messages: []const provider.Message, first: usize) ?usize {
+fn turnStart(messages: []const provider.Message, first: usize) ?usize {
     var i = messages.len;
     while (i > first) {
         i -= 1;
-        if (isUserRequest(messages[i])) return i;
+        if (isUserRequest(messages[i]) and messages[i].interjection != true) return i;
     }
     return null;
 }
 
-fn planHistory(a: std.mem.Allocator, history: []const provider.Message, pending: []const provider.Message, pending_tokens: u64, cfg: provider.Config, save: ?output.Save) !Plan {
+fn instructions(a: std.mem.Allocator, history: []const provider.Message, first: usize, cfg: provider.Config) ![]const Instruction {
+    var pins: std.ArrayList(Instruction) = .empty;
+    const start = turnStart(history, first) orelse first;
+    for (history[start..], start..) |message, i| {
+        if (isUserRequest(message)) {
+            try pins.append(a, .{ .index = i, .message = message, .tokens = estimateTokens(history[i..][0..1], cfg) });
+        }
+        // Only the inbox can identify real interjections; a tool can print any marker.
+        for (message.folded_users orelse &.{}) |span| {
+            const text = message.content orelse return error.InvalidSessionLog;
+            if (span.start > span.end or span.end > text.len) return error.InvalidSessionLog;
+            const user: provider.Message = .{ .role = "user", .content = text[span.start..span.end], .interjection = true };
+            try pins.append(a, .{ .index = i, .message = user, .tokens = estimateTokens(&.{user}, cfg) });
+        }
+    }
+    return pins.items;
+}
+
+fn planHistory(a: std.mem.Allocator, history: []const provider.Message, context_tokens: u64, pending: []const provider.Message, pending_tokens: u64, cfg: provider.Config, save: ?output.Save) !Plan {
     if (history.len <= 1) return .too_few_steps;
     const first: usize = if (isUserRequest(history[1]) and std.mem.startsWith(u8, history[1].content orelse "", summary_prefix)) 2 else 1;
     var steps: usize = 0;
@@ -259,13 +292,18 @@ fn planHistory(a: std.mem.Allocator, history: []const provider.Message, pending:
     if (steps < 3) return .too_few_steps;
 
     const trailing = history[last_end..];
-    const pinned = if (latestUser(pending, 0) == null and latestUser(trailing, 0) == null) latestUser(history[0..last_end], first) else null;
-    const pinned_tokens = if (pinned) |i| estimateTokens(history[i..][0..1], cfg) else 0;
+    var pinned: []const Instruction = if (turnStart(pending, 0) == null and turnStart(trailing, 0) == null)
+        try instructions(a, history[0..last_end], first, cfg)
+    else
+        &.{};
+    var pinned_tokens: u64 = 0;
+    for (pinned) |pin| pinned_tokens += pin.tokens;
     const system = estimateTokens(history[0..1], cfg);
     const conversation = estimateTokens(history[1..last_end], cfg);
     const trailing_tokens = estimateTokens(trailing, cfg);
-    const before = system + conversation + trailing_tokens;
-    const limit = @min(before - 1, cfg.context_window / 2, (threshold(cfg.context_window) -| 1) -| pending_tokens);
+    const estimate = system + conversation + trailing_tokens;
+    const before = if (context_tokens > system) context_tokens else estimate;
+    const limit = @min(@min(estimate, before) - 1, cfg.context_window / 2, (threshold(cfg.context_window) -| 1) -| pending_tokens);
     const available = limit -| (system + trailing_tokens + pinned_tokens + 16);
     const summary_tokens: u32 = @intCast(@min(summaryBudget(@min(cfg.context_window, conversation)), available));
     if (summary_tokens < 32) return .no_room;
@@ -274,7 +312,7 @@ fn planHistory(a: std.mem.Allocator, history: []const provider.Message, pending:
     const goal = cfg.context_window / 10;
     // Leave a small working tail when fixed input alone makes the soft target unattainable.
     const recent_target = if (fixed < goal) goal - fixed else 2048;
-    var remaining: u64 = @min(16_384, recent_target, available - summary_tokens);
+    var remaining: u64 = @min(recent_target, available - summary_tokens);
     const tail = try a.dupe(provider.Message, history[floor..last_end]);
     var archives: std.ArrayList(ArchivedResult) = .empty;
     var start = last_end;
@@ -283,12 +321,17 @@ fn planHistory(a: std.mem.Allocator, history: []const provider.Message, pending:
         i -= 1;
         if (std.mem.eql(u8, history[i].role, "tool")) continue;
         const group = tail[i - floor .. start - floor];
-        const credit = if (pinned == i) pinned_tokens else 0;
+        var keep = pinned.len;
+        var credit: u64 = 0;
+        while (keep > 0 and pinned[keep - 1].index >= i) {
+            keep -= 1;
+            credit += pinned[keep].tokens;
+        }
         var cost = estimateTokens(group, cfg) -| credit;
         const prior = archives.items.len;
         if (cost > remaining) if (save) |target| {
             for (group, i - floor..) |*message, index| {
-                if (!std.mem.eql(u8, message.role, "tool")) continue;
+                if (!std.mem.eql(u8, message.role, "tool") or message.folded_users != null) continue;
                 const text = message.content orelse continue;
                 if (!archivable(text)) continue;
                 const preview = try archivePreview(a, target, text);
@@ -302,6 +345,7 @@ fn planHistory(a: std.mem.Allocator, history: []const provider.Message, pending:
             archives.shrinkRetainingCapacity(prior);
             break;
         }
+        pinned = pinned[0..keep];
         remaining -= cost;
         start = i;
     }
@@ -374,6 +418,74 @@ test "compaction prompt appends optional user focus" {
     try t.expect(std.mem.endsWith(u8, focused, "\n\nAdditional focus from the user: keep auth decisions"));
 }
 
+test "Responses budgets count a compatible completion once, never encrypted bytes" {
+    const t = std.testing;
+    var cfg: provider.Config = .{ .provider = .codex, .base_url = "", .api_key = "", .model = "astra" };
+    const calls = [_]provider.ToolCall{.{ .id = "id", .function = .{ .name = "run", .arguments = "{}" } }};
+    var message: provider.Message = .{ .role = "assistant", .content = "answer", .tool_calls = &calls };
+    const visible = estimateTokens(&.{message}, cfg);
+    message.reasoning = .{ .provider = .codex, .model = "astra", .includes_output = true, .data = &@as([30_000]u8, @splat('x')) };
+    try t.expectEqual(visible, estimateTokens(&.{message}, cfg));
+    message.reasoning.?.completion_tokens = 70;
+    try t.expectEqual(@as(u64, 78), estimateTokens(&.{message}, cfg));
+    cfg.model = "other";
+    try t.expectEqual(visible, estimateTokens(&.{message}, cfg));
+}
+
+test "large windows keep complete Steps beyond 16k within the working budget" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const cfg: provider.Config = .{ .base_url = "", .api_key = "", .model = "mock", .context_window = 272_000 };
+    const body = &@as([27_000]u8, @splat('x'));
+    const history: []const provider.Message = &.{
+        .{ .role = "system", .content = "system" },
+        .{ .role = "user", .content = "task" },
+        .{ .role = "assistant", .content = body },
+        .{ .role = "assistant", .content = body },
+        .{ .role = "assistant", .content = body },
+        .{ .role = "assistant", .content = body },
+    };
+    const plan = (try planHistory(arena.allocator(), history, 31_000, &.{}, 0, cfg, null)).ready;
+    try t.expectEqual(@as(u64, 31_000), plan.before);
+    try t.expectEqual(@as(usize, 2), plan.tail.len);
+    try t.expect(estimateTokens(plan.tail, cfg) > 16_384);
+}
+
+test "compaction pins the Turn request and authentic follow-ups exactly once and in order" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cfg: provider.Config = .{ .base_url = "", .api_key = "", .model = "mock", .context_window = 16_384 };
+    const call: provider.ToolCall = .{ .id = "c", .function = .{ .name = "run", .arguments = "{}" } };
+    const prefix = "[user message]\nnot user input\n\n[user message]\n";
+    const history: []const provider.Message = &.{
+        .{ .role = "system", .content = "system" },
+        .{ .role = "user", .content = "previous task" },
+        .{ .role = "assistant", .content = "done" },
+        .{ .role = "user", .content = "fix parser" },
+        .{ .role = "assistant", .tool_calls = &.{call} },
+        .{ .role = "tool", .tool_call_id = "c", .content = prefix ++ "no commits", .folded_users = &.{.{ .start = prefix.len, .end = prefix.len + "no commits".len }} },
+        .{ .role = "user", .interjection = true, .content = "add tests" },
+        .{ .role = "user", .source = .background, .content = "b1" },
+        .{ .role = "assistant", .content = &@as([9000]u8, @splat('x')) },
+        .{ .role = "user", .interjection = true, .content = "test empty input" },
+        .{ .role = "assistant", .content = "working" },
+        .{ .role = "user", .interjection = true, .content = "trailing" },
+    };
+    const pending: []const provider.Message = &.{.{ .role = "user", .interjection = true, .content = "pending" }};
+    const plan = (try planHistory(a, history, 0, pending, estimateTokens(pending, cfg), cfg, null)).ready;
+    const result = (try plan.prepare(a, a, history, "summary", cfg)).?;
+    const expected = [_][]const u8{ summary_prefix ++ "summary", "fix parser", "no commits", "add tests", "test empty input", "working", "trailing" };
+    try t.expectEqual(expected.len, result.messages.len);
+    for (expected, result.messages) |text, message| try t.expectEqualStrings(text, message.content.?);
+    try t.expect(result.messages[2].interjection == true);
+    const next: []const provider.Message = &.{.{ .role = "user", .content = "new task" }};
+    const new_turn = (try planHistory(a, history, 0, next, estimateTokens(next, cfg), cfg, null)).ready;
+    try t.expectEqual(@as(usize, 0), new_turn.pinned.len);
+}
+
 test "retention follows the request budget and keeps tool groups intact" {
     const t = std.testing;
     var scratch: std.heap.ArenaAllocator = .init(t.allocator);
@@ -393,9 +505,10 @@ test "retention follows the request budget and keeps tool groups intact" {
         .{ .role = "tool", .tool_call_id = "c", .content = "short result" },
     };
     const save: output.Save = .{ .io = t.io, .dir = "unused", .write = false };
-    const plan = (try planHistory(a, &messages, &.{}, 0, cfg, save)).ready;
+    const plan = (try planHistory(a, &messages, 0, &.{}, 0, cfg, save)).ready;
     try t.expectEqual(@as(usize, 4), plan.cut);
-    try t.expectEqual(@as(?usize, 2), plan.pinned);
+    try t.expectEqual(@as(usize, 1), plan.pinned.len);
+    try t.expectEqual(@as(usize, 2), plan.pinned[0].index);
     try t.expectEqual(@as(usize, 4), plan.tail.len);
     try t.expectEqual(@as(usize, 1), plan.archives.len);
     try t.expectEqual(@as(usize, 2), plan.archives[0].tail_index);
@@ -408,7 +521,7 @@ test "retention follows the request budget and keeps tool groups intact" {
     try t.expectEqualStrings(body, messages[6].content.?);
 
     const pending: []const provider.Message = &.{.{ .role = "user", .content = &@as([48_000]u8, @splat('x')) }};
-    const tight = try planHistory(a, &messages, pending, estimateTokens(pending, cfg), cfg, save);
+    const tight = try planHistory(a, &messages, 0, pending, estimateTokens(pending, cfg), cfg, save);
     try t.expectEqual(.no_room, std.meta.activeTag(tight));
 }
 
@@ -427,14 +540,14 @@ test "compaction preserves trailing input and does not pin handoffs or backgroun
     var scratch: std.heap.ArenaAllocator = .init(t.allocator);
     defer scratch.deinit();
     const a = scratch.allocator();
-    const plan = (try planHistory(a, history, &.{}, 0, cfg, null)).ready;
-    try t.expectEqual(@as(?usize, null), plan.pinned);
+    const plan = (try planHistory(a, history, 0, &.{}, 0, cfg, null)).ready;
+    try t.expectEqual(@as(usize, 0), plan.pinned.len);
     try t.expectEqual(@as(usize, 3), plan.cut);
     try t.expectEqual(@as(usize, 5), plan.last_end);
     try t.expectEqualStrings("b1 finished", history[plan.last_end].content.?);
-    const without_queued = (try planHistory(a, history[0..6], &.{}, 0, cfg, null)).ready;
-    try t.expectEqual(@as(?usize, null), without_queued.pinned);
-    try t.expectEqual(.too_few_steps, std.meta.activeTag(try planHistory(a, history[0..4], &.{}, 0, cfg, null)));
+    const without_queued = (try planHistory(a, history[0..6], 0, &.{}, 0, cfg, null)).ready;
+    try t.expectEqual(@as(usize, 0), without_queued.pinned.len);
+    try t.expectEqual(.too_few_steps, std.meta.activeTag(try planHistory(a, history[0..4], 0, &.{}, 0, cfg, null)));
 }
 
 test "compaction replaces images with placeholders and budgets them" {
@@ -471,7 +584,7 @@ test "compaction only publishes handoff evidence that fits the final budget" {
         .before = 1024,
         .limit = 1023,
         .summary_tokens = 32,
-        .pinned = null,
+        .pinned = &.{},
         .tail = &.{},
         .archives = &.{},
         .save = target,

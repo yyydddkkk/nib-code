@@ -169,6 +169,9 @@ pub fn apply(history: *std.ArrayList(provider.Message), record: Record) void {
     for (history.items[record.from..]) |*message| {
         if (message.reasoning) |*reasoning| {
             if (reasoning.model == null and reasoning.tracksModel()) reasoning.model = record.model orelse "";
+            if (record.usage) |usage| {
+                if (usage.completion_tokens > 0 and reasoning.tracksModel()) reasoning.completion_tokens = usage.completion_tokens;
+            }
         }
         if (record.effort) |effort| {
             if (std.mem.eql(u8, message.role, "assistant")) message.step_effort = .{ .effort = effort };

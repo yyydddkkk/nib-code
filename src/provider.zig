@@ -243,6 +243,7 @@ pub const Reasoning = struct {
     provider: Id,
     data: []const u8,
     includes_output: bool = false,
+    completion_tokens: ?u64 = null,
     /// Null in legacy records; an empty model means the origin is unknown.
     model: ?[]const u8 = null,
 
@@ -261,6 +262,8 @@ pub const Reasoning = struct {
 pub const StepEffort = struct {
     effort: []const u8,
 };
+
+pub const FoldedUser = struct { start: usize, end: usize };
 
 pub const Message = struct {
     executed_source: ?[]const u8 = null,
@@ -282,6 +285,7 @@ pub const Message = struct {
     step_calls_omitted: ?u64 = null,
     source: ?enum { background, undo } = null,
     interjection: ?bool = null,
+    folded_users: ?[]const FoldedUser = null,
     background_id: ?[]const u8 = null,
     background_ok: ?bool = null,
     background_run: ?@import("session/events.zig").RunCompletion = null,

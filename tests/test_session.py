@@ -307,7 +307,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         replacement_index = next(i for i, r in enumerate(records) if r["from"] == 1
                                  and r["messages"][0]["content"].startswith("Earlier session summary:"))
         before_tokens, after_tokens = map(int, re.search(rb"~(\d+) \xe2\x86\x92 ~(\d+) tokens", result.stderr).groups())
-        assert before_tokens != records[replacement_index - 1]["context_tokens"]
+        assert before_tokens == records[replacement_index - 1]["context_tokens"]
         assert after_tokens == records[replacement_index]["context_tokens"] < before_tokens
 
         def events(result):
