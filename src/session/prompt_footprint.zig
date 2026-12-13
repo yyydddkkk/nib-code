@@ -18,8 +18,7 @@ pub fn dump(a: std.mem.Allocator, io: std.Io, out: *std.Io.Writer) !void {
     for (cases) |entry| {
         const id, const model = entry;
         const cfg: provider.Config = .{ .provider = id, .model = model, .base_url = "https://example.invalid", .api_key = "" };
-        const family = routing.Family.forModel(model);
-        const profile = routing.Profile.forFamily(family);
+        const family, const profile = routing.resolve(model);
         const host: Tools = .{ .io = io, .home = cwd, .cfg = cfg, .tuning = Tuning.forProfile(profile) };
         const base = try prompt.renderSystem(a, cwd, &host, profile, null);
         const system = try std.mem.concat(a, u8, &.{ base, @import("instructions.zig").precedence_notice });

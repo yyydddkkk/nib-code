@@ -11,7 +11,7 @@ fixed strategy cannot serve them all.
 
 ## Decision
 
-Split model-specific behavior out of the core into one profile per model family:
+Split model-specific behavior out of the core into profiles by model family:
 Codex/GPT, DeepSeek, Claude, and a default. The profile is chosen from the model name,
 not the provider, so a custom endpoint serving `deepseek-flash` gets the DeepSeek
 profile. Unmatched models use the default, which holds only rules that help every
@@ -29,7 +29,7 @@ A profile states only where it differs from the default, in three groups:
 
 Wire encoders under `provider/` stay per protocol and do not read profiles.
 
-Family routing now records the recognized family separately from the applied Profile. Gemini is recognized but uses `default`, as do unknown models. The existing `codex` Profile label denotes the GPT family, not the Codex Provider. No per-model routing is needed. See [Model Profiles](../model-profiles.md) for ownership, evolution, and how the selected strategy reaches the runtime and prompt renderer.
+Family routing now records the recognized family separately from the applied Profile. Gemini is recognized but uses `default`, as do unknown models. The existing `codex` Profile label denotes the GPT family, not the Codex Provider. The exact model name `gpt-6.3-astra` selects the `astra` Profile within GPT; other GPT models keep `codex`. See [Model Profiles](../model-profiles.md) for ownership, evolution, and how the selected strategy reaches the runtime and prompt renderer.
 
 ## Evidence rule
 

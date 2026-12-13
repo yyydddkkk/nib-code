@@ -17,6 +17,7 @@ pub const Resolved = struct {
     pub fn forProfile(profile: Profile) Resolved {
         return switch (profile) {
             .deepseek => .{ .delivery = .tool, .validation = .none },
+            .astra => .{ .validation = .none },
             .codex, .claude, .default => .{},
         };
     }

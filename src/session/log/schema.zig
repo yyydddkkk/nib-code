@@ -122,8 +122,8 @@ pub const ResumeAdaptation = struct {
             return if (std.mem.eql(u8, original_model, requested_model)) null else "unknown";
         };
         const model_profile = @import("../profile.zig");
-        const family = model_profile.Family.forModel(requested_model);
-        if (!std.mem.eql(u8, profile, @tagName(model_profile.Profile.forFamily(family)))) return profile;
+        const family, const expected = model_profile.resolve(requested_model);
+        if (!std.mem.eql(u8, profile, @tagName(expected))) return profile;
         if (adaptation.family) |recorded| {
             if (!std.mem.eql(u8, recorded, @tagName(family))) return profile;
         }

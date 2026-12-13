@@ -177,8 +177,7 @@ pub const Session = struct {
                 s.parent_session_id = options.parent_session_id orelse try a.dupe(u8, fork.session);
                 try s.tools.file_state.importVersions(io, gpa, fork.file_versions);
                 const messages = try session_history.inherit(s.history_arena.allocator(), fork);
-                const family = model_profile.Family.forModel(cfg.model);
-                const profile = model_profile.Profile.forFamily(family);
+                const family, const profile = model_profile.resolve(cfg.model);
                 try s.resolveTuning(profile);
                 try s.log.commit(io, gpa, &s.history, &s.context_tokens, .{
                     .mcp_servers = s.cfg.mcp_servers,
@@ -235,8 +234,7 @@ pub const Session = struct {
     pub fn initializeHistory(s: *Session, cwd: []const u8) !void {
         std.debug.assert(s.log.steps == 0);
         const a = s.arena.allocator();
-        const family = model_profile.Family.forModel(s.cfg.model);
-        const profile = model_profile.Profile.forFamily(family);
+        const family, const profile = model_profile.resolve(s.cfg.model);
         try s.resolveTuning(profile);
         const template = try prompt.renderSystem(a, cwd, &s.tools, profile, s.options.environ);
         const base = try prompt.stepLimitPrompt(a, template, s.cfg.limits.max_steps);

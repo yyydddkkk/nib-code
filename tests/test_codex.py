@@ -209,8 +209,14 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         before = len(requests())
         for model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol"):
             ask("plain text", overrides={"NIB_MODEL": model, "NIB_THINKING": "off"})
-            assert requests()[-1]["body"]["model"] == model
-            assert requests()[-1]["body"]["reasoning"]["effort"] == "low"
+            body = requests()[-1]["body"]
+            assert body["model"] == model
+            assert body["reasoning"]["effort"] == "low"
+            first = body["input"][0]
+            system = first["content"] if first["role"] == "developer" else body["instructions"]
+            assert "A Run can continue" in system and "\n- Unless the user requests delegation" in system
+            for guidance in ("JSON-escaped", "not shell rg", "Before full builds/tests", "Fix it and continue the task"):
+                assert (guidance in system) == (model != "gpt-6.3-astra"), (model, guidance)
         large = ask("large reasoning")
         large_id = large[0]["start"]["session_id"]
         large_history, _ = replay(tmp / f"nib/sessions/{large_id}.jsonl")

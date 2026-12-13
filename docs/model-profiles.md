@@ -28,7 +28,8 @@ flowchart TD
 
 | Family | Profile log label | Default variation |
 | --- | --- | --- |
-| GPT | `codex` (existing label) | Shared defaults |
+| GPT, `gpt-6.3-astra` | `astra` | `validation=none`; omit `json-escape`, `no-shell-search`, and `script-recovery` |
+| Other GPT | `codex` | Shared defaults |
 | Claude | `claude` | Shared defaults |
 | DeepSeek | `deepseek` | `delivery=tool`, `validation=none` |
 | Gemini | `default` | Shared defaults |
