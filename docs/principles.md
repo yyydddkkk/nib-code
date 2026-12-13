@@ -64,6 +64,8 @@ Trust progress without ignoring present limitations. We believe people and AI ca
 
 nib is for engineers who work in a terminal, read diffs, and care about speed and control. Its focus is reading, changing, and verifying code. Ask of every new feature whether it makes that work faster, better, or more reliable.
 
-nib is not an IDE suite, a general assistant, or an unattended autonomous agent. Browser or desktop automation, document and slide generation, plugin marketplaces, theme systems, automatic/background updating, telemetry, and unattended autonomous orchestration are not planned. Windows support remains a [preview](windows-cli-preview.md).
+People set engineering goals and grant authority. An explicitly delegated [worktree Goal](worktree-goals.md) can continue within that scope and budget while the user does other work. nib does not assign itself goals or run as an always-on autonomous service.
+
+nib is not an IDE suite or a general assistant. Browser or desktop automation, document and slide generation, plugin marketplaces, theme systems, automatic/background updating and telemetry are not planned. Windows support remains a [preview](windows-cli-preview.md).
 
 These principles guide the design of nib. They are not another set of instructions to inject into the model's context.

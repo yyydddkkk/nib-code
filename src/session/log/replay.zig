@@ -18,6 +18,7 @@ pub const Restored = struct {
     needs_repair: bool,
     steps: usize,
     parent_session_id: ?[]const u8,
+    worktree: ?schema.Worktree,
     cache_key: ?[]const u8,
     forked_from: ?ForkedFrom,
     provider: provider.Id,
@@ -128,6 +129,7 @@ fn replayWithHistory(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *st
 fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.heap.ArenaAllocator, lines: *@import("lines.zig").Lines, history: *std.ArrayList(provider.Message), tokens: *u64) !Restored {
     var resume_adaptation: ResumeAdaptation = .{};
     var parent_session_id: ?[]const u8 = null;
+    var worktree: ?schema.Worktree = null;
     var mcp_servers: []const @import("../../mcp/config.zig").Server = &.{};
     var skills: @import("../skills.zig").Summary = .{};
     var plugin_skills: []const @import("../skills.zig").Skill = &.{};
@@ -164,6 +166,7 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
         if (r.hook != null or r.source != null) continue;
         if (history.items.len == 0 or (steps == 0 and r.from == 0 and r.provider != null)) {
             parent_session_id = try copy(a, r.parent_session_id);
+            worktree = try copy(a, r.worktree);
             skills = if (r.skills) |value| try copy(a, value) else .{};
             mcp_servers = if (r.mcp_servers) |value| try copy(a, value) else &.{};
             plugin_skills = if (r.plugin_skills) |value| try copy(a, value) else &.{};
@@ -287,6 +290,7 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
         .steps = steps,
         .needs_repair = torn or lines.unterminated,
         .parent_session_id = parent_session_id,
+        .worktree = worktree,
         .cache_key = cache_key,
         .forked_from = forked_from,
         .provider = id,

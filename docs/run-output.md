@@ -108,6 +108,12 @@ A JSON `run` call can provide `cwd` alongside `code`. A raw JavaScript `run` cal
 
 `tools.bash({ command, cwd })` can override the directory for one command. A relative override is resolved from the Run directory, or from the Session directory if the Run did not specify one. Background Bash retains the resolved directory. Bash start records log it, and it is also used to match [superseded commands](tool-delegation.md#identical-commands-supersede-stale-execution).
 
+## Heavy commands
+
+`tools.bash({command: "zig build test", heavy: true})` requests one of `[limits].heavy_jobs` local slots. Mark expensive builds and test suites explicitly. This is cooperative admission, not a CPU or memory cap. It applies to foreground and background commands, not detached services. Waiting is cancelable, counts toward elapsed time but not the command timeout, and is logged as `queue_ms` on the bash finish record. The slot stays held through process-group cleanup. Ordinary commands bypass this queue.
+
+Instances coordinate by advisory locks under the user home (`~/.nib/locks/heavy`, independent of `NIB_HOME`). The first participant after idle sets the active capacity. A conflicting limit fails rather than silently expanding the pool. Interactive work has priority over queued Goal work; running jobs are not preempted.
+
 ## Bash execution deadlines
 
 Ordinary foreground/explicit-background bash without timeout_ms defaults to 1800000 ms (30 minutes). Automatic Run backgrounding changes delivery only, never deadlines. Cold-cache concurrent smoke tests hit the old 120-second limit on first zig build test; reruns still took 130 seconds. Increase 15-fold to agent’s 30-minute budget for cold builds/contention while bounding ordinary commands. This is budget policy, not guaranteed completion; known longer work needs explicit timeout_ms.

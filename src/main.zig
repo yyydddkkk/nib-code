@@ -200,6 +200,8 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
     try client.initDefaultProxies(init.arena.allocator(), init.environ_map);
 
     var cfg: provider.Config = undefined;
+    var goal_dir: ?[]const u8 = null;
+    var goal_check: ?[]const u8 = null;
     if (agent_input) {
         var input = std.Io.File.stdin().reader(init.io, &.{});
         const data = try input.interface.allocRemaining(init.arena.allocator(), .unlimited);
@@ -212,6 +214,10 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         try credentials.apply(a, &cfg);
         prompt = envelope.prompt;
         options.fork = envelope.fork;
+        options.worktree = envelope.worktree;
+        goal_dir = envelope.goal_dir;
+        goal_check = envelope.goal_check;
+        @import("tools/goal/budget.zig").active = envelope.budget;
         options.undo_dir = envelope.undo_dir;
     } else {
         var config_detail: ?[]u8 = null;
@@ -234,8 +240,12 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
     if (!agent_input) options.resume_config_allocator = init.arena.allocator();
     if (ask and !resuming) try requireCredential(init, cfg, detail, false);
     options.undo_enabled = !ask;
+    var goals: @import("tools/goal.zig").Manager = .{};
+    if (!windows and !ask and options.depth == 0) options.goals = &goals;
     var session = try Session.init(gpa, init.io, &client, cfg, options);
     defer session.deinit();
+    session.tools.goal_task = goal_dir != null or goal_check != null;
+    if (session.tools.goal_task) session.tools.goal_cancel = &ask_cancel;
     if (resuming) {
         if (effort) |value| try session.cfg.setEffort(value);
         session.tools.cfg = session.cfg;
@@ -285,6 +295,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         defer if (windows) {
             _ = SetConsoleCtrlHandler(onConsoleControl, .FALSE);
         };
+        if (goal_dir) |dir| return @import("session/goal.zig").run(&session, dir, &ask_cancel);
         if (json) try JsonEvent.write(.{ .start = .{ .session_id = session.id } }, stdout);
         var p: Print = .{ .w = stdout, .json = json };
         var hook_status: []const u8 = "failed";
@@ -321,8 +332,10 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
             return stdout.flush();
         }
         if (json) {
+            const text = session.history.items[session.history.items.len - 1].content orelse "";
+            const answer = if (goal_check) |command| try @import("session/goal.zig").verify(&session, init.arena.allocator(), command, text) else text;
             try JsonEvent.write(.{ .end = .{
-                .text = session.history.items[session.history.items.len - 1].content orelse "",
+                .text = answer,
                 .usage = session.usage,
                 .steps = session.steps,
                 .timing = session.summary.?.timing,

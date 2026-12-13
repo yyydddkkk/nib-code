@@ -119,19 +119,19 @@ const all = [_]Tool{
         .name = "bash",
         .run = bash.bash,
         .doc =
-        \\  // cwd defaults to the Run directory (otherwise the Session directory). Sandbox roots unchanged.
+        \\  // cwd defaults to Run or Session cwd; sandbox roots unchanged.
         \\  // Merged stderr. Timeout returns {timed_out:true, elapsed_ms, exit_code:null, output}. Groups cleaned up (nohup/& too).
         \\  // >16 MiB:redirect. >256 words except heredocs:script.
-        \\  // Detached requires background, spans Turns; stop/timeout/cancel/exit clean up.
+        \\  // heavy queues builds/tests per user. Detached: background only, not heavy; spans Turns until stop/timeout/cancel/exit.
         \\  // After edits, matching command/cwd supersedes older Runs' bash (not detached, not failure).
-        \\  async bash({ command, cwd, timeout_ms, background = false, detached = false }) {}, // → {exit_code,output}, {superseded_by} or {id}; timeout_ms:1800000 (30 min), detached:0
+        \\  async bash({ command, cwd, timeout_ms, background = false, detached = false, heavy = false }) {}, // → {exit_code,output}, {superseded_by} or {id}; timeout_ms:1800000 (30 min), detached:0
         ,
     },
     .{
         .name = "stop",
         .run = @import("tools/stop.zig").stop,
         .doc =
-        \\  // Requires a concrete reason; elapsed time/no output alone is not a failure. Canceling a long test discards progress and its completed validation result; restarting repeats work. Cancel and join one background bash/agent/Run by id, cleaning up its process group. Completed tasks return stopped:false; unknown ids reject. Completion is still delivered once.
+        \\  // Cancel and join one background bash/agent/Run and its group. Give a concrete reason: slowness/silence alone isn't failure. Stopping a test loses progress and validation. Finished: stopped:false; unknown ids reject. Completion delivered once.
         \\  async stop({ id, reason }) {}, // → { id, stopped, reason, notice? }
         ,
     },
@@ -139,9 +139,9 @@ const all = [_]Tool{
         .name = "wait",
         .run = @import("tools/wait.zig").wait,
         .doc =
-        \\  // Block until background Run/bash/agent tasks finish (default: pending non-detached tasks except the calling Run) and return their results; a result returned here is not delivered again. May follow other work in the same Run. Never auto-backgrounded; cancellable.
-        \\  async wait(ids) {}, // ids: optional array of task ids → { ok, results: [{ id, kind, ok, output, bash? }], not_pending?: [id] }
-        \\  // Bash exit/timeout metadata: bash = { exit_code: number|null, timed_out: boolean, elapsed_ms?, output_path? }.
+        \\  // Wait for background results once (default: all pending except detached and self). Cancellable; never auto-backgrounded.
+        \\  async wait(ids) {}, // ids?: [id] → { ok, results: [{ id, kind, ok, output, bash? }], not_pending?: [id] }
+        \\  // bash = { exit_code: number|null, timed_out: boolean, elapsed_ms?, output_path? }.
         ,
     },
     .{
@@ -159,10 +159,22 @@ const all = [_]Tool{
         .root_only = true,
         .run = subagent.agent,
         .doc =
-        \\  // No nesting; shared cwd, partial files possible.
-        \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. fork+resume rejects.
-        \\  // background returns {id}. Failure:ok:false; args/cancel reject.
-        \\  async agent({ prompt, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, error? } or { id }
+        \\  // No nesting; default shared cwd, partial writes possible.
+        \\  // worktree:{use:path} or {create:path,branch,base} (new branch); same repo, Session-relative, no parent undo.
+        \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. Choose one of fork/resume/worktree.
+        \\  // Failure:ok:false; args/cancel reject.
+        \\  async agent({ prompt, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or background { id }
+        ,
+    },
+    .{
+        .name = "goal",
+        .root_only = true,
+        .run = @import("tools/goal.zig").goal,
+        .doc =
+        \\  // Explicit delegated coding goal only. Returns {id} without occupying this Turn; works while nib stays open. No polling.
+        \\  // Each task: {id,prompt,worktree,check,after?:[taskId],integrate?:true}; check is a heavy shell validation. base:"@task:id" consumes a clean predecessor commit. integrate verifies all input commits in a new checkout.
+        \\  // Query {status:id}, cancel {stop:id,reason}, or unblock {resume:id,task,prompt}. No implicit commit, merge or publication.
+        \\  async goal({ id, objective, acceptance, tasks, max_requests = 200, max_attempts = 3, timeout_ms = 3600000 }) {},
         ,
     },
 };
@@ -179,11 +191,12 @@ fn enabled(tool: Tool, depth: u32) bool {
     return !tool.root_only or depth == 0;
 }
 
-fn makeApi(comptime depth: u32, comptime mcp_enabled: bool, comptime wait_enabled: bool) Api {
+fn makeApi(comptime depth: u32, comptime mcp_enabled: bool, comptime wait_enabled: bool, comptime goals: bool) Api {
     var n: []const []const u8 = &.{};
     var d: []const u8 = "const tools = {\n";
     for (all) |tool| {
         if (!enabled(tool, depth)) continue;
+        if (!goals and std.mem.eql(u8, tool.name, "goal")) continue;
         if (!wait_enabled and std.mem.eql(u8, tool.name, "wait")) continue;
         if (!mcp_enabled and (std.mem.eql(u8, tool.name, "mcp") or std.mem.eql(u8, tool.name, "mcp_schema"))) continue;
         n = n ++ .{tool.name};
@@ -200,7 +213,7 @@ fn makeApi(comptime depth: u32, comptime mcp_enabled: bool, comptime wait_enable
 const apis = blk: {
     var table: [2][2]Api = undefined;
     for (0..2) |child| for (0..2) |mcp| {
-        table[child][mcp] = makeApi(child, mcp == 1, child == 0);
+        table[child][mcp] = makeApi(child, mcp == 1, child == 0, false);
     };
     break :blk table;
 };
@@ -288,6 +301,9 @@ pub const Tools = struct {
     tuning: Tuning = .{},
     session_id: ?[]const u8 = null,
     forked: bool = false,
+    goal_task: bool = false,
+    goals: ?*@import("tools/goal.zig").Manager = null,
+    goal_cancel: ?*std.atomic.Value(bool) = null,
     fork_snapshot: ?@import("tools/agent/input.zig").Fork = null,
     agents_mutex: std.Io.Mutex = .init,
     agents_changed: std.Io.Condition = .init,
@@ -330,7 +346,7 @@ pub const Tools = struct {
     }
 
     pub fn cancelFlag(t: *Tools) *std.atomic.Value(bool) {
-        return if (t.scope()) |value| &value.cancel else &t.cancel;
+        return if (t.scope()) |value| &value.cancel else t.goal_cancel orelse &t.cancel;
     }
 
     pub fn runId(t: *Tools) usize {
@@ -380,6 +396,7 @@ pub const Tools = struct {
     }
 
     fn apiFor(t: *const Tools, mcp_enabled: bool) Api {
+        if (t.goals != null and t.depth == 0) return if (mcp_enabled) comptime makeApi(0, true, true, true) else comptime makeApi(0, false, true, true);
         return apis[@intFromBool(!t.waitEnabled())][@intFromBool(mcp_enabled)];
     }
 
@@ -404,7 +421,7 @@ pub const Tools = struct {
     }
 
     pub fn commonDocumentation(a: std.mem.Allocator) ![]u8 {
-        return renderDocumentation(a, comptime makeApi(0, false, false).docs, false, .{}, "");
+        return renderDocumentation(a, comptime makeApi(0, false, false, false).docs, false, .{}, "");
     }
 
     fn modelOptions(a: std.mem.Allocator, cfg: provider.Config) ![]u8 {

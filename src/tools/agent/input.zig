@@ -19,6 +19,10 @@ pub const Fork = struct {
 pub const Input = struct {
     prompt: []const u8,
     config: provider.Config,
+    goal_dir: ?[]const u8 = null,
+    goal_check: ?[]const u8 = null,
+    budget: ?@import("../goal/budget.zig").Budget = null,
+    worktree: ?@import("worktree.zig").Binding = null,
     fork: ?Fork = null,
     undo_dir: ?[]const u8 = null,
 };

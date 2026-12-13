@@ -543,11 +543,22 @@ pub fn execute(app: *App, c: Command, arg: []const u8, _: []const u8) !void {
             var arena: std.heap.ArenaAllocator = .init(gpa);
             defer arena.deinit();
             const list = try session.tools.background.snapshot(arena.allocator(), app.io);
+            if (session.tools.goals) |manager| {
+                const goals = try manager.summary(app.io, arena.allocator(), session.options.home, session.id);
+                if (goals.len > 0) {
+                    try app.commandResult(.info, goals);
+                    if (list.len == 0) return;
+                }
+            }
             const text = try @import("tasks.zig").format(arena.allocator(), list, @import("../sandbox/timing.zig").Execution.now(app.io));
             try app.commandResult(.info, text);
         },
         .stop => {
             if (arg.len == 0 or std.mem.indexOfAny(u8, arg, " \t\n") != null) return app.commandResult(.err, "usage: /stop <id>");
+            if (std.mem.startsWith(u8, arg, "goal:")) {
+                const stopped = if (session.tools.goals) |manager| manager.stop(app.io, session.id, arg[5..]) else false;
+                return app.report(.info, "{s}: {s}", .{ arg, if (stopped) "stop requested" else "not running" });
+            }
             if (app.turn != null) {
                 try session.tools.background.requestStop(gpa, app.io, arg);
                 try app.report(.info, "{s}: user stop requested", .{arg});

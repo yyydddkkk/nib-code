@@ -31,7 +31,10 @@ pub const Diagnostic = struct {
     model_attempts: ?[]const @import("../../provider/timing.zig").Attempt = null,
 };
 
+pub const Worktree = @import("../../tools/agent/worktree.zig").Binding;
+
 pub const AgentSession = struct {
+    worktree: ?Worktree = null,
     id: []const u8,
     session: []const u8,
     fork: bool = false,
@@ -55,6 +58,7 @@ pub const Record = struct {
     source: ?Source = null,
     diagnostic: ?Diagnostic = null,
     agent_session: ?AgentSession = null,
+    worktree: ?Worktree = null,
     background: ?Background = null,
     bash: ?@import("../../tools/bash/registry.zig").Event = null,
     usage: ?provider.Usage = null,

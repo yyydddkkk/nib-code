@@ -107,6 +107,47 @@ class SandboxTests(unittest.TestCase):
         self.run_js(code, **env)
         return json.loads((self.project / "result.json").read_text())
 
+    def test_heavy_slots_cross_repositories_and_nib_homes(self):
+        from test_llm import wait_for
+        other = self.base / "other"
+        other.mkdir()
+        for root in (other, self.project):
+            (root / ".git").mkdir()
+        for home in (self.home, other):
+            (home / "config.toml").write_text("[limits]\nheavy_jobs=1\n")
+        def start(cwd, home, script):
+            child = subprocess.Popen([str(BIN), "ask", "--json", script], cwd=cwd,
+                                     env={**self.env, "NIB_HOME": str(home)},
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(child.communicate)
+            self.addCleanup(child.kill)
+            return child
+
+        first = start(other, other, "await " + bash("touch ready; while ! test -e release; do sleep .05; done; exit 1",
+                                                     heavy=True, timeout_ms=15000))
+        wait_for(lambda: (other / "ready").exists())
+        try:
+            code = """
+const task = await tools.bash({command:'touch canceled', heavy:true, background:true});
+await tools.stop({id:task.id,reason:'canceled queued work'});
+await Promise.all([...Array.from({length: 9}, () =>
+  tools.bash({command:'echo ok >> ran', heavy:true, timeout_ms:1000})),
+  tools.bash({command:'touch light'})])
+"""
+            second = start(self.project, self.home, code)
+            wait_for(lambda: (self.project / "light").exists())
+            self.assertFalse((self.project / "ran").exists())
+        finally:
+            (other / "release").touch()
+        for child in (first, second):
+            out, err = child.communicate(timeout=15)
+            self.assertEqual(child.returncode, 0, out + err)
+        self.assertFalse((self.project / "canceled").exists())
+        self.assertEqual((self.project / "ran").read_text().splitlines(), ["ok"] * 9)
+        log = next((self.home / "sessions").glob("?" * 32 + ".jsonl"))
+        events = [json.loads(line).get("bash", {}) for line in log.read_text().splitlines()]
+        self.assertTrue(any(e.get("queue_ms", 0) > 0 and e.get("exit_code") == 0 for e in events))
+
     def test_project_writes_work_and_outside_writes_are_denied(self):
         result = self.recorded("echo hi > inside.txt && mkdir -p a b && mv inside.txt a/x && mv a/x b/x && cat b/x")
         self.assertEqual(result, {"exit_code": 0, "output": "hi\n"})

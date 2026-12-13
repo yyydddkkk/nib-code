@@ -569,10 +569,11 @@ fn messageResult(gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, id: []const
         try maskField(a, parsed, "output");
         return std.json.Stringify.valueAlloc(gpa, parsed, .{});
     }
-    const Parsed = struct { ok: bool, id: ?[]const u8 = null, text: []const u8, changes: std.json.Value, @"error": ?[]const u8 = null };
+    const Parsed = struct { ok: bool, id: ?[]const u8 = null, worktree: ?[]const u8 = null, text: []const u8, changes: std.json.Value, @"error": ?[]const u8 = null };
     var parsed = try std.json.parseFromSliceLeaky(Parsed, a, result.ok, .{ .ignore_unknown_fields = true });
     parsed.text = try maskText(a, parsed.text);
     if (parsed.@"error") |text| parsed.@"error" = try maskText(a, text);
+    if (parsed.worktree) |path| parsed.worktree = try maskText(a, path);
     if (parsed.changes == .array) for (parsed.changes.array.items) |change| try maskField(a, change, "path");
     return std.json.Stringify.valueAlloc(gpa, parsed, .{ .emit_null_optional_fields = false });
 }
