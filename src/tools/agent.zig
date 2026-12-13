@@ -8,18 +8,26 @@ const JsonEvent = @import("../session/events.zig").JsonEvent;
 const process = @import("process.zig");
 const Progress = @import("../session/events.zig").Progress;
 
-const Args = struct { prompt: []const u8, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
+const checkout = @import("agent/worktree.zig");
+const Args = struct { prompt: []const u8, goal_check: ?[]const u8 = null, worktree: ?checkout.Request = null, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
 
 pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
     if (@import("builtin").os.tag == .windows) return @import("../tools.zig").fail(gpa, "tools.agent is unavailable in the Windows CLI preview", .{});
     const a = std.json.parseFromSlice(Args, gpa, args, .{ .ignore_unknown_fields = true }) catch
-        return fail(gpa, "expected {{ prompt: string, resume?: string, fork?: boolean, timeout_ms?: number, model?: string, effort?: string, background?: boolean }}", .{});
+        return fail(gpa, "expected {{ prompt: string, worktree?: object, resume?: string, fork?: boolean, timeout_ms?: number, model?: string, effort?: string, background?: boolean }}", .{});
     defer a.deinit();
     const raw = try std.json.parseFromSlice(std.json.Value, gpa, args, .{});
     defer raw.deinit();
     if (t.depth != 0 or t.forked) return fail(gpa, "{s}", .{if (t.forked) "agent is unavailable inside a forked sub-agent" else "agent is unavailable inside a sub-agent"});
     if (raw.value.object.contains("fork") and raw.value.object.contains("resume"))
         return fail(gpa, "fork and resume cannot be passed together", .{});
+    if (raw.value.object.get("worktree")) |value| {
+        if (value != .object or a.value.worktree == null or !a.value.worktree.?.valid() or
+            value.object.count() != @as(usize, if (a.value.worktree.?.use != null) 1 else 3))
+            return fail(gpa, "worktree expects {{use: path}} or {{create: path, branch, base}}", .{});
+        if (raw.value.object.contains("fork") or raw.value.object.contains("resume"))
+            return fail(gpa, "worktree cannot be combined with fork or resume", .{});
+    }
     if (a.value.fork and t.forkSnapshot() == null) return fail(gpa, "fork requires a current conversation history", .{});
     if (raw.value.object.get("resume")) |value| {
         if (value != .string) return fail(gpa, "resume must be a string", .{});
@@ -39,8 +47,16 @@ pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
         };
         break :block reserved;
     } else block: {
+        var scratch = std.heap.ArenaAllocator.init(gpa);
+        defer scratch.deinit();
+        const binding = if (a.value.worktree) |target| checkout.resolve(t, scratch.allocator(), t.cancelFlag(), target) catch |err| {
+            if (target.create) |path| return fail(gpa, "worktree {f}: {s}; check Git state before retrying", .{ std.json.fmt(path, .{}), @errorName(err) });
+            return err;
+        } else null;
         const allocated = try t.progress.addAgent(gpa, t.io, a.value.prompt, t.runId(), a.value.background, a.value.fork);
         try t.agent_sessions.add(gpa, t.io, allocated, null, true);
+        errdefer t.agent_sessions.release(t.io, allocated);
+        if (binding) |tree| try t.agent_sessions.setWorktree(gpa, t.io, allocated, tree);
         t.agent_sessions.setFork(t.io, allocated, a.value.fork);
         break :block allocated;
     };
@@ -68,6 +84,7 @@ pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
 pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *const std.atomic.Value(bool), id: []const u8, run_id: usize, background: bool, fork_input: ?[]const u8) !sandbox.ToolResult {
     defer if (!background) t.agent_sessions.release(t.io, id);
     const session = t.agent_sessions.session(t.io, id);
+    const binding = t.agent_sessions.worktree(t.io, id);
     const a = try std.json.parseFromSlice(Args, gpa, args, .{ .ignore_unknown_fields = true });
     defer a.deinit();
     var cfg = t.cfg orelse return error.AgentConfigUnavailable;
@@ -77,7 +94,7 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
         .t = t,
         .arena = .init(gpa),
         .value = .{ .id = id, .run = run_id, .invocation = t.progress.currentInvocation(t.io, id), .background = background, .fork = t.agent_sessions.isFork(t.io, id), .prompt = a.value.prompt },
-        .output = .{ .id = id, .requested_session = session },
+        .output = .{ .id = id, .requested_session = session, .worktree = if (binding) |tree| tree.root else null },
     };
     defer tracker.arena.deinit();
     defer t.addUsage(tracker.output.usage);
@@ -109,6 +126,22 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     }
     var env = try (t.environ orelse return error.AgentEnvironmentUnavailable).clone(gpa);
     defer env.deinit();
+    if (binding) |tree| {
+        checkout.clearGitOverrides(&env);
+        try env.put("PWD", tree.root);
+        if (session != null) {
+            var scratch = std.heap.ArenaAllocator.init(gpa);
+            defer scratch.deinit();
+            const current = checkout.resolve(t, scratch.allocator(), cancel, .{ .use = tree.root }) catch |err| {
+                if (err == error.Canceled) {
+                    state = .canceled;
+                    return error.Canceled;
+                }
+                return tracker.output.result(gpa, 0, @errorName(err), null);
+            };
+            if (!tree.eql(current)) return tracker.output.result(gpa, 0, "WorktreeChanged", null);
+        }
+    }
     const depth = try std.fmt.allocPrint(gpa, "{d}", .{t.depth + 1});
     defer gpa.free(depth);
     try env.put("NIB_AGENT_DEPTH", depth);
@@ -116,24 +149,15 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     const executable = try process.selfExecutable(t.io, gpa);
     defer gpa.free(executable);
     if (cfg.api_key_env != null or cfg.key_source == .store) cfg.api_key = "";
-    const input = fork_input orelse try std.json.Stringify.valueAlloc(gpa, @import("agent/input.zig").Input{ .prompt = a.value.prompt, .config = cfg, .undo_dir = t.undo_dir }, .{});
+    const input = fork_input orelse try std.json.Stringify.valueAlloc(gpa, @import("agent/input.zig").Input{ .prompt = a.value.prompt, .config = cfg, .worktree = binding, .budget = @import("goal/budget.zig").active, .goal_check = if (t.goal_task) a.value.goal_check else null, .undo_dir = if (binding != null) null else t.undo_dir }, .{});
     defer if (fork_input == null) gpa.free(input);
     if (background) t.background.beginTask(t.io, id, a.value.timeout_ms);
     const started = std.Io.Clock.awake.now(t.io);
     var mcp_env: std.ArrayList([]const u8) = .empty;
     defer mcp_env.deinit(gpa);
-    for (cfg.mcp_servers) |server| {
-        if (!server.enabled) continue;
-        try mcp_env.appendSlice(gpa, server.env);
-        for (server.env_bindings) |binding| {
-            const names = try @import("../mcp/templates.zig").references(gpa, binding.value);
-            defer gpa.free(names);
-            try mcp_env.appendSlice(gpa, names);
-        }
-        if (server.header_env) |name| try mcp_env.append(gpa, name);
-    }
+    try inheritMcp(gpa, cfg, &mcp_env);
     const result = process.run(gpa, t.io, .{
-        .spawn = .{ .argv = if (session) |child| &.{ executable, "ask", "--json", "--agent-input", "--resume", child, "-" } else &.{ executable, "ask", "--json", "--agent-input", "-" }, .environ_map = &env, .stdout = .pipe, .stderr = .ignore },
+        .spawn = .{ .cwd = if (binding) |tree| .{ .path = tree.root } else .inherit, .argv = if (session) |child| &.{ executable, "ask", "--json", "--agent-input", "--resume", child, "-" } else &.{ executable, "ask", "--json", "--agent-input", "-" }, .environ_map = &env, .stdout = .pipe, .stderr = .ignore },
         .input = input,
         .inherit_api_key = cfg.api_key_env,
         .inherit_env = mcp_env.items,
@@ -171,6 +195,19 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     return output.result(gpa, elapsed_ms, reason, if (state == .timed_out) a.value.timeout_ms else null);
 }
 
+pub fn inheritMcp(gpa: std.mem.Allocator, cfg: provider.Config, mcp_env: *std.ArrayList([]const u8)) !void {
+    for (cfg.mcp_servers) |server| {
+        if (!server.enabled) continue;
+        try mcp_env.appendSlice(gpa, server.env);
+        for (server.env_bindings) |env_binding| {
+            const names = try @import("../mcp/templates.zig").references(gpa, env_binding.value);
+            defer gpa.free(names);
+            try mcp_env.appendSlice(gpa, names);
+        }
+        if (server.header_env) |name| try mcp_env.append(gpa, name);
+    }
+}
+
 const Change = struct { path: []const u8, added: usize, removed: usize, created: bool = false };
 
 const Output = struct {
@@ -179,6 +216,7 @@ const Output = struct {
     changes: std.ArrayList(Change) = .empty,
     child_id: ?[]const u8 = null,
     requested_session: ?[]const u8 = null,
+    worktree: ?[]const u8 = null,
     id: []const u8 = "",
     steps: ?u32 = null,
     ended: bool = false,
@@ -251,9 +289,9 @@ const Output = struct {
             else
                 try std.fmt.allocPrint(gpa, "subagent: {s} after {d} ms; task id: {s}. Files it changed may be incomplete; inspect them before continuing.", .{ message, elapsed_ms, out.id });
             defer gpa.free(detail);
-            return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .ok = false, .id = out.id, .@"error" = detail, .text = out.text.items, .usage = out.usage, .changes = out.changes.items }, .{}) };
+            return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .ok = false, .id = out.id, .@"error" = detail, .text = out.text.items, .usage = out.usage, .changes = out.changes.items, .worktree = out.worktree }, .{ .emit_null_optional_fields = false }) };
         }
-        return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .ok = true, .id = out.id, .text = out.text.items, .usage = out.usage, .changes = out.changes.items }, .{}) };
+        return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .ok = true, .id = out.id, .text = out.text.items, .usage = out.usage, .changes = out.changes.items, .worktree = out.worktree }, .{ .emit_null_optional_fields = false }) };
     }
 };
 
@@ -297,7 +335,7 @@ const Tracker = struct {
             return;
         }
         const log = t.background.log orelse return error.AgentLogUnavailable;
-        try log.agentSession(t.io, gpa, .{ .id = tr.value.id, .session = session, .fork = tr.value.fork });
+        try log.agentSession(t.io, gpa, .{ .id = tr.value.id, .session = session, .fork = tr.value.fork, .worktree = t.agent_sessions.worktree(t.io, tr.value.id) });
         try t.agent_sessions.bind(gpa, t.io, tr.value.id, session);
     }
 

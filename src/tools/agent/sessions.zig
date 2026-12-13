@@ -1,10 +1,13 @@
 const std = @import("std");
+const Binding = @import("worktree.zig").Binding;
 
 pub const Registry = struct {
     mutex: std.Io.Mutex = .init,
     entries: std.ArrayList(Entry) = .empty,
 
-    const Entry = struct { id: []const u8, session: ?[]const u8, busy: bool, fork: bool = false };
+    bindings: std.heap.ArenaAllocator.State = .init,
+
+    const Entry = struct { id: []const u8, session: ?[]const u8, busy: bool, fork: bool = false, worktree: ?Binding = null };
 
     pub fn deinit(r: *Registry, gpa: std.mem.Allocator) void {
         for (r.entries.items) |entry| {
@@ -12,6 +15,7 @@ pub const Registry = struct {
             if (entry.session) |session_id| gpa.free(session_id);
         }
         r.entries.deinit(gpa);
+        r.bindings.promote(gpa).deinit();
     }
 
     pub fn add(r: *Registry, gpa: std.mem.Allocator, io: std.Io, id: []const u8, child: ?[]const u8, busy: bool) !void {
@@ -22,6 +26,29 @@ pub const Registry = struct {
         const session_copy = if (child) |value| try gpa.dupe(u8, value) else null;
         errdefer if (session_copy) |value| gpa.free(value);
         try r.entries.append(gpa, .{ .id = copy, .session = session_copy, .busy = busy });
+    }
+
+    pub fn setWorktree(r: *Registry, gpa: std.mem.Allocator, io: std.Io, id: []const u8, binding: Binding) !void {
+        r.mutex.lockUncancelable(io);
+        defer r.mutex.unlock(io);
+        var arena = r.bindings.promote(gpa);
+        defer r.bindings = arena.state;
+        for (r.entries.items) |*entry| {
+            if (std.mem.eql(u8, entry.id, id)) {
+                entry.worktree = try @import("../../session/history.zig").copyPayload(arena.allocator(), binding);
+                return;
+            }
+        }
+        return error.AgentNotFound;
+    }
+
+    pub fn worktree(r: *Registry, io: std.Io, id: []const u8) ?Binding {
+        r.mutex.lockUncancelable(io);
+        defer r.mutex.unlock(io);
+        for (r.entries.items) |entry| {
+            if (std.mem.eql(u8, entry.id, id)) return entry.worktree;
+        }
+        return null;
     }
 
     pub fn setFork(r: *Registry, io: std.Io, id: []const u8, fork: bool) void {

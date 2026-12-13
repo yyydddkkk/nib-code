@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler
 from mock_http import ThreadingHTTPServer, is_prediction
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 
@@ -139,6 +140,24 @@ def test_agents(tmp):
         done(terminal, home, "fork-finished")
         undo(terminal, home, "fork-new")
         assert not (tmp / "fork-new").exists()
+
+
+def test_worktree_undo(tmp):
+    tree = tmp.parent / "other"
+    parent = js_call("write", path="shared", content="parent") + ";" + js_call(
+        "agent", prompt="child", worktree={"use": str(tree)})
+    replies = [Reply(code=parent), Reply(code=js_call("write", path="shared", content="child")),
+               Reply("child-finished"), Reply("parent-finished")]
+    with fixture(tmp, replies) as (terminal, home, _):
+        for args in (("init", "-q"), ("-c", "commit.gpgsign=false", "-c", "user.name=test", "-c", "user.email=test@example.com",
+                                     "commit", "-qm", "base", "--allow-empty"),
+                     ("worktree", "add", "-q", "--detach", str(tree))):
+            subprocess.run(["git", "-C", tmp, *args], check=True)
+        terminal.send("parent\r")
+        done(terminal, home, "parent-finished")
+        undo(terminal, home, "deleted:")
+        assert not (tmp / "shared").exists()
+        assert (tree / "shared").read_text() == "child"
 
 
 def test_resume(tmp):
@@ -303,7 +322,7 @@ def test_background_agent(tmp):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="nib-undo-") as directory:
         root = Path(directory)
-        for test in (test_files_and_history, test_conflict_and_busy, test_agents, test_resume,
+        for test in (test_files_and_history, test_conflict_and_busy, test_agents, test_worktree_undo, test_resume,
                      test_cancelled_turn, test_background_agent, test_limits_do_not_block_child_writes,
                      test_unwritable_snapshots_do_not_block_child_writes, test_large_original_does_not_block_write):
             test(root / test.__name__)

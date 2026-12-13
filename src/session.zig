@@ -44,6 +44,7 @@ pub const Session = struct {
     arena: std.heap.ArenaAllocator,
     history_arena: std.heap.ArenaAllocator,
     history: std.ArrayList(provider.Message) = .empty,
+    worktree_lock: ?std.Io.File = null,
     /// Totals for the current or most recent Turn.
     usage: provider.Usage = .{},
     steps: u32 = 0,
@@ -80,7 +81,7 @@ pub const Session = struct {
     }
 
     // The optional resume config allocator outlives all Sessions reopened by the frontend.
-    pub const Options = struct { environ: ?*const std.process.Environ.Map = null, depth: u32 = 0, parent_session_id: ?[]const u8 = null, home: []const u8, user_home: []const u8, resume_id: ?[]const u8 = null, continue_latest: bool = false, fork: ?Fork = null, undo_enabled: bool = false, undo_dir: ?[]const u8 = null, resume_config_allocator: ?std.mem.Allocator = null };
+    pub const Options = struct { environ: ?*const std.process.Environ.Map = null, depth: u32 = 0, parent_session_id: ?[]const u8 = null, home: []const u8, user_home: []const u8, resume_id: ?[]const u8 = null, continue_latest: bool = false, fork: ?Fork = null, worktree: ?@import("tools/agent/worktree.zig").Binding = null, goals: ?*@import("tools/goal.zig").Manager = null, undo_enabled: bool = false, undo_dir: ?[]const u8 = null, resume_config_allocator: ?std.mem.Allocator = null };
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, client: *std.http.Client, cfg: provider.Config, options: Options) !Session {
         if (options.fork) |fork| {
@@ -95,7 +96,7 @@ pub const Session = struct {
             .cfg = cfg,
             .arena = .init(gpa),
             .history_arena = .init(if (@import("builtin").is_test) gpa else std.heap.page_allocator),
-            .tools = .{ .io = io, .home = options.user_home, .data_home = options.home, .depth = options.depth, .environ = options.environ, .cfg = cfg, .track_changes = true },
+            .tools = .{ .io = io, .home = options.user_home, .data_home = options.home, .depth = options.depth, .environ = options.environ, .cfg = cfg, .track_changes = true, .goals = options.goals },
             .parent_session_id = options.parent_session_id,
             .options = options,
         };
@@ -117,6 +118,10 @@ pub const Session = struct {
         if (options.resume_id == null and !options.continue_latest and options.fork == null and !cfg.plugins_loaded) try @import("plugin.zig").apply(a, io, options.home, &s.cfg);
         s.tools.cfg = s.cfg;
         const cwd = try std.process.currentPathAlloc(io, a);
+        errdefer if (s.worktree_lock) |file| file.close(io);
+        if (options.worktree) |binding| {
+            s.worktree_lock = try binding.acquire(&s.tools, gpa, cwd);
+        }
         s.tools.mcp_client = try @import("mcp.zig").Client.create(gpa, io, s.cfg.mcp_servers, options.environ, options.home, options.user_home, s.cfg.sandbox.writable, s.cfg.sandbox.mode != .off);
         errdefer if (s.tools.mcp_client) |c| c.destroy();
         const directory = try std.fs.path.join(a, &.{ options.home, "sessions" });
@@ -129,6 +134,11 @@ pub const Session = struct {
             s.id = try a.dupe(u8, std.fs.path.stem(path));
             s.log = try session_log.Log.restoreWithHistory(io, gpa, a, &s.history_arena, path, &s.history, &s.context_tokens, options.parent_session_id);
             errdefer s.log.close(io);
+            if (options.worktree) |binding| {
+                if (!binding.eql(s.log.worktree orelse return error.WorktreeMismatch)) return error.WorktreeMismatch;
+            } else if (s.log.worktree) |binding| {
+                s.worktree_lock = try binding.acquire(&s.tools, gpa, cwd);
+            }
             s.tools.mcp_client.?.destroy();
             s.tools.mcp_client = null;
             if (options.resume_config_allocator) |config_a| {
@@ -201,6 +211,7 @@ pub const Session = struct {
         for (s.log.agent_sessions) |entry| {
             try s.tools.agent_sessions.add(gpa, io, entry.id, entry.session, false);
             s.tools.agent_sessions.setFork(io, entry.id, entry.fork);
+            if (entry.worktree) |binding| try s.tools.agent_sessions.setWorktree(gpa, io, entry.id, binding);
         }
         s.tools.progress.next_agent_id = s.log.next_agent_id;
         s.tools.progress.next_bash_id = s.log.next_bash_id;
@@ -245,6 +256,7 @@ pub const Session = struct {
             .custom_provider = s.cfg.custom_provider,
             .model = s.cfg.model,
             .parent_session_id = s.parent_session_id,
+            .worktree = s.options.worktree orelse s.log.worktree,
             .cache_key = s.cache_key,
             .nib_version = @import("build_options").nib_version,
             .system_sha = &sha,
@@ -376,6 +388,7 @@ pub const Session = struct {
         s.tools.file_state.deinit(s.gpa);
         if (s.recorder) |*recorder| recorder.deinit();
         s.log.close(s.io);
+        if (s.worktree_lock) |file| file.close(s.io);
         s.history.deinit(s.gpa);
         s.history_arena.deinit();
         s.arena.deinit();

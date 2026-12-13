@@ -86,6 +86,7 @@ fn completeWith(
     var immediate_reconnect = false;
     var attempt: u32 = 1;
     while (true) : (attempt += 1) {
+        if (@import("../tools/goal/budget.zig").active != null) try @import("../tools/goal/budget.zig").charge(client.io);
         attempts.* = attempt;
         var fwd: Forward = .{ .sink = sink };
         const forwarded: p.Sink = .{ .ctx = &fwd, .onDelta = Forward.onDelta, .onData = Forward.onData, .onToolArguments = Forward.onToolArguments, .onFallback = Forward.onFallback, .timing = sink.timing, .codex_state = sink.codex_state, .stable_reasoning = sink.stable_reasoning };

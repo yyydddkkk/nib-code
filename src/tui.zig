@@ -202,6 +202,9 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
         .flow = .{ .gpa = gpa },
     };
     app.menu.reflect_enabled = reflect.issueRepo(&app) != null;
+    const goals = session.tools.goals;
+    defer if (goals) |manager| manager.deinit(gpa);
+    if (goals) |manager| manager.notify = .{ .ctx = &app, .send = goalNotice };
     defer app.deinit();
     app.refreshCredentials();
     app.menu.wake = .{ .ctx = &app, .call = pathsReady };
@@ -234,6 +237,12 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
         ticker.busy.store(frames.pending or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
     }
     return app.reload;
+}
+
+fn goalNotice(ctx: *anyopaque, message: []const u8) void {
+    const app: *App = @ptrCast(@alignCast(ctx));
+    const copy = app.gpa.dupe(u8, message) catch return;
+    if (!(app.loop.tryPostEvent(.{ .notice = copy }) catch false)) app.gpa.free(copy);
 }
 
 fn pathsReady(ctx: *anyopaque) void {
@@ -541,6 +550,7 @@ pub const App = struct {
                 app.retry_len = line.len;
             },
             .notice => |msg| {
+                if (app.session.tools.goals) |manager| manager.reap(app.io, gpa);
                 if (app.turn != null and app.turn.?.compact) {
                     try app.commandResult(.info, msg);
                 } else if (std.mem.startsWith(u8, msg, "hook ") and !std.mem.startsWith(u8, msg, "hook turn_end ")) {

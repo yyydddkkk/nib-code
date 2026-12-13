@@ -76,6 +76,7 @@ Tool descriptions and system prompts state facts and costs for models to weigh, 
 - [config.md](config.md): `NIB_HOME`, files, environment, precedence, effort persistence
 - [codex.md](codex.md): local Codex login, configuration, credential boundaries
 - [run-output.md](run-output.md): data integrity, explicit limits, Run display budgets, execution timeouts
+- [worktree-goals.md](worktree-goals.md): parallel worktrees, Goal handoff, budgets, integration checks and recovery
 - [tool-delegation.md](tool-delegation.md): read / llm / agent choices, interfaces, delegation implementation
 - [compromises.md](compromises.md): model patches, implementation compromises, hardcoded policies
 - [developing.md](developing.md): feature worktrees and daily `nib-dev` installs from local `dev`

@@ -127,6 +127,7 @@ Linux uses Landlock (kernel 5.19+ with Landlock enabled, ABI 2+), applied in the
 | `llm_calls_per_run` | `tools.llm` calls per Run; excess rejects | 100 | 1–10000 |
 | `llm_input_kib` | UTF-8 prompt + serialized input cap per call (KiB); excess rejects, never truncates | 256 | 1–65536 |
 | `agent_concurrency` | Concurrent children per process; excess queues | 4 | 1–64 |
+| `heavy_jobs` | Shared concurrent `heavy: true` bash commands across instances using the same user home, even with different `NIB_HOME` | 2 | 1–64 |
 | `max_steps` | Steps per Turn; exhaustion returns TooManySteps; omission means unlimited (internal null) | Unlimited | 1–100000 |
 | `run_background_after_ms` | Model-initiated Run automatically backgrounds after this wall time while waiting for tools; a Run waiting on one tool gets up to 3× this value, at most 20 s longer | 10000 | 1–3600000 |
 | `stream_content_timeout_s` | Seconds without nonempty reasoning/text/tool-argument deltas; heartbeat/metadata do not reset | 120 | 1–3600 |

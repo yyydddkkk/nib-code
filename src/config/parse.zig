@@ -346,7 +346,7 @@ pub fn parse(a: Allocator, diagnostics: Allocator, text: []const u8, path: []con
         const index: usize = if (section == null)
             if (std.mem.eql(u8, key, "provider")) 0 else if (std.mem.eql(u8, key, "effort")) 1 else if (std.mem.eql(u8, key, "ui")) 2 else if (std.mem.eql(u8, key, "open")) 3 else return p.bad("unknown top-level key '{s}'", .{key})
         else if (section == .limits) blk: {
-            const names = .{ "llm_concurrency", "llm_calls_per_run", "llm_input_kib", "agent_concurrency", "max_steps", "stream_idle_timeout_s", "run_background_after_ms", "stream_content_timeout_s", "request_timeout_s", "run_output_bytes" };
+            const names = .{ "llm_concurrency", "llm_calls_per_run", "llm_input_kib", "agent_concurrency", "max_steps", "stream_idle_timeout_s", "run_background_after_ms", "stream_content_timeout_s", "request_timeout_s", "run_output_bytes", "heavy_jobs" };
             inline for (names, 0..) |name, i| {
                 if (std.mem.eql(u8, key, name)) break :blk i;
             }
@@ -362,7 +362,7 @@ pub fn parse(a: Allocator, diagnostics: Allocator, text: []const u8, path: []con
         const parsed = try p.value(value, &consumed);
         if (section == .limits) {
             if (parsed != .integer) return p.bad("{s} must be an integer", .{key});
-            const maxima = [_]usize{ 64, 10000, 65536, 64, 100000, 3600, 3600000, 3600, 3600, 16 * 1024 * 1024 };
+            const maxima = [_]usize{ 64, 10000, 65536, 64, 100000, 3600, 3600000, 3600, 3600, 16 * 1024 * 1024, 64 };
             const minimum: usize = if (index == 9) 16 * 1024 else 1;
             if (parsed.integer < minimum or parsed.integer > maxima[index]) return p.bad("{s} must be between {d} and {d}", .{ key, minimum, maxima[index] });
             const n: usize = @intCast(parsed.integer);
@@ -377,6 +377,7 @@ pub fn parse(a: Allocator, diagnostics: Allocator, text: []const u8, path: []con
                 7 => file.limits.stream_content_timeout_s = n,
                 8 => file.limits.request_timeout_s = n,
                 9 => file.limits.run_output_bytes = n,
+                10 => file.limits.heavy_jobs = n,
                 else => unreachable,
             }
         } else if (section == .codex and index == 9) {

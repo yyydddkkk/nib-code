@@ -9,7 +9,7 @@ restored: /project/src/main.zig
 deleted: /project/new-file.txt
 ```
 
-Each file retains its complete bytes before the Turn's first change. New files are represented as absent and deleted on undo, leaving any newly created empty directories. Chinese paths and raw binary contents can both be restored. Parent and subagent edit/write (including fork, resume, and background agents) share the parent Turn's record, independently of display-limited diffs or child `changes` summaries. Undo does not call git or modify working files untouched by edit/write in that Turn. `/js` is outside model Turns and creates no undo records.
+Each file retains its complete bytes before the Turn's first change. New files are represented as absent and deleted on undo, leaving any newly created empty directories. Chinese paths and raw binary contents can both be restored. Parent and same-checkout subagent edit/write (including fork, resume, and background agents) share the parent Turn's record, independently of display-limited diffs or child `changes` summaries. Edits by a [worktree-bound agent](tool-delegation.md#git-worktrees) are outside that record; parent `/undo` leaves them in place. Undo does not call git or modify working files untouched by edit/write in that Turn. `/js` is outside model Turns and creates no undo records.
 
 ## Conflicts and scope
 

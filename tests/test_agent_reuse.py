@@ -133,7 +133,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         reply(self, provider, code, text)
 
 
-class ReuseTests:
+class AgentFixture:
     setUp = BackgroundTests.setUp
     start = BackgroundTests.start
     finish = BackgroundTests.finish
@@ -228,6 +228,8 @@ class ReuseTests:
     def resume_parent(self, session):
         return self.start("--resume", session, "initial")
 
+
+class ReuseTests(AgentFixture):
     def test_sequential_reuse_keeps_history_system_and_per_call_accounting(self):
         (self.home / "AGENTS.md").write_text("ORIGINAL_GLOBAL_SYSTEM")
         (self.cwd / "AGENTS.md").write_text("ORIGINAL_PROJECT_SYSTEM")

@@ -16,6 +16,7 @@ const Args = struct {
     timeout_ms: ?i64 = null,
     background: bool = false,
     detached: bool = false,
+    heavy: bool = false,
 
     fn timeoutMs(a: Args) i64 {
         return a.timeout_ms orelse if (a.detached) @as(i64, 0) else 1_800_000;
@@ -23,6 +24,7 @@ const Args = struct {
 
     fn validationError(a: Args) ?[]const u8 {
         if (a.cwd) |path| if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return "cwd must be a non-empty path without NUL bytes";
+        if (a.heavy and a.detached) return "heavy and detached cannot be combined";
         if (a.detached and !a.background) return "detached requires background: true";
         if (a.timeoutMs() < 0) return "timeout_ms must not be negative";
         if (a.timeoutMs() == 0 and !a.detached) return "timeout_ms: 0 requires detached: true";
@@ -38,7 +40,7 @@ fn cwdFailure(gpa: std.mem.Allocator, path: ?[]const u8, err: anyerror) !sandbox
 
 pub fn bash(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
     if (windows and t.sandboxEnabled()) return fail(gpa, "Workspace isolation is unavailable on Windows", .{});
-    const expected = "expected {{ command: string, cwd?: string, timeout_ms?: number, background?: boolean, detached?: boolean }}";
+    const expected = "expected {{ command: string, cwd?: string, timeout_ms?: number, background?: boolean, detached?: boolean, heavy?: boolean }}";
     const a = std.json.parseFromSlice(Args, gpa, args, .{}) catch |err| return switch (err) {
         error.UnknownField => fail(gpa, "unknown bash parameter; " ++ expected, .{}),
         else => fail(gpa, expected, .{}),
@@ -74,7 +76,7 @@ pub fn bash(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
         return .{ .ok = result };
     }
     var outcome: Outcome = .unknown;
-    const result = try execute(t, gpa, a.value.command, cwd, a.value.timeoutMs(), t.cancelFlag(), null, null, &outcome);
+    const result = try execute(t, gpa, a.value.command, cwd, a.value.timeoutMs(), a.value.heavy, t.cancelFlag(), null, null, &outcome);
     if (outcome == .reported) {
         const status = outcome.reported;
         sandbox.bash_completion = .{ .exit_code = status.exit_code, .timed_out = status.elapsed_ms != null };
@@ -98,7 +100,7 @@ pub fn executeBackground(t: *Tools, gpa: std.mem.Allocator, args: []const u8, ca
     value.detached = parsed.value.detached;
     const cwd = WorkingDir.open(t, gpa, parsed.value.cwd, null) catch |err| return cwdFailure(gpa, parsed.value.cwd, err);
     defer cwd.close(t, gpa);
-    return execute(t, gpa, value.prompt, cwd, parsed.value.timeoutMs(), cancel, value, execution, outcome);
+    return execute(t, gpa, value.prompt, cwd, parsed.value.timeoutMs(), parsed.value.heavy, cancel, value, execution, outcome);
 }
 
 fn shellFailure(gpa: std.mem.Allocator, err: anyerror) !sandbox.ToolResult {
@@ -108,7 +110,7 @@ fn shellFailure(gpa: std.mem.Allocator, err: anyerror) !sandbox.ToolResult {
     };
 }
 
-fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingDir, timeout_ms: i64, cancel: *const std.atomic.Value(bool), progress: ?@import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome) !sandbox.ToolResult {
+fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingDir, timeout_ms: i64, heavy: bool, cancel: *const std.atomic.Value(bool), progress: ?@import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome) !sandbox.ToolResult {
     const executable = shell.executable(t.io) catch |err| return shellFailure(gpa, err);
     const id = if (progress) |value| value.id else try t.progress.reserveBash(gpa, t.io);
     sandbox.tool_identity = .{ .id = id, .background = progress != null };
@@ -119,9 +121,37 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
         if (registered) _ = t.bash_commands.finish(t, gpa, &active);
     }
     var tracker: Tracker = .{ .t = t, .gpa = gpa, .command = command, .id = id, .value = progress, .started = active.started, .parent_cancel = cancel, .command_cancel = &active.cancel };
-    if (progress != null) t.background.beginTask(t.io, id, timeout_ms);
     var state: @FieldType(@import("../session/events.zig").Progress, "state") = .failed;
     defer tracker.finish(state);
+    var lease: ?@import("bash/admission.zig").Lease = null;
+    defer if (lease) |held| held.release(t.io);
+    if (heavy) {
+        if (progress == null) {
+            tracker.value = .{ .id = id, .kind = .bash, .prompt = command, .run = active.run, .state = .queued };
+            try t.progress.show(gpa, t.io, tracker.value.?);
+        }
+        lease = @import("bash/admission.zig").acquire(t, gpa, cancel, &active.cancel) catch |err| switch (err) {
+            error.Canceled => null,
+            else => return err,
+        };
+        active.queue_ms = tracker.elapsedMs();
+        if (lease == null or cancel.load(.acquire) or active.cancel.load(.acquire)) {
+            active.status = .canceled;
+            const successor = t.bash_commands.finish(t, gpa, &active);
+            registered = false;
+            if (successor) |new_id| {
+                tracker.replaced(new_id);
+                state = .done;
+                if (outcome) |out| out.* = .superseded;
+                return .{ .ok = try std.json.Stringify.valueAlloc(gpa, .{ .superseded_by = new_id }, .{}) };
+            }
+            state = .canceled;
+            if (outcome) |out| out.* = .canceled;
+            return fail(gpa, "canceled", .{});
+        }
+        tracker.started = .now(t.io, .awake);
+    }
+    if (progress != null) t.background.beginTask(t.io, id, timeout_ms);
     tracker.tick();
     // In-shell redirect keeps stdout/stderr interleaving order.
     const script = try std.fmt.allocPrint(gpa, "exec 2>&1\n{s}", .{command});

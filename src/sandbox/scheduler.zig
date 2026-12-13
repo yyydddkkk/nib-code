@@ -56,6 +56,13 @@ pub const State = struct {
         timing_index: ?usize = null,
         next: ?*Call = null,
 
+        fn heavy(call: *Call) bool {
+            if (!std.mem.eql(u8, call.name, "bash") or std.mem.indexOf(u8, call.args, "heavy") == null) return false;
+            const flags = std.json.parseFromSlice(struct { heavy: bool = false, background: bool = false }, call.state.gpa, call.args, .{ .ignore_unknown_fields = true }) catch return false;
+            defer flags.deinit();
+            return flags.value.heavy and !flags.value.background;
+        }
+
         fn deinit(call: *Call, ctx: *c.JSContext) void {
             const gpa = call.state.gpa;
             if (call.result) |result| switch (result) {
@@ -271,9 +278,21 @@ pub const State = struct {
             }
             if (ready != null or c.JS_IsJobPending(rt)) continue;
             while (next < st.calls.items.len) : (next += 1) {
-                const call = st.calls.items[next] orelse continue;
+                var call = st.calls.items[next] orelse continue;
                 if (call.timer != null) continue;
                 if (active == tool_concurrency) break;
+                // Keep the last tool thread available to light work behind queued builds.
+                if (active == tool_concurrency - 1 and call.heavy()) {
+                    for (st.calls.items[next + 1 ..]) |item| {
+                        const light = item orelse continue;
+                        if (light.timer != null or light.heavy()) continue;
+                        st.calls.items[next] = light;
+                        st.calls.items[light.index] = call;
+                        std.mem.swap(usize, &light.index, &call.index);
+                        call = light;
+                        break;
+                    } else break;
+                }
                 if (call.result != null) {
                     st.mutex.lockUncancelable(st.io);
                     if (st.ready_tail) |tail| tail.next = call else st.ready = call;
