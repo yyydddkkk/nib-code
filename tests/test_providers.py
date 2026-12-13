@@ -158,13 +158,13 @@ class Providers(unittest.TestCase):
             with self.subTest(provider=name):
                 self.exercise(name, protocol, key)
 
-    def test_gpt_62_minimum_reasoning(self):
-        with tempfile.TemporaryDirectory(prefix="nib-gpt-62-") as tmp:
+    def test_openai_minimum_reasoning(self):
+        with tempfile.TemporaryDirectory(prefix="nib-openai-reasoning-") as tmp:
             mock = Mock("responses", custom_run=True)
             self.addCleanup(mock.close)
             env = {k: v for k, v in os.environ.items() if not k.startswith(("NIB_", "OPENAI_", "CODEX_"))}
             env.update(HOME=tmp, NIB_HOME=str(Path(tmp) / "nib"), NIB_PROVIDER="openai", NIB_BASE_URL=mock.url, OPENAI_API_KEY=mock.key)
-            for model in ("gpt-6.2-sol", "gpt-6.2-astra"):
+            for model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"):
                 with self.subTest(model=model):
                     result = subprocess.run([str(BIN), "ask", "--json", "again", "--effort", "off"], cwd=tmp, env=dict(env, NIB_MODEL=model), capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -207,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         assert not any(e.get("delta", {}).get("kind") == "reasoning" for e in disabled)
 
         before = len(requests())
-        for model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"):
+        for model in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.1-sol"):
             ask("plain text", overrides={"NIB_MODEL": model, "NIB_THINKING": "off"})
             assert requests()[-1]["body"]["model"] == model
             assert requests()[-1]["body"]["reasoning"]["effort"] == "low"

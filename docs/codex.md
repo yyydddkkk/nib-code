@@ -36,10 +36,11 @@ context_window = 500000
 
 These settings apply on subsequent launches; environment overrides temporarily, --effort has highest precedence.
 
-Upstream pi [`catalog/providers/openai-codex.ts`](https://github.com/earendil-works/pi/blob/main/packages/ai/catalog/providers/openai-codex.ts) catalog (November 2026; Codex backend defaults):
+Codex backend defaults (GPT-6.3 Astra from the Codex CLI; older entries from the November 2026 [pi catalog](https://github.com/earendil-works/pi/blob/main/packages/ai/catalog/providers/openai-codex.ts)):
 
 | Model | Default window |
 |---|---:|
+| gpt-6.3-astra | 272,000 |
 | gpt-6.2-sol | 500,000 |
 | gpt-6.2-astra | 272,000 |
 | gpt-6.1-terra、`gpt-6.1-sol` | 500,000 |
@@ -47,6 +48,8 @@ Upstream pi [`catalog/providers/openai-codex.ts`](https://github.com/earendil-wo
 | gpt-5.6-luna、gpt-5.6-sol、gpt-5.6-terra | 272,000 |
 
 GPT-6.2 Sol and Astra both reject reasoning effort `none`; `off` and compaction use `low`. Their OpenAI API windows differ from Codex: both are 1,050,000 tokens with 128,000 maximum output tokens ([Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra)).
+
+The [Codex CLI catalog](https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json) lists GPT-6.3 Astra with a 272,000-token default window and Fast support. Like GPT-6.2 Astra, its minimum reasoning effort is `low`.
 
 Unknown models require `context_window` or NIB_CONTEXT_WINDOW, without guessing. Availability depends on account.
 

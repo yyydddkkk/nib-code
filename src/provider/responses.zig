@@ -10,6 +10,7 @@ const image = @import("../image.zig");
 const Model = p.Model;
 pub const models = [_]Model{
     .{ .id = "gpt-6.2-sol", .context_window = 500_000, .can_disable_reasoning = false },
+    .{ .id = "gpt-6.3-astra", .context_window = 272_000, .can_disable_reasoning = false },
     .{ .id = "gpt-6.2-astra", .context_window = 272_000, .can_disable_reasoning = false },
     .{ .id = "gpt-6.1-terra", .context_window = 500_000 },
     .{ .id = "gpt-6.1-sol", .context_window = 500_000, .can_disable_reasoning = false },
@@ -554,6 +555,7 @@ test "Responses only requests Fast for supported Codex GPT models when enabled" 
     const a = arena.allocator();
     const cases = [_]struct { id: p.Id, model: []const u8, enabled: bool, priority: bool }{
         .{ .id = .codex, .model = "gpt-6.2-sol", .enabled = true, .priority = true },
+        .{ .id = .codex, .model = "gpt-6.3-astra", .enabled = true, .priority = true },
         .{ .id = .codex, .model = "gpt-6.1-sol", .enabled = false, .priority = false },
         .{ .id = .codex, .model = "unknown-model", .enabled = true, .priority = false },
         .{ .id = .openai, .model = "gpt-6.1-sol", .enabled = true, .priority = false },
@@ -857,6 +859,7 @@ test "Codex catalog context windows" {
     try std.testing.expectEqualStrings("gpt-6.2-sol", default_model);
     try std.testing.expectEqual(@as(u64, 500_000), try contextWindow("gpt-6.2-sol"));
     try std.testing.expectEqual(@as(u64, 272_000), try contextWindow("gpt-6.2-astra"));
+    try std.testing.expectEqual(@as(u64, 272_000), try contextWindow("gpt-6.3-astra"));
     try std.testing.expectEqual(@as(u64, 500_000), try contextWindow("gpt-6.1-sol"));
     try std.testing.expectEqual(@as(u64, 272_000), try contextWindow("gpt-6-sol"));
     try std.testing.expectError(error.UnknownCodexModelContextWindow, contextWindow("unknown"));
@@ -872,6 +875,7 @@ test "GPT-6.2+ on Codex and OpenAI sends system prompt as leading developer inpu
         .{ .provider = .codex, .model = "gpt-6.2-sol", .developer = true },
         .{ .provider = .codex, .model = "gpt-6.2-astra", .developer = true },
         .{ .provider = .openai, .model = "gpt-6.2-sol", .developer = true },
+        .{ .provider = .openai, .model = "gpt-6.3-astra", .developer = true },
         .{ .provider = .openai, .model = "openai/gpt-6.3-pro", .developer = true },
         .{ .provider = .codex, .model = "gpt-7-sol", .developer = true },
         .{ .provider = .codex, .model = "gpt-6.1-sol", .developer = false },
