@@ -119,10 +119,10 @@ const all = [_]Tool{
         .name = "bash",
         .run = bash.bash,
         .doc =
-        \\  // cwd defaults to the Run directory (otherwise the Session directory). Sandbox roots unchanged.
+        \\  // cwd defaults to Run or Session cwd; sandbox roots unchanged.
         \\  // Merged stderr. Timeout returns {timed_out:true, elapsed_ms, exit_code:null, output}. Groups cleaned up (nohup/& too).
         \\  // >16 MiB:redirect. >256 words except heredocs:script.
-        \\  // heavy:true queues builds/tests against a shared user limit. Detached requires background, excludes heavy, spans Turns; stop/timeout/cancel/exit clean up.
+        \\  // heavy queues builds/tests per user. Detached: background only, not heavy; spans Turns until stop/timeout/cancel/exit.
         \\  // After edits, matching command/cwd supersedes older Runs' bash (not detached, not failure).
         \\  async bash({ command, cwd, timeout_ms, background = false, detached = false, heavy = false }) {}, // → {exit_code,output}, {superseded_by} or {id}; timeout_ms:1800000 (30 min), detached:0
         ,
@@ -131,7 +131,7 @@ const all = [_]Tool{
         .name = "stop",
         .run = @import("tools/stop.zig").stop,
         .doc =
-        \\  // Requires a concrete reason; elapsed time/no output alone is not a failure. Canceling a long test discards progress and its completed validation result; restarting repeats work. Cancel and join one background bash/agent/Run by id, cleaning up its process group. Completed tasks return stopped:false; unknown ids reject. Completion is still delivered once.
+        \\  // Cancel and join one background bash/agent/Run and its group. Give a concrete reason: slowness/silence alone isn't failure. Stopping a test loses progress and validation. Finished: stopped:false; unknown ids reject. Completion delivered once.
         \\  async stop({ id, reason }) {}, // → { id, stopped, reason, notice? }
         ,
     },
@@ -139,9 +139,9 @@ const all = [_]Tool{
         .name = "wait",
         .run = @import("tools/wait.zig").wait,
         .doc =
-        \\  // Block until background Run/bash/agent tasks finish (default: pending non-detached tasks except the calling Run) and return their results; a result returned here is not delivered again. May follow other work in the same Run. Never auto-backgrounded; cancellable.
-        \\  async wait(ids) {}, // ids: optional array of task ids → { ok, results: [{ id, kind, ok, output, bash? }], not_pending?: [id] }
-        \\  // Bash exit/timeout metadata: bash = { exit_code: number|null, timed_out: boolean, elapsed_ms?, output_path? }.
+        \\  // Wait for background results once (default: all pending except detached and self). Cancellable; never auto-backgrounded.
+        \\  async wait(ids) {}, // ids?: [id] → { ok, results: [{ id, kind, ok, output, bash? }], not_pending?: [id] }
+        \\  // bash = { exit_code: number|null, timed_out: boolean, elapsed_ms?, output_path? }.
         ,
     },
     .{
@@ -159,11 +159,11 @@ const all = [_]Tool{
         .root_only = true,
         .run = subagent.agent,
         .doc =
-        \\  // No nesting; shared cwd by default, partial files possible.
+        \\  // No nesting; default shared cwd, partial writes possible.
         \\  // worktree:{use:path} or {create:path,branch,base} (new branch); same repo, Session-relative, no parent undo.
-        \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. fork, resume, worktree mutually exclusive.
-        \\  // background returns {id}. Failure:ok:false; args/cancel reject.
-        \\  async agent({ prompt, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or { id }
+        \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. Choose one of fork/resume/worktree.
+        \\  // Failure:ok:false; args/cancel reject.
+        \\  async agent({ prompt, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or background { id }
         ,
     },
     .{

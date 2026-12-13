@@ -28,8 +28,8 @@ pub const Binding = struct {
     gitdir: []const u8,
     common: []const u8,
     head: []const u8,
-    root_inode: u64,
-    gitdir_inode: u64,
+    root_inode: std.Io.File.INode,
+    gitdir_inode: std.Io.File.INode,
 
     pub fn eql(b: Binding, other: Binding) bool {
         return b.root_inode == other.root_inode and b.gitdir_inode == other.gitdir_inode and
