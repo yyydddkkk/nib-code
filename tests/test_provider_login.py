@@ -100,7 +100,7 @@ def test_key_entry_and_model_list(tmp):
         terminal.send("/model ")
         until_visible(terminal, "gpt-6.1-terra")
         shown = visible(terminal)
-        assert "gpt-6.2-sol" in shown and "gpt-6.2-astra" in shown and "current" in shown
+        assert all(item in shown for item in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "current")), shown
         assert "claude" not in shown and "deepseek" not in shown
         terminal.send("\x15/status\r")
         until_visible(terminal, "key stored by nib")
