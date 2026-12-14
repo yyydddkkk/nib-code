@@ -108,7 +108,7 @@ const Runner = struct {
 
     fn save(self: *Runner) !void {
         try self.r.save(self.s.io, self.s.gpa, self.dir);
-        @import("../tools/goal/live.zig").states(self.s.io, self.s.gpa, self.r.results);
+        @import("../tools/goal/live.zig").states(self.s.io, self.s.gpa, self.r);
     }
 
     fn stop(self: *Runner, state: plan.State, message: []const u8) !void {

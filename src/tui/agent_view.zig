@@ -162,15 +162,15 @@ pub const Viewer = struct {
         }
     }
 
-    pub fn draw(v: *Viewer, win: vaxis.Window, status: @import("status.zig").Status) void {
+    pub fn draw(v: *Viewer, win: vaxis.Window, status: @import("status.zig").Status, header_rows: u16) void {
         win.clear();
         win.hideCursor();
         v.frame = null;
         if (win.height == 0 or win.width == 0) return;
         const label = if (v.failed) "Esc back · Agent history unavailable" else v.title;
         _ = win.child(.{ .height = 1 }).printSegment(.{ .text = label, .style = .{ .dim = true } }, .{ .wrap = .none });
-        if (win.height == 1) return;
-        const body = win.child(.{ .y_off = 1, .height = win.height - 1, .x_off = @min(1, win.width - 1), .width = @max(1, win.width -| 2) });
+        if (win.height <= header_rows) return;
+        const body = win.child(.{ .y_off = header_rows, .height = win.height - header_rows, .x_off = @min(1, win.width - 1), .width = @max(1, win.width -| 2) });
         const entries = v.transcript.entries.items;
         if (entries.len == 0) {
             _ = body.printSegment(.{ .text = "Waiting for output", .style = .{ .dim = true } }, .{});

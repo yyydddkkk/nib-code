@@ -13,12 +13,18 @@ pub const Ticker = struct {
     io: std.Io,
     loop: *vaxis.Loop(Event),
     busy: std.atomic.Value(bool) = .init(false),
+    agent_clock: std.atomic.Value(bool) = .init(false),
     stop: std.atomic.Value(bool) = .init(false),
 
     pub fn work(t: *Ticker) void {
+        var last: std.Io.Clock.Timestamp = .now(t.io, .awake);
         while (!t.stop.load(.acquire)) {
             std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(@import("frames.zig").Frames.interval_ms), .clock = .awake }, t.io) catch return;
-            if (t.busy.load(.acquire)) t.loop.postEvent(.tick) catch {};
+            if (!t.busy.load(.acquire)) {
+                if (!t.agent_clock.load(.acquire) or last.untilNow(t.io).raw.toMilliseconds() < 1000) continue;
+                last = .now(t.io, .awake);
+            }
+            t.loop.postEvent(.tick) catch {};
         }
     }
 };

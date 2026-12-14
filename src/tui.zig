@@ -241,6 +241,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
             frames.activity_interval_ms = if (app.orbital_display.last != null) orbit.interval_ms else Frames.animation_ms;
             frames.painted(frame_start);
         }
+        ticker.agent_clock.store(app.agents.running, .release);
         ticker.busy.store(frames.pending or app.agents.needsTicks() or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
     }
     return app.reload;
@@ -409,7 +410,7 @@ pub const App = struct {
         app.hovered = null;
         app.link = null;
         app.quit_armed = false;
-        app.agents.show();
+        app.agents.show(app.io, app.gpa);
     }
 
     pub fn openAgent(app: *App, name: []const u8) void {
@@ -634,7 +635,6 @@ pub const App = struct {
             },
             .goal => |g| {
                 if (g.notice) |msg| {
-                    app.agents.load_history = true;
                     if (app.session.tools.goals) |manager| manager.reap(app.io, gpa);
                     if (std.mem.eql(u8, &g.owner, app.session.id)) try app.transcript.add(gpa, .info, msg);
                 }
@@ -1286,6 +1286,7 @@ pub const App = struct {
             try app.w.flush();
             return;
         }
+        app.agents.refreshBar(app.io);
         try app.menu.load(app.io, app.input.text(), app.session);
         app.menu.sync(app.io, &app.input, app.session);
         var visible_input: *Editor = &app.input;
