@@ -11,7 +11,7 @@ import unittest
 
 from mock_agent import reply
 from mock_http import ThreadingHTTPServer, is_prediction
-from test_interjections import Terminal, wait_for
+from test_interjections import Terminal, wait_for, screen
 
 
 def task(name, **extra):
@@ -47,6 +47,9 @@ class GoalTests(unittest.TestCase):
                          tasks=[task("one"), task("two")])
         self.gate = threading.Event()
         self.requests = []
+        self.reports = []
+        self.finish_parent = threading.Event()
+        self.addCleanup(self.finish_parent.set)
         self.reviews = []
         self.child = None
         self.actions = {}
@@ -71,10 +74,23 @@ class GoalTests(unittest.TestCase):
         user = next(m["content"] for m in reversed(messages) if m["role"] == "user")
         with self.lock:
             self.requests.append(user)
-        if user == "start":
+        if user.startswith("[Goal batch · "):
+            self.reports.append(json.loads(user.split("\n", 1)[1]))
+            return None, "Parent received the Goal result"
+        if user == "delegate":
+            if messages[-1]["role"] == "tool":
+                return None, "Delegation finished"
+            return "await tools.agent({prompt:'ordinary child',worktree:{create:'child',branch:'feat/child',base:'HEAD'}})", ""
+        if user == "ordinary child":
+            self.gate.wait(10)
+            return None, "Child response"
+        if user in ("start", "/goal start"):
             if messages[-1]["role"] == "tool":
                 return None, "Handed off"
             return "await tools.goal(" + json.dumps(self.plan) + ")", ""
+        if user == "busy parent":
+            self.finish_parent.wait(10)
+            return "await tools.read({path:'parent-file'})", ""
         if user == "interrupt me":
             self.gate.wait(10)
             return None, "should be canceled"
@@ -110,6 +126,59 @@ class GoalTests(unittest.TestCase):
         self.term.wait_turn("Handed off")
         wait_for(lambda: self.state(), "Goal registered")
 
+    def click(self, text):
+        rows = screen(self.term.wait_frame(text), 120, 32)
+        y = next(i + 1 for i, row in enumerate(rows) if text in row)
+        self.term.send(f"\x1b[<0;6;{y}M\x1b[<0;6;{y}m")
+
+    def test_live_tree_child_view_and_return(self):
+        self.launch()
+        self.term.wait_frame('goal:batch · 0/2 verified')
+        self.term.wait_frame('one · running · step 1')
+        self.term.send('draft text')
+        self.term.wait_frame('draft text')
+        self.click('two · running · step 1')
+        self.term.wait_frame('Esc back · goal:batch/two · read-only')
+        self.term.wait_frame(str(self.base / 'two'))
+        self.gate.set()
+        self.term.wait_frame('implemented')
+        self.assertEqual(self.outcome()['state'], 'completed')
+        self.term.send('\x1b')
+        self.term.wait_frame('draft text')
+        output = self.term.wait_frame('Verified all tasks')
+        self.assertNotIn('two · running', '\n'.join(screen(output, 120, 32)))
+        self.term.send('\x15/agent goal:batch/one\r')
+        self.term.wait_frame('Esc back · goal:batch/one · read-only')
+        self.term.wait_frame('implemented')
+        self.term.send('\x1b')
+        self.term.wait_frame('Handed off')
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.requests), 8)
+        self.assertEqual(len(self.reports), 1)
+        self.assertEqual([r["id"] for r in self.reports[0]["tasks"]], ["one", "two"])
+        for report in self.reports[0]["tasks"]:
+            self.assertEqual(report["summary"], "implemented")
+            self.assertEqual(report["state"], "verified")
+            self.assertIn("exit 0", report["check"])
+            self.assertEqual(report["worktree"], str(self.base / report["id"]))
+
+    def test_ordinary_worktree_child_and_parent_keep_running(self):
+        self.term.send('delegate\r')
+        wait_for(lambda: 'ordinary child' in self.requests, 'ordinary agent started')
+        self.click('a1 [child]')
+        self.term.wait_frame('Esc back · a1 · read-only')
+        self.gate.set()
+        self.term.wait_frame('Child response')
+        self.term.send('\x1b')
+        self.term.wait_turn('Delegation finished')
+        self.term.send('/agent a1\r')
+        self.term.wait_frame('Child response')
+        self.term.send('\x1b')
+        self.term.wait_frame('Delegation finished')
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(len(list((self.home / 'worktrees').glob('project-*/child/.git'))), 1)
+        self.assertFalse((self.cwd / 'child').exists())
+
     def test_handoff_leaves_interactive_session_available(self):
         self.launch()
         wait_for(lambda: sum(r.startswith("Goal: ") for r in self.requests) == 2, "concurrent children")
@@ -120,14 +189,15 @@ class GoalTests(unittest.TestCase):
         result = self.outcome()
         self.assertEqual(result["state"], "completed", result)
         self.assertEqual(len(self.reviews), 1)
-        self.assertEqual(len(self.requests), 8)
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.requests), 9)
         self.assertEqual(self.requests.count("start"), 2)
         self.assertEqual(self.requests.count("other"), 1)
         self.assertFalse((self.cwd / "result").exists())
         for name in ("one", "two"):
             self.assertEqual((self.base / name / "result").read_text(), "ok")
 
-    def test_failed_check_resumes_child_without_waking_parent(self):
+    def test_failed_check_resumes_child_and_reports_only_after_review(self):
         self.plan["tasks"] = [task("one")]
         self.child = lambda prompt: (("await tools.write({path:'result',content:'fixed'})", "")
                                      if "Follow-up:" in prompt else (None, "I am done"))
@@ -138,6 +208,8 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["agent"], "a1")
         self.assertEqual(result["results"][0]["attempts"], 2)
         self.assertEqual(result["reviews"], 1)
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.reports), 1)
         self.assertEqual(self.requests.count("start"), 2)
 
     def test_repeated_failed_check_stops_and_never_claims_success(self):
@@ -156,7 +228,9 @@ class GoalTests(unittest.TestCase):
         self.launch()
         result = self.outcome()
         self.assertEqual(result["state"], "blocked", result)
-        self.assertEqual(len(self.requests), 4)
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.requests), 5)
+        self.assertIn("budget", self.reports[0]["message"].lower())
         self.assertFalse(self.reviews)
 
     def test_dirty_predecessor_never_launches_dependent_checkout(self):
@@ -214,6 +288,7 @@ class GoalTests(unittest.TestCase):
         result = self.outcome()
         self.assertEqual(result["state"], "blocked", result)
         self.term.wait_frame("need a decision")
+        self.term.wait_turn("Parent received the Goal result")
         self.child = None
         self.actions["continue task"] = dict(resume="batch", task="one", prompt="use option B")
         self.term.send("continue task\r")
@@ -223,6 +298,56 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(resumed["state"], "completed", resumed)
         self.assertEqual(result["coordinator"], resumed["coordinator"])
         self.assertEqual(result["deadline_ms"], resumed["deadline_ms"])
+
+    def test_goal_command_is_one_shot(self):
+        self.plan["tasks"] = [task("one")]
+        self.plan["tasks"][0]["worktree"]["create"] = "one"
+        self.term.send("/goal start\r")
+        self.term.wait_turn("Handed off")
+        self.term.wait_frame("one · running · step 1")
+        self.assertFalse(self.reports)
+        self.gate.set()
+        self.term.wait_turn("Parent received the Goal result")
+        self.term.send("other\r")
+        self.term.wait_turn("Unrelated answer")
+        self.assertEqual(self.requests.count("/goal start"), 2)
+        self.assertEqual(len(self.reports), 1)
+        self.assertEqual(len(list((self.home / "worktrees").glob("project-*/one/result"))), 1)
+        record = self.state()
+        data = (self.home / "sessions" / (record["owner"] + ".jsonl")).read_text()
+        messages = [m for row in data.splitlines() for m in json.loads(row).get("messages", [])]
+        self.assertEqual(len([m for m in messages if m.get("source") == "goal"]), 1)
+        self.assertFalse(any(m.get("interjection") for m in messages))
+
+    def test_goal_result_reaches_busy_parent_at_next_step(self):
+        self.launch()
+        (self.cwd / "parent-file").write_text("unchanged")
+        self.term.send("busy parent\r")
+        wait_for(lambda: "busy parent" in self.requests, "model started")
+        self.gate.set()
+        self.term.wait_frame("Verified all tasks")
+        self.assertFalse(self.reports)
+        self.finish_parent.set()
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.reports), 1)
+        self.assertEqual(self.requests.count("busy parent"), 1)
+        data = (self.home / "sessions" / (self.state()["owner"] + ".jsonl")).read_text()
+        steps = [r["turn_step"] for r in map(json.loads, data.splitlines()) if "model_ms" in r]
+        self.assertEqual(steps[-2:], [1, 2])
+
+    def test_goal_result_waits_for_owner_session(self):
+        self.launch()
+        owner = self.state()["owner"]
+        self.term.send("/new\r")
+        self.term.wait_frame("new session")
+        self.gate.set()
+        self.assertEqual(self.outcome()["state"], "completed")
+        self.term.send("other\r")
+        self.term.wait_turn("Unrelated answer")
+        self.assertFalse(self.reports)
+        self.term.send("/resume " + owner + "\r")
+        self.term.wait_turn("Parent received the Goal result")
+        self.assertEqual(len(self.reports), 1)
 
     def test_goal_survives_canceling_an_unrelated_turn(self):
         self.launch()
@@ -273,6 +398,10 @@ class GoalTests(unittest.TestCase):
         self.term.send("/stop goal:batch\r")
         result = self.outcome()
         self.assertEqual(result["state"], "canceled", result)
+        self.term.wait_frame("Goal batch · canceled")
+        self.term.send("other\r")
+        self.term.wait_turn("Unrelated answer")
+        self.assertFalse(self.reports)
         self.assertTrue(any((self.base / name / ".git").exists() for name in ("one", "two")))
 
 

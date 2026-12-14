@@ -609,6 +609,9 @@ pub const Transcript = struct {
                     const display = if (kind == .bash and BashHeading.parse(content, id) != null) content else result;
                     try t.backgroundResult(gpa, kind, id, m.background_ok orelse parsed_ok, display);
                 }
+            } else if (m.source == .goal) {
+                const end = std.mem.indexOfScalar(u8, content, ']') orelse content.len;
+                try t.add(gpa, .info, std.mem.trimStart(u8, content[0..end], "["));
             } else if (m.source == .undo) {
                 try t.add(gpa, .info, content);
             } else if (std.mem.eql(u8, m.role, "user")) {

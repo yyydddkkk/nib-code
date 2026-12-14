@@ -124,6 +124,8 @@ child_costs.by_parent_system joins `parent_session_id` to input parent header sy
 
 Local compaction metadata: `folded_users` on a tool message stores ordered `{start,end}` UTF-8 byte ranges (end exclusive) of inbox user text in that message. They are not sent on the wire. Applying a Step record also restores `reasoning.completion_tokens` from positive Step usage for model-bound reasoning; retained messages carry it through compaction and forks. It is an estimate for replay size, not additional billed usage.
 
+A `source:"goal"` message is an automatic Goal report in the owning Session. Its role on the wire is `user` like other background data, but it is neither user input nor an interjection. The report is committed before the consuming model request, excluded from input history and not automatically resubmitted on replay.
+
 Optional complete-Step `turn_step` is 1-based within Turn; interjections do not start Turns, new resumed Turns reset 1. Old logs estimate user-message boundaries excluding backgrounds and may overcount interjections as Turns. User messages inserted mid-Turn carry `interjection: true` in the log; this field is not sent to providers.
 
 agents/bash_calls report foreground/background counts and background_steps. Valid calls drive foreground; agents roots only, bash includes children; exclude dispatched=false. Background counts prefer independent started, old fallback background: true/id calls. Join ids to finished/lost/source=background results, supporting old background_agent. Count complete main Steps after starting Step/before result insertion, excluding start/consuming requests; median/p90/samples per task. Require same Session, full selected/uninterrupted pairs, no zero-fill across gaps/incomplete pairs.

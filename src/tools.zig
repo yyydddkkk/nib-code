@@ -158,7 +158,7 @@ const all = [_]Tool{
         .run = subagent.agent,
         .doc =
         \\  // No nesting; default shared cwd, partial writes possible.
-        \\  // worktree:{use:path} or {create:path,branch,base} (new branch); same repo, Session-relative, no parent undo.
+        \\  // worktree:{use:path} or {create:name,branch,base} (new branch under $NIB_HOME/worktrees per repo). Same repo; no parent undo.
         \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. Choose one of fork/resume/worktree.
         \\  // Failure:ok:false; args/cancel reject.
         \\  async agent({ prompt, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or background { id }
@@ -169,7 +169,7 @@ const all = [_]Tool{
         .root_only = true,
         .run = @import("tools/goal.zig").goal,
         .doc =
-        \\  // Explicit delegated coding goal only. Returns {id} without occupying this Turn; works while nib stays open. No polling.
+        \\  // Explicit delegation only. /goal asks you to launch this once. Returns {id}; result arrives automatically while nib stays open. No polling.
         \\  // Each task: {id,prompt,worktree,check,after?:[taskId],integrate?:true}; check is a heavy shell validation. base:"@task:id" consumes a clean predecessor commit. integrate verifies all input commits in a new checkout.
         \\  // Query {status:id}, cancel {stop:id,reason}, or unblock {resume:id,task,prompt}. No implicit commit, merge or publication.
         \\  async goal({ id, objective, acceptance, tasks, max_requests = 200, max_attempts = 3, timeout_ms = 3600000 }) {},

@@ -50,7 +50,7 @@ pub const Options = struct {
     termination_grace_ms: u32 = 0,
     max_output_bytes: usize = 8 * 1024 * 1024,
     on_tick: ?struct { ctx: *anyopaque, emit: *const fn (*anyopaque) void } = null,
-    on_line: ?struct { ctx: *anyopaque, emit: *const fn (*anyopaque, []const u8) void } = null,
+    on_line: ?struct { ctx: *anyopaque, emit: *const fn (*anyopaque, []const u8) void, consume: bool = false } = null,
 };
 
 const Group = if (windows) struct {
@@ -198,6 +198,11 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !Result {
                 scanned = line_start;
             }
             scanned = buffered.len;
+            if (observer.consume) {
+                mr.reader(0).toss(line_start);
+                scanned -= line_start;
+                line_start = 0;
+            }
         }
     }
     try mr.checkAnyError();
@@ -298,6 +303,17 @@ test "process observes complete lines before exit without changing collected out
     try testing.expectEqualStrings("first|second|", capture.output.items);
     try testing.expectEqualStrings("first\nsecond\ntrailing", result.output);
     try testing.expect(capture.first.?.durationTo(std.Io.Clock.awake.now(testing.io)).toMilliseconds() >= 200);
+
+    capture.output.clearRetainingCapacity();
+    const consumed = try run(testing.allocator, testing.io, .{
+        .spawn = .{ .argv = &.{ "bash", "-c", "printf 'first\\nsecond\\ntrailing'" }, .stdout = .pipe, .stderr = .ignore },
+        .cancel = &cancel,
+        .timeout_ms = 2000,
+        .on_line = .{ .ctx = &capture, .emit = Capture.line, .consume = true },
+    });
+    defer testing.allocator.free(consumed.output);
+    try testing.expectEqualStrings("first|second|", capture.output.items);
+    try testing.expectEqualStrings("trailing", consumed.output);
 }
 
 test "process returns on shell exit and kills descendants holding stdout" {

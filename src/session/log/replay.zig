@@ -59,7 +59,7 @@ fn restoreBashTasks(a: std.mem.Allocator, calls: []const @import("../../sandbox/
     return if (rows.items.len == 0) null else try rows.toOwnedSlice(a);
 }
 
-fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, record: Record, tasks: *const std.StringHashMap(BashEvent)) !void {
+pub fn restoreToolSummaries(a: std.mem.Allocator, history: []provider.Message, record: Record, tasks: *const std.StringHashMap(BashEvent)) !void {
     for (record.run_results orelse &.{}) |result| {
         if (result.background_id == null) continue;
         for (history[record.from..]) |*message| {

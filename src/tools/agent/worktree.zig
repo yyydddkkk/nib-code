@@ -121,15 +121,18 @@ fn inspect(t: *Tools, a: Allocator, cancel: Cancel, root: []const u8) !Binding {
 pub fn resolve(t: *Tools, a: Allocator, cancel: Cancel, req: Request) !Binding {
     const path = req.use orelse req.create.?;
     if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidWorktreePath;
-    const root = if (req.use != null) try cwd().realPathFileAlloc(t.io, path, a) else try destination(t, a, path);
+    const here = try std.process.currentPathAlloc(t.io, a);
+    const project = try @import("../../session/instructions.zig").projectRoot(t.io, a, here);
+    const parent = try inspect(t, a, cancel, project);
+    const root = if (req.use != null) try cwd().realPathFileAlloc(t.io, path, a) else if (std.fs.path.dirname(path) == null)
+        try managedDestination(t, a, parent, path)
+    else
+        try destination(t, a, path);
+    if (std.mem.eql(u8, root, project)) return error.SameWorktree;
     if (try t.checkWritable(a, root) != null) return error.WorktreeOutsideWritableRoots;
     try t.checkCredentialPath(a, root);
     try t.checkCredentialPath(a, try tools.normalizedPath(t.io, a, try std.fs.path.join(a, &.{ root, "auth.json" })));
 
-    const here = try std.process.currentPathAlloc(t.io, a);
-    const project = try @import("../../session/instructions.zig").projectRoot(t.io, a, here);
-    if (std.mem.eql(u8, root, project)) return error.SameWorktree;
-    const parent = try inspect(t, a, cancel, project);
     if (req.create != null) {
         if (jail.allows(&.{parent.common}, root)) return error.InvalidWorktreePath;
         if (t.sandboxEnabled() and jail.unavailable(t.io) != null) return error.WorktreeSandboxUnavailable;
@@ -145,6 +148,18 @@ pub fn resolve(t: *Tools, a: Allocator, cancel: Cancel, req: Request) !Binding {
         if (!std.mem.eql(u8, target.head, expected)) return error.WorktreeChanged;
     }
     return target;
+}
+
+fn managedDestination(t: *Tools, a: Allocator, repo: Binding, name: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidWorktreePath;
+    const home = try cwd().realPathFileAlloc(t.io, t.data_home orelse return error.MissingDataHome, a);
+    const project = std.fs.path.basename(std.fs.path.dirname(repo.common) orelse repo.root);
+    const key = try std.fmt.allocPrint(a, "{s}-{x}", .{ project, std.hash.Wyhash.hash(0, repo.common) });
+    const dir = try std.fs.path.join(a, &.{ home, "worktrees", key });
+    if (try t.checkWritable(a, dir) != null) return error.WorktreeOutsideWritableRoots;
+    if (!std.mem.eql(u8, dir, try tools.normalizedPath(t.io, a, dir))) return error.InvalidWorktreePath;
+    try cwd().createDirPath(t.io, dir);
+    return destination(t, a, try std.fs.path.join(a, &.{ dir, name }));
 }
 
 fn destination(t: *Tools, a: Allocator, path: []const u8) ![]const u8 {

@@ -441,7 +441,7 @@ pub const Session = struct {
         return std.fmt.allocPrint(a, "{s}/sessions/{s}.images", .{ s.options.home, s.id });
     }
 
-    pub fn turnWithImages(s: *Session, user_text: []const u8, images: []const @import("image.zig").Image, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !void {
+    pub fn turnWithImages(s: *Session, user_text: ?[]const u8, images: []const @import("image.zig").Image, sink: Sink, cancel: *const std.atomic.Value(bool), detail: *?[]u8) !void {
         if (s.tools.background.log == null) s.tools.background.log = &s.log;
         try s.undo_history.begin(&s.tools, s.gpa);
         defer {
@@ -488,7 +488,7 @@ pub const Session = struct {
         defer partial.deinit(s.gpa);
         const attached = try s.history_arena.allocator().alloc(@import("image.zig").Image, images.len);
         for (images, attached) |item, *copy| copy.* = try item.clone(s.history_arena.allocator());
-        try pending.append(s.gpa, .{ .role = "user", .content = try prompt.turnBudgetText(s.history_arena.allocator(), s.history.items[0].content orelse "", s.cfg.limits.max_steps, try s.expandSkills(user_text)), .images = if (images.len > 0) attached else null });
+        if (user_text) |text| try pending.append(s.gpa, .{ .role = "user", .content = try prompt.turnBudgetText(s.history_arena.allocator(), s.history.items[0].content orelse "", s.cfg.limits.max_steps, try s.expandSkills(text)), .images = if (images.len > 0) attached else null });
         s.usage = .{};
         s.steps = 0;
         try sink.emit(sink.ctx, .{ .usage = s.usage });

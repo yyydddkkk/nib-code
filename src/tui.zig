@@ -52,6 +52,7 @@ pub const Event = union(enum) {
     run_end: struct { background_id: ?[]const u8 = null, ok: bool, output: []u8, changes: ChangeText, tool_summary: ?ToolSummary = null },
     retry: []u8,
     notice: []u8,
+    goal: struct { owner: [32]u8, notice: ?[]u8 },
     user_inserted: u64,
     done,
     turn_end: TurnSummary,
@@ -81,7 +82,7 @@ pub const Event = union(enum) {
 
     pub fn flushesVisible(event: Event) bool {
         return switch (event) {
-            .delta, .tick, .model_activity, .usage, .progress, .tool_activity => false,
+            .delta, .tick, .goal, .model_activity, .usage, .progress, .tool_activity => false,
             else => true,
         };
     }
@@ -110,6 +111,7 @@ pub const Event = union(enum) {
                 if (r.tool_summary) |summary| summary.deinit(gpa);
             },
             .retry, .notice, .issue => |text| gpa.free(text),
+            .goal => |g| if (g.notice) |text| gpa.free(text),
             .prediction => |p| gpa.free(p.text),
             .failed => |failure| gpa.free(failure.message),
             .progress => |p| {
@@ -211,7 +213,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
 
     try app.transcript.addHistory(gpa, session.history.items);
     for (session.history.items) |m| {
-        if (m.source != .undo and std.mem.eql(u8, m.role, "user")) try app.input.remember(gpa, m.content orelse "");
+        if (m.source != .undo and m.source != .goal and std.mem.eql(u8, m.role, "user")) try app.input.remember(gpa, m.content orelse "");
     }
 
     var frames: Frames = .{};
@@ -223,7 +225,12 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
         const old_link = app.link;
         const motion = event == .mouse and event.mouse.type == .motion and !app.selection.active and app.scroll.scrollbar_grab == null;
         if (!buffering_paste and !motion and event.flushesVisible()) app.transcript.flushVisible();
-        if (!try app.handle(event) or app.reload) break;
+        if (!try app.dispatch(event) or app.reload) break;
+        if (goals) |manager| {
+            if (app.turn == null and !app.flow.active() and !app.signed_out and manager.hasReport(io, app.session.id)) {
+                try app.startTurnWithImages(null, &.{});
+            }
+        }
         if (buffering_paste) continue;
         if (motion and old_hover == app.hovered and old_hover_row == app.hovered_row and std.meta.eql(old_link, app.link)) continue;
         const refresh = event.refresh();
@@ -234,15 +241,18 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
             frames.activity_interval_ms = if (app.orbital_display.last != null) orbit.interval_ms else Frames.animation_ms;
             frames.painted(frame_start);
         }
-        ticker.busy.store(frames.pending or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
+        ticker.busy.store(frames.pending or (app.viewer != null and app.viewer.?.dirty) or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
     }
     return app.reload;
 }
 
-fn goalNotice(ctx: *anyopaque, message: []const u8) void {
+fn goalNotice(ctx: *anyopaque, owner: []const u8, message: ?[]const u8) void {
     const app: *App = @ptrCast(@alignCast(ctx));
-    const copy = app.gpa.dupe(u8, message) catch return;
-    if (!(app.loop.tryPostEvent(.{ .notice = copy }) catch false)) app.gpa.free(copy);
+    if (owner.len != 32) return;
+    const copy = if (message) |text| app.gpa.dupe(u8, text) catch return else null;
+    if (!(app.loop.tryPostEvent(.{ .goal = .{ .owner = owner[0..32].*, .notice = copy } }) catch false)) {
+        if (copy) |text| app.gpa.free(text);
+    }
 }
 
 fn pathsReady(ctx: *anyopaque) void {
@@ -295,6 +305,8 @@ pub const App = struct {
     reflecting: ?[]u8 = null,
     issues: ?*reflect.Issues = null,
     transcript: Transcript = .{},
+    goals: @import("tui/agent_tree.zig").Goals = .{},
+    viewer: ?@import("tui/agent_view.zig").Viewer = null,
     input: Editor = .{},
     pasting: bool = false,
     paste_buf: std.ArrayList(u8) = .empty,
@@ -356,6 +368,8 @@ pub const App = struct {
         while (app.loop.queue.drain()) |event| event.deinit(app.gpa);
         app.loop.queue.mutex.unlock(app.io);
         app.menu.deinit();
+        app.goals.deinit(app.gpa);
+        if (app.viewer) |*viewer| viewer.deinit(app.io, app.gpa);
         app.transcript.deinit(app.gpa);
         app.input.deinit(app.gpa);
         app.prompt_view.deinit(app.gpa);
@@ -376,7 +390,63 @@ pub const App = struct {
 
     fn idleProgress(ctx: *anyopaque, progress: @import("session/events.zig").Progress) !void {
         const app: *App = @ptrCast(@alignCast(ctx));
-        try app.transcript.progress(app.gpa, progress);
+        try app.agentProgress(progress);
+    }
+
+    fn agentProgress(app: *App, progress: @import("session/events.zig").Progress) !void {
+        var p = progress;
+        var buf: [512]u8 = undefined;
+        if (p.kind == .agent) if (app.session.tools.agent_sessions.worktree(app.io, p.id)) |wt| {
+            var end = @min(240, p.prompt.len);
+            while (end > 0 and end < p.prompt.len and p.prompt[end] & 0xc0 == 0x80) end -= 1;
+            p.prompt = std.fmt.bufPrint(&buf, "[{s}] {s}", .{ std.fs.path.basename(wt.root), p.prompt[0..end] }) catch p.prompt;
+        };
+        try app.transcript.progress(app.gpa, p);
+    }
+
+    pub fn openAgent(app: *App, name: []const u8) void {
+        if (app.viewer != null or app.flow.active()) return;
+        app.viewer = @import("tui/agent_view.zig").Viewer.open(app.session, app.gpa, name) catch |err| {
+            app.notice = std.fmt.bufPrint(&app.notice_buf, "Agent unavailable · {s}", .{@errorName(err)}) catch "Agent unavailable";
+            return;
+        };
+        app.selection.clear();
+        app.hovered = null;
+        app.link = null;
+        app.quit_armed = false;
+    }
+
+    fn dispatch(app: *App, event: Event) !bool {
+        const gpa = app.gpa;
+        if (app.viewer) |*viewer| switch (event) {
+            .key_press => |k| {
+                if (!app.pasting and !viewer.key(k, app.vx.window().height)) {
+                    viewer.deinit(app.io, gpa);
+                    app.viewer = null;
+                }
+                return true;
+            },
+            .paste_start, .paste_end => {
+                app.pasting = event == .paste_start;
+                return true;
+            },
+            .mouse => |m| {
+                viewer.mouse(m);
+                return true;
+            },
+            .goal, .progress, .done, .failed, .background, .run_end => viewer.dirty = true,
+            else => {},
+        };
+        if (event == .mouse) {
+            const m = event.mouse;
+            if (!app.selection.active and app.scroll.scrollbar_grab == null) {
+                if (app.goals.mouse(m)) |target| {
+                    if (target.len > 0) app.openAgent(target);
+                    return true;
+                }
+            }
+        }
+        return app.handle(event);
     }
 
     /// False to quit.
@@ -464,7 +534,9 @@ pub const App = struct {
                     }
                 }
                 if (app.selection.takeClick()) |c| {
-                    if (!app.openClick(c.entry, c.row, m)) app.clickEntry(c.entry, c.row);
+                    if (app.transcript.entries.items[c.entry].agentAt(c.row)) |agent| {
+                        app.openAgent(agent);
+                    } else if (!app.openClick(c.entry, c.row, m)) app.clickEntry(c.entry, c.row);
                 }
                 if (app.selection.active and app.selection.history != null) {
                     if (app.body) |body| app.scroll.top = body.top;
@@ -549,8 +621,13 @@ pub const App = struct {
                 const line = std.fmt.bufPrint(&app.retry_detail, "{s}", .{msg}) catch app.retry_detail[0..0];
                 app.retry_len = line.len;
             },
+            .goal => |g| {
+                if (g.notice) |msg| {
+                    if (app.session.tools.goals) |manager| manager.reap(app.io, gpa);
+                    if (std.mem.eql(u8, &g.owner, app.session.id)) try app.transcript.add(gpa, .info, msg);
+                }
+            },
             .notice => |msg| {
-                if (app.session.tools.goals) |manager| manager.reap(app.io, gpa);
                 if (app.turn != null and app.turn.?.compact) {
                     try app.commandResult(.info, msg);
                 } else if (std.mem.startsWith(u8, msg, "hook ") and !std.mem.startsWith(u8, msg, "hook turn_end ")) {
@@ -564,7 +641,7 @@ pub const App = struct {
             },
             .progress => |p| {
                 if (app.transcript.progressChanged(p)) app.activity.progress(.now(app.io, .awake));
-                try app.transcript.progress(gpa, p);
+                try app.agentProgress(p);
             },
             .background => |b| {
                 if (b.hook_notice) |notice| try app.transcript.backgroundHookNotice(gpa, b.id, notice);
@@ -846,6 +923,16 @@ pub const App = struct {
         try app.startTurnWithImages(line, app.input.sent_images.items);
     }
 
+    pub fn startGoal(app: *App, arg: []const u8) !void {
+        if (arg.len == 0) return app.commandResult(.err, "usage: /goal <task>");
+        if (app.session.tools.goals == null or std.mem.indexOf(u8, app.session.history.items[0].content orelse "", "async goal(") == null)
+            return app.commandResult(.err, "Goals unavailable in this Session · start a new Session");
+        if (!app.credentialed()) return app.commandResult(.err, "No provider · /provider to sign in");
+        app.scroll = .{};
+        const text = try std.fmt.allocPrint(app.gpa, "/goal {s}", .{arg});
+        try app.startTurnWithImages(text, app.input.sent_images.items);
+    }
+
     pub fn startSideRequest(app: *App, question: []const u8) void {
         if (question.len == 0) {
             app.notice = "Usage: /btw <question>";
@@ -869,10 +956,10 @@ pub const App = struct {
         return app.startTurnWithImages(text, &.{});
     }
 
-    fn startTurnWithImages(app: *App, text: []u8, images: []const @import("image.zig").Image) !void {
-        errdefer app.gpa.free(text);
+    fn startTurnWithImages(app: *App, text: ?[]u8, images: []const @import("image.zig").Image) !void {
+        errdefer if (text) |prompt| app.gpa.free(prompt);
         app.dropPrediction();
-        try app.transcript.add(app.gpa, .user, text);
+        if (text) |prompt| try app.transcript.add(app.gpa, .user, prompt);
         app.turn = try Turn.spawnWithImages(app.gpa, app.session, app.loop, text, images, false);
         app.live_steps = 0;
         app.turn_runs = 0;
@@ -1174,6 +1261,14 @@ pub const App = struct {
     }
 
     fn render(app: *App) !void {
+        if (app.viewer) |*viewer| {
+            viewer.draw(app.io, app.gpa, app.vx.window(), .{ .cfg = app.cfg, .user_bg = app.user_bg, .code_bg = app.code_bg });
+            try app.vx.render(app.w);
+            try app.orbital_display.clear(app.w);
+            try app.w.flush();
+            return;
+        }
+        if (app.session.tools.goals) |manager| try app.goals.update(app.gpa, app.io, manager, app.session.id);
         try app.menu.load(app.io, app.input.text(), app.session);
         app.menu.sync(app.io, &app.input, app.session);
         var visible_input: *Editor = &app.input;
@@ -1195,6 +1290,7 @@ pub const App = struct {
         const empty = app.transcript.entries.items.len == 0;
         if (!empty) app.title_loaded = false;
         const s: status.Status = .{
+            .goals = &app.goals,
             .cfg = app.cfg,
             .user_bg = app.user_bg,
             .code_bg = app.code_bg,

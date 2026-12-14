@@ -47,6 +47,7 @@ pub const Entry = struct {
     tool_summary: ?ToolSummary = null,
     task_id: ?[]const u8 = null,
     agent_tree: AgentTree = .{},
+    agent_start: ?u16 = null,
     /// One-line summary of a collapsible entry. vaxis keeps printed slices
     /// until render, so this must outlive draw(); see `refreshLabel`.
     label: std.ArrayList(u8) = .empty,
@@ -315,7 +316,9 @@ pub const Entry = struct {
         var rows = if (!simple_title and e.title_wraps) @max(1, heading.row +| @intFromBool(heading.col > 0)) else 1;
         if (!commit) e.title_rows = rows;
         rows = run_details.drawFiles(e, win, commit, rows);
+        if (!commit) e.agent_start = null;
         if (simple_title and e.run != .running) return rows;
+        if (!commit and simple_title) e.agent_start = rows;
         if (simple_title) return rows +| e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
         if (!e.details.expanded(e) and e.changes.files.len == 0 and e.changes.summary.len > 0) {
             const r = win.child(.{ .x_off = 2, .y_off = rows }).printSegment(.{ .text = e.changes.summary, .style = .{ .dim = true } }, .{ .wrap = .word, .commit = commit });
@@ -329,8 +332,21 @@ pub const Entry = struct {
             _ = win.child(.{ .x_off = 2, .y_off = rows }).printSegment(.{ .text = e.hook_notice.items, .style = .{ .fg = .{ .index = 3 } } }, .{ .wrap = .none, .commit = commit });
             rows +|= 1;
         }
+        if (!commit) e.agent_start = rows;
         rows +|= e.agent_tree.print(win.child(.{ .y_off = rows }), commit);
         return rows;
+    }
+
+    pub fn agentAt(e: *const Entry, row: u16) ?[]const u8 {
+        const start = e.agent_start orelse return null;
+        if (row < start or e.operation_states.items.len != 0) return null;
+        var n = row - start;
+        for (e.agents.items) |p| {
+            if (p.kind == .run) continue;
+            if (n == 0) return if (p.kind == .agent) p.id else null;
+            n -= 1;
+        }
+        return null;
     }
 
     pub const Control = struct { first: u16, rows: u16, action: ?run_details.Action = null, group: ?usize = null };

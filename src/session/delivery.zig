@@ -16,6 +16,14 @@ pub const StepDelivery = struct {
     hold_inbox: bool = false,
 
     pub fn beforeRequest(d: *StepDelivery) !void {
+        const s = d.session;
+        if (s.tools.goals) |manager| {
+            while (manager.takeReport(s.io, s.id)) |report| {
+                defer s.gpa.free(report);
+                const messages = [_]provider.Message{.{ .role = "user", .source = .goal, .content = try s.history_arena.allocator().dupe(u8, report) }};
+                try s.commit(s.history.items.len, &messages, s.context_tokens + compaction.estimateTokens(&messages, s.cfg), null);
+            }
+        }
         if (!d.hold_inbox) try insert(d.session, d.pending, d.sink, false);
     }
 
