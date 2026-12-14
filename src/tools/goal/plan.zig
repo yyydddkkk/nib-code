@@ -98,7 +98,10 @@ pub const Result = struct {
 
 pub const State = enum { running, completed, blocked, canceled, interrupted };
 
+pub const Times = @import("../../session/events.zig").AgentTimes;
+
 pub const Record = struct {
+    task_times: ?[]Times = null,
     plan: Plan,
     owner: []const u8,
     cwd: []const u8,
@@ -149,6 +152,7 @@ pub const Record = struct {
         const r = try std.json.parseFromSliceLeaky(Record, a, bytes, .{});
         try r.plan.validate();
         if (r.results.len != r.plan.tasks.len) return error.InvalidGoalRecord;
+        if (r.task_times) |times| if (times.len != r.results.len) return error.InvalidGoalRecord;
         return r;
     }
 };

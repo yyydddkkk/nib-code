@@ -62,7 +62,6 @@ pub const Viewer = struct {
     child: [32]u8 = undefined,
     preview: std.ArrayList(u8) = .empty,
     streaming: bool = false,
-    title: []u8,
     offset: u64 = 0,
     length: usize = 0,
     last: ?std.Io.Clock.Timestamp = null,
@@ -86,17 +85,12 @@ pub const Viewer = struct {
         defer lines.deinit();
         const header = try schema.parseRecord(a, try lines.next() orelse return error.AgentUnavailable);
         if (!std.mem.eql(u8, header.parent_session_id orelse "", target.parent)) return error.AgentSessionParentMismatch;
-        const title = try std.fmt.allocPrint(gpa, "Esc back · {s} · read-only · {s}", .{ name, header.cwd orelse "" });
-        for (title) |*ch| if (ch.* < 32 or ch.* == 127) {
-            ch.* = ' ';
-        };
-        return .{ .file = file, .child = target.child[0..32].*, .title = title, .offset = lines.offset, .length = header.messages.len };
+        return .{ .file = file, .child = target.child[0..32].*, .offset = lines.offset, .length = header.messages.len };
     }
 
     pub fn deinit(v: *Viewer, io: std.Io, gpa: Allocator) void {
         v.file.close(io);
         v.preview.deinit(gpa);
-        gpa.free(v.title);
         v.transcript.deinit(gpa);
     }
 
@@ -147,6 +141,12 @@ pub const Viewer = struct {
         if (v.dirty) try v.read(s.io, gpa);
         const manager = s.tools.goals orelse return;
         try manager.streams.copy(s.io, gpa, v.child, v.length, &v.preview);
+        if (v.streaming and v.preview.items.len == 0) {
+            // The child can finish between two throttled log reads.
+            v.last = null;
+            try v.read(s.io, gpa);
+            try manager.streams.copy(s.io, gpa, v.child, v.length, &v.preview);
+        }
         const text = v.preview.items;
         if (v.streaming) {
             const old = v.transcript.lastAnswer().?;
@@ -162,15 +162,13 @@ pub const Viewer = struct {
         }
     }
 
-    pub fn draw(v: *Viewer, win: vaxis.Window, status: @import("status.zig").Status) void {
-        win.clear();
-        win.hideCursor();
+    pub fn draw(v: *Viewer, body: vaxis.Window, status: @import("status.zig").Status) void {
         v.frame = null;
-        if (win.height == 0 or win.width == 0) return;
-        const label = if (v.failed) "Esc back · Agent history unavailable" else v.title;
-        _ = win.child(.{ .height = 1 }).printSegment(.{ .text = label, .style = .{ .dim = true } }, .{ .wrap = .none });
-        if (win.height == 1) return;
-        const body = win.child(.{ .y_off = 1, .height = win.height - 1, .x_off = @min(1, win.width - 1), .width = @max(1, win.width -| 2) });
+        if (body.height == 0 or body.width == 0) return;
+        if (v.failed) {
+            _ = body.printSegment(.{ .text = "Agent history unavailable", .style = .{ .dim = true } }, .{});
+            return;
+        }
         const entries = v.transcript.entries.items;
         if (entries.len == 0) {
             _ = body.printSegment(.{ .text = "Waiting for output", .style = .{ .dim = true } }, .{});
@@ -224,7 +222,6 @@ test "read-only viewer follows committed Steps across a partial write and compac
     defer writer.close(t.io);
     var viewer: Viewer = .{
         .file = try tmp.dir.openFile(t.io, "child", .{}),
-        .title = try t.allocator.dupe(u8, "agent"),
         .length = 1,
     };
     defer viewer.deinit(t.io, t.allocator);

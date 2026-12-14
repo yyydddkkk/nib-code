@@ -14,6 +14,7 @@ pub const Manager = struct {
     jobs: std.ArrayList(*Job) = .empty,
     notify: ?struct { ctx: *anyopaque, send: *const fn (*anyopaque, []const u8, ?[]const u8) void } = null,
     revision: std.atomic.Value(usize) = .init(0),
+    finished_revision: std.atomic.Value(usize) = .init(0),
     reports: std.ArrayList(Report) = .empty,
     reports_mutex: std.Io.Mutex = .init,
 
@@ -216,6 +217,7 @@ const Job = struct {
         const notice = j.finish(a, reason) catch "Goal result unavailable";
         j.manager.streams.forget(j.io, j.gpa, &j.board);
         j.done.store(true, .release);
+        _ = j.manager.finished_revision.fetchAdd(1, .release);
         j.manager.changed(j.owner, notice);
     }
 

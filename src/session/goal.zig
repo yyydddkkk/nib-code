@@ -48,9 +48,13 @@ const Attempt = struct {
     thread: ?std.Thread = null,
     output: ?[]const u8 = null,
     failure: ?[]const u8 = null,
+    ended_ns: i64 = undefined,
 
     fn execute(job: *Attempt) void {
-        defer job.queue.putOneUncancelable(job.t.io, job.index) catch unreachable;
+        defer {
+            job.ended_ns = plan.Times.now(job.t.io);
+            job.queue.putOneUncancelable(job.t.io, job.index) catch unreachable;
+        }
         const result = @import("../tools/agent.zig").agent(job.t, job.gpa, job.args) catch |err| {
             job.failure = @errorName(err);
             return;
@@ -108,7 +112,7 @@ const Runner = struct {
 
     fn save(self: *Runner) !void {
         try self.r.save(self.s.io, self.s.gpa, self.dir);
-        @import("../tools/goal/live.zig").states(self.s.io, self.s.gpa, self.r.results);
+        @import("../tools/goal/live.zig").states(self.s.io, self.s.gpa, self.r);
     }
 
     fn stop(self: *Runner, state: plan.State, message: []const u8) !void {
@@ -176,6 +180,7 @@ const Runner = struct {
             .timeout_ms = @max(1, self.r.deadline_ms - plan.now(self.s.io)),
         }, .{ .emit_null_optional_fields = false });
         job.* = .{ .index = i, .t = &self.s.tools, .gpa = self.s.gpa, .queue = queue, .args = args };
+        self.r.task_times.?[i] = .{ .started_ns = plan.Times.now(self.s.io) };
         result.state = .running;
         result.attempts += 1;
         try self.save();
@@ -209,6 +214,7 @@ const Runner = struct {
     fn completed(self: *Runner, i: usize, job: *Attempt) !void {
         const result = &self.r.results[i];
         const previous = result.report;
+        self.r.task_times.?[i].ended_ns = job.ended_ns;
         try job.collect(self.a, result);
         if (result.state == .verified and self.r.plan.tasks[i].integrate and !try self.integrated(i)) {
             result.state = .failed;
@@ -325,6 +331,10 @@ pub fn run(s: *Session, dir: []const u8, cancel: *std.atomic.Value(bool)) !void 
     if (!std.mem.eql(u8, runner.r.owner, s.parent_session_id orelse return error.MissingSessionId)) return error.GoalMismatch;
     if (runner.r.coordinator) |id| if (!std.mem.eql(u8, s.id, id)) return error.GoalMismatch;
     runner.r.coordinator = s.id;
+    if (runner.r.task_times == null) {
+        runner.r.task_times = try a.alloc(plan.Times, runner.r.results.len);
+        @memset(runner.r.task_times.?, .{});
+    }
     try runner.save();
     s.tools.depth = 0;
     s.tools.background.log = &s.log;

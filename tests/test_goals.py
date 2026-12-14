@@ -54,6 +54,7 @@ class GoalTests(unittest.TestCase):
         self.finish_parent = threading.Event()
         self.addCleanup(self.finish_parent.set)
         self.reviews = []
+        self.review_gate = None
         self.child = None
         self.actions = {}
         self.action_results = {}
@@ -80,10 +81,17 @@ class GoalTests(unittest.TestCase):
         if user.startswith("[Goal batch · "):
             self.reports.append(json.loads(user.split("\n", 1)[1]))
             return None, "Parent received the Goal result"
+        if user.startswith("[background agent "):
+            return None, "Result received"
+        if user == "observe background":
+            if messages[-1]["role"] == "user":
+                return "await tools.agent({prompt:'ordinary child', background:true})", ""
+            self.finish_parent.wait(30)
+            return None, "Observed"
         if user == "delegate":
             if messages[-1]["role"] == "tool":
                 return None, "Delegation finished"
-            return "await tools.agent({prompt:'ordinary child',worktree:{create:'child',branch:'feat/child',base:'HEAD'}})", ""
+            return "await tools.agent({title:'Check portability',prompt:'ordinary child',worktree:{create:'child',branch:'feat/child',base:'HEAD'}})", ""
         if user == "ordinary child":
             self.gate.wait(10)
             return None, "Child response"
@@ -112,6 +120,8 @@ class GoalTests(unittest.TestCase):
                 return self.child(user)
             return "await tools.write({path:'result',content:'ok'})", ""
         self.reviews.append(json.loads(user))
+        if self.review_gate is not None:
+            self.review_gate.wait(20)
         if self.decisions:
             return None, json.dumps(self.decisions.pop(0))
         return None, json.dumps(dict(action="accept", message="Verified all tasks"))
@@ -145,29 +155,32 @@ class GoalTests(unittest.TestCase):
         self.term.send('draft text')
         self.term.wait_frame('draft text')
         self.term.send('\x1b[1;2D')
-        self.term.wait_frame('goal:batch/one')
+        self.term.wait_frame('goal:batch/two · running')
         self.term.wait_frame('Live prefix:')
         self.term.send('\x1b[B')
-        self.term.wait_frame('Esc back · goal:batch/two · read-only')
+        self.term.wait_frame('goal:batch/one · running')
         self.term.send('\x1b[A')
-        self.term.wait_frame('Esc back · goal:batch/one · read-only')
-        self.click('goal:batch/two')
-        self.term.wait_frame('Esc back · goal:batch/two · read-only')
+        self.term.wait_frame('goal:batch/two · running')
+        self.click('● one')
+        self.term.wait_frame('goal:batch/one · running')
         self.term.send('\r')
-        self.term.wait_frame(str(self.base / 'two'))
+        wait_for(lambda: screen(self.term.read(), 120, 32)[0].startswith('  one'), 'full-screen title')
+        full = screen(self.term.wait_frame('goal:batch/one · running'), 120, 32)
+        self.assertNotIn(str(self.base), '\n'.join(full))
         self.term.send('\x1b')
-        self.term.wait_frame('goal:batch/one')
+        self.term.wait_frame('● two')
         self.term.wait_frame('Live prefix:')
         self.stream_gate.set()
         self.term.wait_frame('implemented')
         self.assertEqual(self.outcome()['state'], 'completed')
+        self.term.wait_frame('Goal batch · 2/2 verified · completed')
         self.term.send('\x1b')
         self.term.wait_frame('draft text')
         output = self.term.wait_frame('Verified all tasks')
         self.assertNotIn('goal:batch/two', '\n'.join(screen(output, 120, 32)))
         self.term.wait_frame('Agents · 2 completed')
         self.term.send('\x15/agent goal:batch/one\r')
-        self.term.wait_frame('Esc back · goal:batch/one · read-only')
+        self.term.wait_frame('goal:batch/one · completed')
         self.term.wait_frame('implemented')
         self.term.send('\x1b')
         self.term.wait_frame('Handed off')
@@ -181,23 +194,93 @@ class GoalTests(unittest.TestCase):
             self.assertIn("exit 0", report["check"])
             self.assertEqual(report["worktree"], str(self.base / report["id"]))
 
+    def test_goal_status_is_detail_not_an_agent(self):
+        self.review_gate = threading.Event()
+        self.addCleanup(self.review_gate.set)
+        self.decisions.append(dict(action='blocked', message='Needs review'))
+        self.plan['tasks'] = [task('one'), task('two', after=['one'])]
+        self.gate.set()
+        def child(user):
+            if 'Task two:' in user:
+                self.finish_parent.wait(20)
+            return 'await tools.write({path:"result",content:"ok"})', ''
+
+        self.child = child
+        self.launch()
+        self.term.wait_frame('Agents · 1 running · 1 completed')
+        self.term.send('\x1b[1;2D')
+        frame = screen(self.term.wait_frame('Goal batch · 1/2 verified · running'), 120, 32)
+        self.assertIn('● two', frame[3][:38])
+        self.assertIn('feat/two', frame[4][:38])
+        self.assertIn('Goal batch · 1/2 verified · running', frame[3][40:])
+        self.finish_parent.set()
+        self.term.wait_frame('Goal batch · 2/2 verified · reviewing')
+        self.review_gate.set()
+        self.term.wait_frame('Goal batch · 2/2 verified · blocked')
+        self.term.wait_frame('2 completed')
+        self.term.send('\x1b[1;2C')
+        frame = screen(self.term.wait_frame('Shift+←'), 120, 32)
+        self.assertFalse(any('verified' in row for row in frame if 'Shift+←' in row))
+        self.term.wait_turn('Parent received the Goal result')
+
+    def test_idle_agents_bar_and_running_first(self):
+        self.term.send('delegate\r')
+        wait_for(lambda: 'ordinary child' in self.requests, 'ordinary agent started')
+        self.gate.set()
+        self.term.wait_turn('Delegation finished')
+        self.gate.clear()
+        self.launch()
+        main = screen(self.term.wait_frame('Agents · 2 running · 1 completed'), 120, 32)
+        self.assertNotIn('goal:batch/', next(row for row in main if 'Shift+←' in row))
+        self.term.send('\x1b[1;2D')
+        frame = screen(self.term.wait_frame('goal:batch/two · running'), 120, 32)
+        self.assertIn('● two', frame[3][:38])
+        self.assertIn('feat/two', frame[4][:38])
+        self.assertIn('● one', frame[5][:38])
+        self.assertIn('Recent', frame[8][:38])
+        self.assertIn('✓ Check portability', frame[10][:38])
+        wait_for(lambda: screen(self.term.read(), 120, 32)[3][:38] != frame[3][:38], 'elapsed time advances')
+        self.gate.set()
+        frame = screen(self.term.wait_frame('3 completed'), 120, 32)
+        self.assertNotIn('Recent', '\n'.join(frame))
+        self.assertIn('✓ Check portability', frame[5][:38])
+        self.term.wait_frame('goal:batch/two · completed · took')
+        self.term.send('\x1b[1;2C')
+        self.term.wait_turn('Parent received the Goal result')
+
+    def test_agents_bar_refreshes_while_parent_waits_for_model(self):
+        self.term.send('observe background\r')
+        wait_for(lambda: self.requests.count('observe background') == 2, 'parent request stalled')
+        self.term.wait_frame('Agents · 1 running')
+        self.gate.set()
+        frame = screen(self.term.wait_frame('Agents · 1 completed'), 120, 32)
+        i = next(i for i, row in enumerate(frame) if 'Agents · 1 completed' in row)
+        self.assertFalse(frame[i - 1].strip(), frame)
+        self.assertIn('Waiting for model', frame[i + 1])
+        self.finish_parent.set()
+        self.term.wait_turn('Result received')
+
     def test_agents_page_observes_stream_without_sending_input(self):
         self.stream_gate = threading.Event()
         self.addCleanup(self.stream_gate.set)
         self.gate.set()
         self.term.send('delegate\r')
         self.click('Agents · 1 running')
-        self.term.wait_frame('Live prefix:')
+        frame = screen(self.term.wait_frame('Live prefix:'), 120, 32)
+        self.assertIn('Check portability', frame[0][40:])
+        self.assertIn('feat/child', frame[4][:38])
         self.term.send('ignored text\r')
         self.term.wait_frame('read-only')
         self.stream_gate.set()
         frame = screen(self.term.wait_frame('Live prefix: Child response'), 120, 32)
         self.assertEqual(sum(row.count('Live prefix:') for row in frame), 1)
         self.assertFalse(any('Mock agent step.' in row for row in frame))
+        self.assertFalse(any('verified ·' in row for row in frame))
         self.term.send('\x1b[1;2C')
         self.term.wait_turn('Delegation finished')
         self.term.wait_frame('Agents · 1 completed')
         self.term.send('/agents\r')
+        self.term.wait_frame('a1 · completed · took')
         self.term.wait_frame('Live prefix: Child response')
         self.term.send('\x1b[1;2C')
         self.term.wait_frame('Delegation finished')
@@ -207,7 +290,8 @@ class GoalTests(unittest.TestCase):
         self.term.send('delegate\r')
         wait_for(lambda: 'ordinary child' in self.requests, 'ordinary agent started')
         self.click('a1 [child]')
-        self.term.wait_frame('Esc back · a1 · read-only')
+        self.term.wait_frame('a1 · running')
+        self.term.wait_frame('feat/child')
         self.gate.set()
         self.term.wait_frame('Child response')
         self.term.send('\x1b')
@@ -347,7 +431,7 @@ class GoalTests(unittest.TestCase):
         self.term.wait_turn("Handed off")
         self.term.wait_frame('Agents · 1 running')
         self.term.send('\x1b[1;2D')
-        self.term.wait_frame('step 1 · feat/one')
+        self.term.wait_frame('feat/one')
         self.term.send('\x1b[1;2C')
         self.assertFalse(self.reports)
         self.gate.set()

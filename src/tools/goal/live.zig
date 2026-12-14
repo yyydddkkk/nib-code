@@ -14,7 +14,7 @@ pub const Activity = struct {
 };
 
 pub const Event = union(enum) {
-    states: []const State,
+    states: struct { goal: plan.State, tasks: []const State, times: []const plan.Times },
     activity: Activity,
     preview: @import("../agent/preview.zig").Delta,
 };
@@ -30,10 +30,11 @@ pub fn send(io: std.Io, gpa: Allocator, event: Event) void {
     std.Io.File.stdout().writeStreamingAll(io, line) catch {};
 }
 
-pub fn states(io: std.Io, gpa: Allocator, results: []const plan.Result) void {
+pub fn states(io: std.Io, gpa: Allocator, record: plan.Record) void {
+    const results = record.results;
     var buf: [32]State = undefined;
     for (results, 0..) |r, i| buf[i] = r.state;
-    send(io, gpa, .{ .states = buf[0..results.len] });
+    send(io, gpa, .{ .states = .{ .goal = record.state, .tasks = buf[0..results.len], .times = record.task_times orelse &.{} } });
 }
 
 fn first(items: []const []const u8) []const u8 {
@@ -56,7 +57,9 @@ pub fn activity(io: std.Io, gpa: Allocator, index: usize, p: Progress) void {
 
 pub const Row = struct {
     id: []const u8,
-    worktree: []const u8,
+    branch: ?[]const u8,
+    checkout: ?[]const u8,
+    times: plan.Times = .{},
     state: State,
     progress: ?Activity = null,
 };
@@ -64,11 +67,13 @@ pub const Row = struct {
 pub const Snapshot = struct {
     id: []const u8,
     rows: []const Row,
+    state: plan.State,
 };
 
 pub const Board = struct {
     mutex: std.Io.Mutex = .init,
     rows: []Row,
+    state: plan.State,
     latest: [32]?std.json.Parsed(Event) = @splat(null),
 
     pub fn init(a: Allocator, record: plan.Record) !Board {
@@ -76,11 +81,12 @@ pub const Board = struct {
         for (rows, record.plan.tasks, record.results) |*row, task, result| {
             row.* = .{
                 .id = try a.dupe(u8, task.id),
-                .worktree = try a.dupe(u8, task.worktree.branch orelse task.worktree.use orelse task.worktree.create.?),
+                .branch = if (task.worktree.branch) |branch| try a.dupe(u8, branch) else null,
+                .checkout = if (task.worktree.use) |path| try a.dupe(u8, path) else null,
                 .state = result.state,
             };
         }
-        return .{ .rows = rows };
+        return .{ .rows = rows, .state = record.state };
     }
 
     pub fn deinit(board: *Board) void {
@@ -98,8 +104,10 @@ pub const Board = struct {
         defer board.mutex.unlock(io);
         switch (parsed.value) {
             .preview => unreachable,
-            .states => |values| if (values.len == board.rows.len) {
-                for (board.rows, values) |*row, state| {
+            .states => |values| if (values.tasks.len == board.rows.len) {
+                board.state = values.goal;
+                for (board.rows, values.tasks, 0..) |*row, state, i| {
+                    if (i < values.times.len) row.times = values.times[i];
                     if (state == .pending or (state == .running and row.state != state)) row.progress = null;
                     row.state = state;
                 }
@@ -118,6 +126,6 @@ pub const Board = struct {
     pub fn snapshot(board: *Board, io: std.Io, a: Allocator, id: []const u8) !Snapshot {
         board.mutex.lockUncancelable(io);
         defer board.mutex.unlock(io);
-        return .{ .id = try a.dupe(u8, id), .rows = try @import("../../session/history.zig").copyPayload(a, board.rows) };
+        return .{ .id = try a.dupe(u8, id), .state = board.state, .rows = try @import("../../session/history.zig").copyPayload(a, board.rows) };
     }
 };

@@ -157,11 +157,11 @@ const all = [_]Tool{
         .root_only = true,
         .run = subagent.agent,
         .doc =
-        \\  // No nesting; default shared cwd, partial writes possible.
+        \\  // No nesting; default shared cwd, partial writes possible. Optional short title for the Agents page.
         \\  // worktree:{use:path} or {create:name,branch,base} (new branch under $NIB_HOME/worktrees per repo). Same repo; no parent undo.
         \\  // fork:parent history; model/effort switch loses cache. resume:a1 after completion; busy:wait, don't retry/replace. Choose one of fork/resume/worktree.
         \\  // Failure:ok:false; args/cancel reject.
-        \\  async agent({ prompt, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or background { id }
+        \\  async agent({ prompt, title, worktree, resume, fork = false, timeout_ms = 1800000, model, effort, background = false }) {}, // → { ok, id, text, usage, changes, worktree?, error? } or background { id }
         ,
     },
     .{

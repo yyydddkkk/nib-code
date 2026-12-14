@@ -76,10 +76,12 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         _ = body.printSegment(.{ .text = s.title, .style = .{ .dim = true } }, .{ .wrap = .none });
     }
 
-    if (s.agents) |agents| agents.drawBar(win, body_h, agents_h);
-    if (activity_h > 0) {
+    const activity = text.formatWidth(activity_status, scroll.top != null, win.width -| 2);
+    const gap = if (activity.len == 0) activity_h else activity_h -| 1;
+    if (s.agents) |agents| agents.drawBar(win, body_h + gap, agents_h);
+    if (activity_h > 0 and activity.len != 0) {
         const row = win.child(.{ .x_off = 1, .y_off = body_h + agents_h + activity_h - 1, .height = 1 });
-        printActivity(row, text.formatWidth(activity_status, scroll.top != null, row.width), activity_status, text);
+        printActivity(row, activity, activity_status, text);
     }
     const input_y = body_h + agents_h + activity_h;
     const menu_y = input_y + input_h + borders;
