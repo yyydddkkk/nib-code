@@ -17,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "zig-out/bin/nib"
 
 
+def assert_stopped(pid):
+    result = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr:
+        return
+    result.check_returncode()
+    assert result.stdout.strip().startswith("Z"), (pid, result.stdout)
+
+
 def read_requests(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
@@ -579,8 +587,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         assert "Files it changed may be incomplete; inspect them" in timeout_message, timeout_message
         assert partial_path.read_bytes() == b"partial"
         timed_pid = int(Path(str(partial_path) + ".pid").read_text())
-        status = Path(f"/proc/{timed_pid}/stat")
-        assert not status.exists() or status.read_text().split()[2] == "Z", status.read_text()
+        assert_stopped(timed_pid)
         timeout_parent = timeout_events[0]["start"]["session_id"]
         timeout_children = [p for p in (tmp / "nib/sessions").glob("[0-9a-f]" * 32 + ".jsonl")
                             if replay(p)[1][0].get("parent_session_id") == timeout_parent]
@@ -613,12 +620,8 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
             else:
                 raise AssertionError("child bash did not start")
             bash_pid = int(pidfile.read_text())
-            nib_children = set()
-            for task in Path(f"/proc/{parent.pid}/task").iterdir():
-                try:
-                    nib_children.update(map(int, (task / "children").read_text().split()))
-                except FileNotFoundError:
-                    pass
+            children = subprocess.check_output(["pgrep", "-P", str(parent.pid)], text=True)
+            nib_children = set(map(int, children.split()))
             assert nib_children
             parent.terminate()
             output, errors = parent.communicate(timeout=5)
@@ -626,8 +629,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
             cancellation = json.loads(output.splitlines()[-1])["error"]
             assert cancellation["usage"] == {"prompt_tokens": 6600, "completion_tokens": 40, "prompt_cache_hit_tokens": 128}, cancellation
             for pid in nib_children | {bash_pid}:
-                status = Path(f"/proc/{pid}/stat")
-                assert not status.exists() or status.read_text().split()[2] == "Z", (pid, status.read_text())
+                assert_stopped(pid)
             print("Subagent cancellation E2E passed: parent, child nib and running bash terminate")
         finally:
             if parent.poll() is None:
@@ -802,8 +804,8 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
                     probe.wait()
         print(f"Child startup to start event (10 runs, includes log sync; no TLS): median={sorted(startup)[5]:.2f} ms, range={min(startup):.2f}–{max(startup):.2f} ms")
         root_logs = [p for p in (tmp / "nib/sessions").glob("[0-9a-f]" * 32 + ".jsonl")
-                     if replay(p)[1][0].get("cwd") == str(cwd) and
-                     replay(p)[1][0].get("parent_session_id") is None]
+                     if (header := replay(p)[1][0]).get("cwd") and
+                     Path(header["cwd"]).resolve() == cwd.resolve() and header.get("parent_session_id") is None]
         latest_root = max(root_logs, key=lambda p: p.stat().st_mtime_ns)
         continued = events(ask("--json", "-c", "after delegation"))
         assert continued[0]["start"]["session_id"] == latest_root.stem
