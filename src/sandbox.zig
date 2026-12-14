@@ -99,7 +99,7 @@ pub const Host = struct {
     /// Borrowed until eval returns; inspect entries or change started/run_index only between evals.
     timing: ?*RunTiming = null,
     record: ?*Recorder = null,
-    waiting: ?*std.atomic.Value(bool) = null,
+    backgroundable: ?*std.atomic.Value(bool) = null,
     virtual: ?*Virtual = null,
     benchmark_probe: if (benchmark.enabled) ?*benchmark.Probe else void = if (benchmark.enabled) null else {},
 };
