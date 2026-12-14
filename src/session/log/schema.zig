@@ -34,6 +34,7 @@ pub const Diagnostic = struct {
 pub const Worktree = @import("../../tools/agent/worktree.zig").Binding;
 
 pub const AgentSession = struct {
+    title: ?[]const u8 = null,
     worktree: ?Worktree = null,
     id: []const u8,
     session: []const u8,

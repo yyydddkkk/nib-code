@@ -5,7 +5,17 @@ const Summary = @import("tool_summary.zig").Summary;
 
 pub const TaskIds = struct { agent: u64 = 0, bash: u64 = 0, run: u64 = 0 };
 
+pub const AgentTimes = struct {
+    started_ns: ?i64 = null,
+    ended_ns: ?i64 = null,
+
+    pub fn now(io: std.Io) i64 {
+        return @intCast(std.Io.Clock.real.now(io).nanoseconds);
+    }
+};
+
 pub const Progress = struct {
+    agent_times: ?AgentTimes = null,
     id: []const u8,
     run: usize = 0,
     invocation: usize = 0,
@@ -34,7 +44,7 @@ pub const Progress = struct {
         const replacement = if (p.superseded_by) |id| try gpa.dupe(u8, id) else null;
         errdefer if (replacement) |id| gpa.free(id);
         const id = try gpa.dupe(u8, p.id);
-        return .{ .exit_code = p.exit_code, .output_bytes = p.output_bytes, .superseded_by = replacement, .kind = p.kind, .elapsed_ms = p.elapsed_ms, .run = p.run, .invocation = p.invocation, .background = p.background, .detached = p.detached, .fork = p.fork, .id = id, .prompt = prompt, .state = p.state, .step = p.step, .tools = used, .files = files, .usage = p.usage };
+        return .{ .agent_times = p.agent_times, .exit_code = p.exit_code, .output_bytes = p.output_bytes, .superseded_by = replacement, .kind = p.kind, .elapsed_ms = p.elapsed_ms, .run = p.run, .invocation = p.invocation, .background = p.background, .detached = p.detached, .fork = p.fork, .id = id, .prompt = prompt, .state = p.state, .step = p.step, .tools = used, .files = files, .usage = p.usage };
     }
 
     pub fn deinit(p: *Progress, gpa: std.mem.Allocator) void {

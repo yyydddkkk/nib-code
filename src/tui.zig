@@ -220,6 +220,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
     while (true) {
         const event = try loop.nextEvent();
         const buffering_paste = app.pasting and event == .key_press;
+        const old_agent_hover = app.agents.list.hover;
         const old_hover = app.hovered;
         const old_hover_row = app.hovered_row;
         const old_link = app.link;
@@ -232,7 +233,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
             }
         }
         if (buffering_paste) continue;
-        if (motion and old_hover == app.hovered and old_hover_row == app.hovered_row and std.meta.eql(old_link, app.link)) continue;
+        if (motion and old_agent_hover == app.agents.list.hover and old_hover == app.hovered and old_hover_row == app.hovered_row and std.meta.eql(old_link, app.link)) continue;
         const refresh = event.refresh();
         const frame_start = std.Io.Clock.Timestamp.now(io, .awake);
         if (frames.due(frame_start, if (refresh != .immediate and app.transcript.hasBacklog()) .content else refresh)) {
@@ -410,7 +411,7 @@ pub const App = struct {
         app.hovered = null;
         app.link = null;
         app.quit_armed = false;
-        app.agents.show(app.io, app.gpa);
+        app.agents.show();
     }
 
     pub fn openAgent(app: *App, name: []const u8) void {
@@ -437,8 +438,8 @@ pub const App = struct {
                 return true;
             },
             .winsize => app.agents.selection.clear(),
-            .done => app.agents.main_update = "Main · New response  Shift+→",
-            .failed => app.agents.main_update = "Main · Failed  Shift+→",
+            .done => app.agents.main_update = .reply,
+            .failed => app.agents.main_update = .failed,
             else => {},
         };
         if (app.agents.viewer) |*v| switch (event) {
@@ -1279,14 +1280,13 @@ pub const App = struct {
     fn render(app: *App) !void {
         try app.agents.update(app.session);
         if (app.agents.open) {
-            const child_status: status.Status = .{ .cfg = app.cfg, .user_bg = app.user_bg, .code_bg = app.code_bg };
+            const child_status: status.Status = .{ .cfg = app.cfg, .user_bg = app.user_bg, .code_bg = app.code_bg, .hover_bg = app.hover_bg, .run_hover_bg = app.run_hover_bg };
             app.agents.draw(app.session, app.vx.window(), child_status);
             try app.vx.render(app.w);
             try app.orbital_display.clear(app.w);
             try app.w.flush();
             return;
         }
-        app.agents.refreshBar(app.io);
         try app.menu.load(app.io, app.input.text(), app.session);
         app.menu.sync(app.io, &app.input, app.session);
         var visible_input: *Editor = &app.input;

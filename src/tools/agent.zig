@@ -4,17 +4,32 @@ const tools = @import("../tools.zig");
 const Tools = tools.Tools;
 const fail = tools.fail;
 const provider = @import("../provider.zig");
-const JsonEvent = @import("../session/events.zig").JsonEvent;
+const JsonEvent = events.JsonEvent;
 const process = @import("process.zig");
-const Progress = @import("../session/events.zig").Progress;
+const events = @import("../session/events.zig");
+const Progress = events.Progress;
 
 const checkout = @import("agent/worktree.zig");
-const Args = struct { prompt: []const u8, goal_check: ?[]const u8 = null, goal_index: ?usize = null, worktree: ?checkout.Request = null, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
+const Args = struct { prompt: []const u8, title: ?[]const u8 = null, goal_check: ?[]const u8 = null, goal_index: ?usize = null, worktree: ?checkout.Request = null, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
+
+fn shortTitle(args: Args) ?[]const u8 {
+    const raw = std.mem.trim(u8, args.title orelse return null, &std.ascii.whitespace);
+    if (raw.len == 0) return null;
+    var end = @min(raw.len, 512);
+    while (end > 0 and end < raw.len and raw[end] & 0xc0 == 0x80) end -= 1;
+    const line = raw[0..end];
+    return line[0 .. std.mem.indexOfAny(u8, line, "\r\n") orelse line.len];
+}
+
+fn label(t: *Tools, args: Args) []const u8 {
+    if (t.goals != null) if (shortTitle(args)) |title| return title;
+    return args.prompt;
+}
 
 pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
     if (@import("builtin").os.tag == .windows) return @import("../tools.zig").fail(gpa, "tools.agent is unavailable in the Windows CLI preview", .{});
     const a = std.json.parseFromSlice(Args, gpa, args, .{ .ignore_unknown_fields = true }) catch
-        return fail(gpa, "expected {{ prompt: string, worktree?: object, resume?: string, fork?: boolean, timeout_ms?: number, model?: string, effort?: string, background?: boolean }}", .{});
+        return fail(gpa, "expected {{ prompt: string, title?: string, worktree?: object, resume?: string, fork?: boolean, timeout_ms?: number, model?: string, effort?: string, background?: boolean }}", .{});
     defer a.deinit();
     const raw = try std.json.parseFromSlice(std.json.Value, gpa, args, .{});
     defer raw.deinit();
@@ -53,7 +68,7 @@ pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
             if (target.create) |path| return fail(gpa, "worktree {f}: {s}; check Git state before retrying", .{ std.json.fmt(path, .{}), @errorName(err) });
             return err;
         } else null;
-        const allocated = try t.progress.addAgent(gpa, t.io, a.value.prompt, t.runId(), a.value.background, a.value.fork);
+        const allocated = try t.progress.addAgent(gpa, t.io, label(t, a.value), t.runId(), a.value.background, a.value.fork);
         try t.agent_sessions.add(gpa, t.io, allocated, null, true);
         errdefer t.agent_sessions.release(t.io, allocated);
         if (binding) |tree| try t.agent_sessions.setWorktree(gpa, t.io, allocated, tree);
@@ -63,7 +78,7 @@ pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
     var transferred = false;
     errdefer if (!transferred) t.agent_sessions.release(t.io, id);
     if (a.value.@"resume" != null)
-        try t.progress.restart(gpa, t.io, .{ .id = id, .prompt = a.value.prompt, .run = t.runId(), .background = a.value.background, .fork = t.agent_sessions.isFork(t.io, id), .state = .queued });
+        try t.progress.restart(gpa, t.io, .{ .id = id, .prompt = label(t, a.value), .run = t.runId(), .background = a.value.background, .fork = t.agent_sessions.isFork(t.io, id), .state = .queued });
     if (cfg.api_key_env != null or cfg.key_source == .store) cfg.api_key = "";
     const fork_input = if (a.value.fork) blk: {
         var copy = t.forkSnapshot().?;
@@ -93,7 +108,8 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     var tracker: Tracker = .{
         .t = t,
         .arena = .init(gpa),
-        .value = .{ .id = id, .run = run_id, .invocation = t.progress.currentInvocation(t.io, id), .background = background, .fork = t.agent_sessions.isFork(t.io, id), .prompt = a.value.prompt },
+        .value = .{ .id = id, .run = run_id, .invocation = t.progress.currentInvocation(t.io, id), .background = background, .fork = t.agent_sessions.isFork(t.io, id), .prompt = label(t, a.value) },
+        .title = shortTitle(a.value),
         .goal_index = if (t.goal_task and t.depth == 0) a.value.goal_index else null,
         .output = .{ .id = id, .requested_session = session, .worktree = if (binding) |tree| tree.root else null },
     };
@@ -102,6 +118,10 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     var state: @FieldType(Progress, "state") = .failed;
     defer {
         tracker.preview("");
+        if (t.goals != null) {
+            if (tracker.value.agent_times == null) tracker.value.agent_times = .{};
+            tracker.value.agent_times.?.ended_ns = events.AgentTimes.now(t.io);
+        }
         tracker.value.state = state;
         tracker.publish();
     }
@@ -119,6 +139,7 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
         state = .canceled;
         return error.Canceled;
     }
+    if (t.goals != null) tracker.value.agent_times = .{ .started_ns = events.AgentTimes.now(t.io) };
     tracker.publish();
     defer {
         t.agents_mutex.lockUncancelable(t.io);
@@ -302,6 +323,7 @@ const Tracker = struct {
     arena: std.heap.ArenaAllocator,
     value: Progress,
     goal_index: ?usize = null,
+    title: ?[]const u8 = null,
     completed_steps: u32 = 0,
     reply_started: bool = false,
     pending_reply: bool = false,
@@ -356,7 +378,7 @@ const Tracker = struct {
             return;
         }
         const log = t.background.log orelse return error.AgentLogUnavailable;
-        try log.agentSession(t.io, gpa, .{ .id = tr.value.id, .session = session, .fork = tr.value.fork, .worktree = t.agent_sessions.worktree(t.io, tr.value.id) });
+        try log.agentSession(t.io, gpa, .{ .title = tr.title, .id = tr.value.id, .session = session, .fork = tr.value.fork, .worktree = t.agent_sessions.worktree(t.io, tr.value.id) });
         try t.agent_sessions.bind(gpa, t.io, tr.value.id, session);
     }
 
