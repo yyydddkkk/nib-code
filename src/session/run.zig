@@ -210,7 +210,7 @@ fn executeTimed(s: *Session, code: []const u8, cwd: ?[]const u8, cancel: *const 
             last_tool = tool;
         }
         try @import("../tools.zig").Tools.poll(&s.tools);
-        if (!attempted and job.timing.elapsed() >= autoBackgroundAfterMs(s.cfg.limits.run_background_after_ms, job.scope.pendingToolCount()) and job.waiting.load(.acquire) and !job.scope.blockedInWait()) {
+        if (!attempted and job.timing.elapsed() >= autoBackgroundAfterMs(s.cfg.limits.run_background_after_ms, job.scope.pendingToolCount()) and job.backgroundable.load(.acquire)) {
             attempted = true;
             background_ms.* = @intCast(job.timing.elapsed());
             if (try s.tools.background.adoptRun(job)) {

@@ -237,13 +237,6 @@ pub const RunScope = struct {
         return "";
     }
 
-    pub fn blockedInWait(scope: *RunScope) bool {
-        for (all, &scope.active_tools) |tool, *count| {
-            if (std.mem.eql(u8, tool.name, "wait")) return count.load(.acquire) > 0;
-        }
-        return false;
-    }
-
     pub fn pendingToolCount(scope: *RunScope) usize {
         var total: usize = 0;
         for (&scope.active_tools) |*count| total += @as(usize, count.load(.acquire));

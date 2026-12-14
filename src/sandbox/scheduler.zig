@@ -334,8 +334,8 @@ pub const State = struct {
             }
             if (expired != null or c.JS_IsJobPending(rt)) continue;
             if (active == 0 and (failed or !st.hasTimers())) return true;
-            if (st.host.?.waiting) |waiting| waiting.store(true, .release);
-            defer if (st.host.?.waiting) |waiting| waiting.store(false, .release);
+            if (st.host.?.backgroundable) |backgroundable| backgroundable.store(canBackground(st.calls.items[0..next]), .release);
+            defer if (st.host.?.backgroundable) |backgroundable| backgroundable.store(false, .release);
             st.mutex.lockUncancelable(st.io);
             if (st.ready == null) st.completed.waitTimeout(st.io, &st.mutex, .{ .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake } }) catch {};
             st.mutex.unlock(st.io);
@@ -352,4 +352,24 @@ pub fn isInterrupted(st: *State) bool {
 pub fn virtualStopped(st: *State) bool {
     if (st.host) |h| if (h.virtual) |v| return v.stopped(v.ctx);
     return false;
+}
+
+// A worker can finish before the scheduler delivers its result to JS.
+fn canBackground(dispatched: []const ?*State.Call) bool {
+    for (dispatched) |item| {
+        const call = item orelse continue;
+        if (std.mem.eql(u8, call.name, "wait")) return false;
+    }
+    return true;
+}
+
+test "completed wait suppresses backgrounding until delivery, not subsequent tools" {
+    var wait: State.Call = undefined;
+    wait.name = @constCast("wait");
+    wait.result = .{ .ok = @constCast("{}") };
+    var bash: State.Call = undefined;
+    bash.name = @constCast("bash");
+    try std.testing.expect(!canBackground(&.{&wait}));
+    try std.testing.expect(!canBackground(&.{ &wait, &bash }));
+    try std.testing.expect(canBackground(&.{ null, &bash }));
 }

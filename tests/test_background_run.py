@@ -160,6 +160,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "await tools.bash({background:true,command:'while [ ! -e ../ready ]; do sleep .02; done; cat late.txt > bash.txt'});")}
             elif index == 1:
                 code = "await tools.write({path:'ready',content:'unscoped'})"
+        elif case == "wait-then-slow":
+            if index == 0:
+                code = ("const {id} = await tools.bash({command:'sleep .3; printf first',background:true}); "
+                        "const {results} = await tools.wait([id]); "
+                        "if (!results[0].output.includes('first')) throw new Error('missing result'); "
+                        "await tools.bash({command:'sleep .3; printf second'})")
         elif case == "resume":
             code = "await tools.sleep(150); 'resumed-result'" if index == 0 else None
         elif case in ("single-pending", "single-pending-slow", "two-pending"):
@@ -641,6 +647,13 @@ class BackgroundRunTests(unittest.TestCase):
         self.assertEqual([f["path"] for f in run["tool_summary"]["files"]], ["r9", "r1"])
         self.assertIn('"none":{"ok":true,"results":[],"not_pending":["r9"]}', output)
         self.assertIn('"ids":["r1"]', output)
+
+    def test_slow_tool_after_wait_can_background(self):
+        self.server.case = "wait-then-slow"
+        events, rows, _ = self.finish(self.launch())
+        run = next(e["run_end"] for e in events if "run_end" in e)
+        self.assertEqual(run["background_id"], "r1")
+        self.assertIn("second", self.results(rows)[0]["content"])
 
     def test_tool_delivery_wait_is_canceled_with_the_turn(self):
         self.server.case = "wait-cancel"
