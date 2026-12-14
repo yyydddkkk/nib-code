@@ -241,7 +241,7 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
             frames.activity_interval_ms = if (app.orbital_display.last != null) orbit.interval_ms else Frames.animation_ms;
             frames.painted(frame_start);
         }
-        ticker.busy.store(frames.pending or (app.viewer != null and app.viewer.?.dirty) or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
+        ticker.busy.store(frames.pending or app.agents.needsTicks() or app.transcript.hasBacklog() or app.turn != null or app.session.tools.background.anyPending(io), .release);
     }
     return app.reload;
 }
@@ -305,8 +305,7 @@ pub const App = struct {
     reflecting: ?[]u8 = null,
     issues: ?*reflect.Issues = null,
     transcript: Transcript = .{},
-    goals: @import("tui/agent_tree.zig").Goals = .{},
-    viewer: ?@import("tui/agent_view.zig").Viewer = null,
+    agents: @import("tui/agents.zig").Page = .{},
     input: Editor = .{},
     pasting: bool = false,
     paste_buf: std.ArrayList(u8) = .empty,
@@ -368,8 +367,7 @@ pub const App = struct {
         while (app.loop.queue.drain()) |event| event.deinit(app.gpa);
         app.loop.queue.mutex.unlock(app.io);
         app.menu.deinit();
-        app.goals.deinit(app.gpa);
-        if (app.viewer) |*viewer| viewer.deinit(app.io, app.gpa);
+        app.agents.deinit(app.io, app.gpa);
         app.transcript.deinit(app.gpa);
         app.input.deinit(app.gpa);
         app.prompt_view.deinit(app.gpa);
@@ -394,6 +392,7 @@ pub const App = struct {
     }
 
     fn agentProgress(app: *App, progress: @import("session/events.zig").Progress) !void {
+        try app.agents.progress(app.session, progress);
         var p = progress;
         var buf: [512]u8 = undefined;
         if (p.kind == .agent) if (app.session.tools.agent_sessions.worktree(app.io, p.id)) |wt| {
@@ -404,26 +403,28 @@ pub const App = struct {
         try app.transcript.progress(app.gpa, p);
     }
 
-    pub fn openAgent(app: *App, name: []const u8) void {
-        if (app.viewer != null or app.flow.active()) return;
-        app.viewer = @import("tui/agent_view.zig").Viewer.open(app.session, app.gpa, name) catch |err| {
-            app.notice = std.fmt.bufPrint(&app.notice_buf, "Agent unavailable · {s}", .{@errorName(err)}) catch "Agent unavailable";
-            return;
-        };
+    pub fn openAgents(app: *App) void {
+        if (app.flow.active()) return;
         app.selection.clear();
         app.hovered = null;
         app.link = null;
         app.quit_armed = false;
+        app.agents.show();
+    }
+
+    pub fn openAgent(app: *App, name: []const u8) void {
+        if (app.flow.active()) return;
+        app.agents.inspect(app.session, name) catch |err| {
+            app.notice = std.fmt.bufPrint(&app.notice_buf, "Agent unavailable · {s}", .{@errorName(err)}) catch "Agent unavailable";
+            return;
+        };
+        app.openAgents();
     }
 
     fn dispatch(app: *App, event: Event) !bool {
-        const gpa = app.gpa;
-        if (app.viewer) |*viewer| switch (event) {
+        if (app.agents.open) switch (event) {
             .key_press => |k| {
-                if (!app.pasting and !viewer.key(k, app.vx.window().height)) {
-                    viewer.deinit(app.io, gpa);
-                    app.viewer = null;
-                }
+                if (!app.pasting) app.agents.key(app.session, k, app.vx.window().height);
                 return true;
             },
             .paste_start, .paste_end => {
@@ -431,19 +432,29 @@ pub const App = struct {
                 return true;
             },
             .mouse => |m| {
-                viewer.mouse(m);
+                try app.agents.mouse(app, m);
                 return true;
             },
-            .goal, .progress, .done, .failed, .background, .run_end => viewer.dirty = true,
+            .winsize => app.agents.selection.clear(),
+            .done => app.agents.main_update = "Main · New response  Shift+→",
+            .failed => app.agents.main_update = "Main · Failed  Shift+→",
+            else => {},
+        };
+        if (app.agents.viewer) |*v| switch (event) {
+            .goal, .progress, .done, .failed, .background, .run_end => v.dirty = true,
             else => {},
         };
         if (event == .mouse) {
             const m = event.mouse;
             if (!app.selection.active and app.scroll.scrollbar_grab == null) {
-                if (app.goals.mouse(m)) |target| {
-                    if (target.len > 0) app.openAgent(target);
+                if (app.agents.row != null and m.row == app.agents.row.?) {
+                    if (m.type == .press and m.button == .left) app.agents.pressed = m;
+                    if (m.type == .release) {
+                        if (app.agents.pressed) |down| if (down.row == m.row and down.col == m.col) app.openAgents();
+                        app.agents.pressed = null;
+                    }
                     return true;
-                }
+                } else app.agents.pressed = null;
             }
         }
         return app.handle(event);
@@ -623,6 +634,7 @@ pub const App = struct {
             },
             .goal => |g| {
                 if (g.notice) |msg| {
+                    app.agents.load_history = true;
                     if (app.session.tools.goals) |manager| manager.reap(app.io, gpa);
                     if (std.mem.eql(u8, &g.owner, app.session.id)) try app.transcript.add(gpa, .info, msg);
                 }
@@ -724,6 +736,10 @@ pub const App = struct {
             } else if (k.matches(vaxis.Key.tab, .{})) {
                 try app.paste_buf.append(gpa, '\t');
             }
+            return true;
+        }
+        if (k.matches(vaxis.Key.left, .{ .shift = true })) {
+            app.openAgents();
             return true;
         }
         const input = &app.input;
@@ -1261,14 +1277,15 @@ pub const App = struct {
     }
 
     fn render(app: *App) !void {
-        if (app.viewer) |*viewer| {
-            viewer.draw(app.io, app.gpa, app.vx.window(), .{ .cfg = app.cfg, .user_bg = app.user_bg, .code_bg = app.code_bg });
+        try app.agents.update(app.session);
+        if (app.agents.open) {
+            const child_status: status.Status = .{ .cfg = app.cfg, .user_bg = app.user_bg, .code_bg = app.code_bg };
+            app.agents.draw(app.session, app.vx.window(), child_status);
             try app.vx.render(app.w);
             try app.orbital_display.clear(app.w);
             try app.w.flush();
             return;
         }
-        if (app.session.tools.goals) |manager| try app.goals.update(app.gpa, app.io, manager, app.session.id);
         try app.menu.load(app.io, app.input.text(), app.session);
         app.menu.sync(app.io, &app.input, app.session);
         var visible_input: *Editor = &app.input;
@@ -1290,7 +1307,7 @@ pub const App = struct {
         const empty = app.transcript.entries.items.len == 0;
         if (!empty) app.title_loaded = false;
         const s: status.Status = .{
-            .goals = &app.goals,
+            .agents = &app.agents,
             .cfg = app.cfg,
             .user_bg = app.user_bg,
             .code_bg = app.code_bg,

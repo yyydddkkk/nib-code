@@ -101,6 +101,7 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     defer t.addUsage(tracker.output.usage);
     var state: @FieldType(Progress, "state") = .failed;
     defer {
+        tracker.preview("");
         tracker.value.state = state;
         tracker.publish();
     }
@@ -306,6 +307,16 @@ const Tracker = struct {
     pending_reply: bool = false,
     post_run_usage: bool = false,
     output: Output = .{},
+    preview_from: usize = 0,
+
+    fn preview(tr: *Tracker, text: []const u8) void {
+        const child = tr.output.child_id orelse return;
+        const delta: @import("agent/preview.zig").Delta = .{ .child = child, .from = tr.preview_from, .text = text };
+        const gpa = tr.arena.child_allocator;
+        if (tr.goal_index != null) {
+            @import("goal/live.zig").send(tr.t.io, gpa, .{ .preview = delta });
+        } else if (tr.t.goals) |manager| manager.streams.update(tr.t.io, gpa, null, delta);
+    }
 
     fn publish(tr: *Tracker) void {
         if (tr.goal_index) |index| {
@@ -323,9 +334,11 @@ const Tracker = struct {
 
     fn capture(tr: *Tracker, bytes: []const u8) void {
         const had_session = tr.output.child_id != null;
+        const previous = tr.output.text.items.len;
         tr.output.observe(tr.arena.child_allocator, tr.arena.allocator(), bytes) catch |err| {
             tr.output.failure = @errorName(err);
         };
+        if (!tr.output.ended and tr.output.text.items.len > previous) tr.preview(tr.output.text.items[previous..]);
         if (!had_session) if (tr.output.child_id) |session| {
             tr.bindSession(session) catch |err| {
                 tr.output.failure = @errorName(err);
@@ -353,6 +366,14 @@ const Tracker = struct {
         defer parsed.deinit();
         if (parsed.value != .object) return;
         const obj = parsed.value.object;
+        if (obj.get("step")) |step| {
+            tr.preview("");
+            if (step == .object) if (step.object.get("from")) |from| {
+                if (from == .integer) tr.preview_from = std.math.cast(usize, from.integer) orelse 0;
+            };
+        } else if (obj.contains("retry") or obj.contains("notice")) {
+            tr.preview("");
+        }
         const a = tr.arena.allocator();
         if (tr.goal_index != null) {
             if (obj.get("step")) |step| {

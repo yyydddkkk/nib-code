@@ -59,6 +59,9 @@ fn resolve(s: *Session, a: Allocator, name: []const u8) !Target {
 
 pub const Viewer = struct {
     file: std.Io.File,
+    child: [32]u8 = undefined,
+    preview: std.ArrayList(u8) = .empty,
+    streaming: bool = false,
     title: []u8,
     offset: u64 = 0,
     length: usize = 0,
@@ -87,11 +90,12 @@ pub const Viewer = struct {
         for (title) |*ch| if (ch.* < 32 or ch.* == 127) {
             ch.* = ' ';
         };
-        return .{ .file = file, .title = title, .offset = lines.offset, .length = header.messages.len };
+        return .{ .file = file, .child = target.child[0..32].*, .title = title, .offset = lines.offset, .length = header.messages.len };
     }
 
     pub fn deinit(v: *Viewer, io: std.Io, gpa: Allocator) void {
         v.file.close(io);
+        v.preview.deinit(gpa);
         gpa.free(v.title);
         v.transcript.deinit(gpa);
     }
@@ -118,6 +122,7 @@ pub const Viewer = struct {
             const a = arena.allocator();
             var record = schema.parseRecord(a, line) catch continue;
             if (record.messages.len == 0) continue;
+            v.clearPreview(gpa);
             const append = record.from == v.length;
             v.length = record.from + record.messages.len;
             if (!append) continue;
@@ -130,11 +135,34 @@ pub const Viewer = struct {
         v.dirty = v.offset < size;
     }
 
-    pub fn draw(v: *Viewer, io: std.Io, gpa: Allocator, win: vaxis.Window, status: @import("status.zig").Status) void {
-        if (v.dirty) v.read(io, gpa) catch {
-            v.failed = true;
-            v.dirty = false;
-        };
+    fn clearPreview(v: *Viewer, gpa: Allocator) void {
+        if (!v.streaming) return;
+        var e = v.transcript.entries.pop().?;
+        e.deinit(gpa);
+        v.scroll.removed(v.transcript.entries.items.len);
+        v.streaming = false;
+    }
+
+    pub fn refresh(v: *Viewer, s: *Session, gpa: Allocator) !void {
+        if (v.dirty) try v.read(s.io, gpa);
+        const manager = s.tools.goals orelse return;
+        try manager.streams.copy(s.io, gpa, v.child, v.length, &v.preview);
+        const text = v.preview.items;
+        if (v.streaming) {
+            const old = v.transcript.lastAnswer().?;
+            if (std.mem.startsWith(u8, text, old)) {
+                try v.transcript.appendDelta(gpa, .text, text[old.len..]);
+                return;
+            }
+            v.clearPreview(gpa);
+        }
+        if (text.len != 0) {
+            try v.transcript.add(gpa, .assistant, text);
+            v.streaming = true;
+        }
+    }
+
+    pub fn draw(v: *Viewer, win: vaxis.Window, status: @import("status.zig").Status) void {
         win.clear();
         win.hideCursor();
         v.frame = null;
@@ -145,17 +173,16 @@ pub const Viewer = struct {
         const body = win.child(.{ .y_off = 1, .height = win.height - 1, .x_off = @min(1, win.width - 1), .width = @max(1, win.width -| 2) });
         const entries = v.transcript.entries.items;
         if (entries.len == 0) {
-            _ = body.printSegment(.{ .text = "Waiting for the first completed Step", .style = .{ .dim = true } }, .{});
+            _ = body.printSegment(.{ .text = "Waiting for output", .style = .{ .dim = true } }, .{});
             return;
         }
-        view.prepareEntries(entries, false);
+        view.prepareEntries(entries, status.cfg.simple);
         const top = v.scroll.layout(entries, body);
         v.frame = .{ .window = body, .top = top };
         view.drawBody(body, entries, top, status);
     }
 
-    pub fn key(v: *Viewer, k: vaxis.Key, height: u16) bool {
-        if (k.matches(vaxis.Key.escape, .{}) or k.matches('q', .{}) or k.matches('c', .{ .ctrl = true })) return false;
+    pub fn key(v: *Viewer, k: vaxis.Key, height: u16) void {
         const page: i64 = @max(1, height / 2);
         if (k.matches(vaxis.Key.page_up, .{})) v.scroll.pending -= page;
         if (k.matches(vaxis.Key.page_down, .{})) v.scroll.pending += page;
@@ -165,7 +192,6 @@ pub const Viewer = struct {
         if (k.matches('o', .{ .ctrl = true })) {
             if (v.transcript.latestDetails()) |i| v.transcript.toggle(i);
         }
-        return true;
     }
 
     pub fn mouse(v: *Viewer, m: vaxis.Mouse) void {
@@ -180,6 +206,7 @@ pub const Viewer = struct {
         v.pressed = null;
         if (down.row != m.row or down.col != m.col or m.row < 1 or m.col < 0) return;
         const frame = v.frame orelse return;
+        if (m.row < frame.window.y_off or m.row >= frame.window.y_off + frame.window.height) return;
         const entries = v.transcript.entries.items;
         const pos = @import("selection/history.zig").position(frame, entries, @intCast(m.col), @intCast(m.row)) orelse return;
         const entry = &entries[pos.entry];

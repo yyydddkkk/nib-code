@@ -29,7 +29,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_error(400)
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             code, text = self.server.case.respond(body["messages"])
-            reply(self, "chat_completions", code, text)
+            user = next(m["content"] for m in reversed(body["messages"]) if m["role"] == "user")
+            pause = self.server.case.stream_gate if user == "ordinary child" or user.startswith("Goal: ") and code else None
+            reply(self, "chat_completions", code, text, pause=pause)
 
 
 class GoalTests(unittest.TestCase):
@@ -46,6 +48,7 @@ class GoalTests(unittest.TestCase):
         self.plan = dict(id="batch", objective="implement fixes", acceptance="all checks pass",
                          tasks=[task("one"), task("two")])
         self.gate = threading.Event()
+        self.stream_gate = None
         self.requests = []
         self.reports = []
         self.finish_parent = threading.Event()
@@ -132,21 +135,37 @@ class GoalTests(unittest.TestCase):
         self.term.send(f"\x1b[<0;6;{y}M\x1b[<0;6;{y}m")
 
     def test_live_tree_child_view_and_return(self):
+        self.stream_gate = threading.Event()
+        self.addCleanup(self.stream_gate.set)
         self.launch()
-        self.term.wait_frame('goal:batch · 0/2 verified')
-        self.term.wait_frame('one · running · step 1')
+        self.gate.set()
+        frame = screen(self.term.wait_frame('Agents · 2 running'), 120, 32)
+        self.assertTrue(any('Agents · 2 running' in row and row.rstrip().endswith('Shift+←') for row in frame))
+        self.assertFalse(any('goal:batch/two' in row for row in frame))
         self.term.send('draft text')
         self.term.wait_frame('draft text')
-        self.click('two · running · step 1')
+        self.term.send('\x1b[1;2D')
+        self.term.wait_frame('goal:batch/one')
+        self.term.wait_frame('Live prefix:')
+        self.term.send('\x1b[B')
         self.term.wait_frame('Esc back · goal:batch/two · read-only')
+        self.term.send('\x1b[A')
+        self.term.wait_frame('Esc back · goal:batch/one · read-only')
+        self.click('goal:batch/two')
+        self.term.wait_frame('Esc back · goal:batch/two · read-only')
+        self.term.send('\r')
         self.term.wait_frame(str(self.base / 'two'))
-        self.gate.set()
+        self.term.send('\x1b')
+        self.term.wait_frame('goal:batch/one')
+        self.term.wait_frame('Live prefix:')
+        self.stream_gate.set()
         self.term.wait_frame('implemented')
         self.assertEqual(self.outcome()['state'], 'completed')
         self.term.send('\x1b')
         self.term.wait_frame('draft text')
         output = self.term.wait_frame('Verified all tasks')
-        self.assertNotIn('two · running', '\n'.join(screen(output, 120, 32)))
+        self.assertNotIn('goal:batch/two', '\n'.join(screen(output, 120, 32)))
+        self.term.wait_frame('Agents · 2 completed')
         self.term.send('\x15/agent goal:batch/one\r')
         self.term.wait_frame('Esc back · goal:batch/one · read-only')
         self.term.wait_frame('implemented')
@@ -161,6 +180,28 @@ class GoalTests(unittest.TestCase):
             self.assertEqual(report["state"], "verified")
             self.assertIn("exit 0", report["check"])
             self.assertEqual(report["worktree"], str(self.base / report["id"]))
+
+    def test_agents_page_observes_stream_without_sending_input(self):
+        self.stream_gate = threading.Event()
+        self.addCleanup(self.stream_gate.set)
+        self.gate.set()
+        self.term.send('delegate\r')
+        self.click('Agents · 1 running')
+        self.term.wait_frame('Live prefix:')
+        self.term.send('ignored text\r')
+        self.term.wait_frame('read-only')
+        self.stream_gate.set()
+        frame = screen(self.term.wait_frame('Live prefix: Child response'), 120, 32)
+        self.assertEqual(sum(row.count('Live prefix:') for row in frame), 1)
+        self.assertFalse(any('Mock agent step.' in row for row in frame))
+        self.term.send('\x1b[1;2C')
+        self.term.wait_turn('Delegation finished')
+        self.term.wait_frame('Agents · 1 completed')
+        self.term.send('/agents\r')
+        self.term.wait_frame('Live prefix: Child response')
+        self.term.send('\x1b[1;2C')
+        self.term.wait_frame('Delegation finished')
+        self.assertEqual(len(self.requests), 3)
 
     def test_ordinary_worktree_child_and_parent_keep_running(self):
         self.term.send('delegate\r')
@@ -304,7 +345,10 @@ class GoalTests(unittest.TestCase):
         self.plan["tasks"][0]["worktree"]["create"] = "one"
         self.term.send("/goal start\r")
         self.term.wait_turn("Handed off")
-        self.term.wait_frame("one · running · step 1")
+        self.term.wait_frame('Agents · 1 running')
+        self.term.send('\x1b[1;2D')
+        self.term.wait_frame('step 1 · feat/one')
+        self.term.send('\x1b[1;2C')
         self.assertFalse(self.reports)
         self.gate.set()
         self.term.wait_turn("Parent received the Goal result")
