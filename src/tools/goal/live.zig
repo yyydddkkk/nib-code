@@ -16,12 +16,13 @@ pub const Activity = struct {
 pub const Event = union(enum) {
     states: []const State,
     activity: Activity,
+    preview: @import("../agent/preview.zig").Delta,
 };
 
 // The coordinator's stdout is private to its owner. Parallel attempts share this pipe.
 var output_mutex: std.Io.Mutex = .init;
 
-fn send(io: std.Io, gpa: Allocator, event: Event) void {
+pub fn send(io: std.Io, gpa: Allocator, event: Event) void {
     const line = std.fmt.allocPrint(gpa, "{f}\n", .{std.json.fmt(event, .{})}) catch return;
     defer gpa.free(line);
     output_mutex.lockUncancelable(io);
@@ -75,7 +76,7 @@ pub const Board = struct {
         for (rows, record.plan.tasks, record.results) |*row, task, result| {
             row.* = .{
                 .id = try a.dupe(u8, task.id),
-                .worktree = try a.dupe(u8, task.worktree.use orelse task.worktree.create.?),
+                .worktree = try a.dupe(u8, task.worktree.branch orelse task.worktree.use orelse task.worktree.create.?),
                 .state = result.state,
             };
         }
@@ -86,11 +87,17 @@ pub const Board = struct {
         for (board.latest) |item| if (item) |parsed| parsed.deinit();
     }
 
-    pub fn update(board: *Board, io: std.Io, gpa: Allocator, line: []const u8) void {
-        const parsed = std.json.parseFromSlice(Event, gpa, line, .{ .allocate = .alloc_always }) catch return;
+    pub fn update(board: *Board, io: std.Io, gpa: Allocator, line: []const u8, streams: *@import("../agent/preview.zig").Streams) bool {
+        const parsed = std.json.parseFromSlice(Event, gpa, line, .{ .allocate = .alloc_always }) catch return false;
+        if (parsed.value == .preview) {
+            streams.update(io, gpa, board, parsed.value.preview);
+            parsed.deinit();
+            return false;
+        }
         board.mutex.lockUncancelable(io);
         defer board.mutex.unlock(io);
         switch (parsed.value) {
+            .preview => unreachable,
             .states => |values| if (values.len == board.rows.len) {
                 for (board.rows, values) |*row, state| {
                     if (state == .pending or (state == .running and row.state != state)) row.progress = null;
@@ -101,10 +108,11 @@ pub const Board = struct {
                 if (board.latest[p.index]) |old| old.deinit();
                 board.latest[p.index] = parsed;
                 board.rows[p.index].progress = p;
-                return;
+                return true;
             },
         }
         parsed.deinit();
+        return true;
     }
 
     pub fn snapshot(board: *Board, io: std.Io, a: Allocator, id: []const u8) !Snapshot {

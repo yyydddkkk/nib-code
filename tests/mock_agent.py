@@ -119,7 +119,7 @@ def child_code(case, step):
     return None
 
 
-def reply(handler, provider, code, text):
+def reply(handler, provider, code, text, *, pause=None):
     run_name = "rerun" if isinstance(code, dict) and "base" in code else "run"
     run_args = code if isinstance(code, dict) else {"code": code}
     handler.send_response(200)
@@ -159,6 +159,10 @@ def reply(handler, provider, code, text):
               "usage": {"input_tokens": 100, "output_tokens": 20, "input_tokens_details": {"cached_tokens": 8}}})
     else:
         event(choices=[{"delta": {"reasoning_content": "Mock agent step."}}])
+        if pause is not None:
+            event(choices=[{"delta": {"content": "Live prefix: "}}])
+            handler.wfile.flush()
+            pause.wait(15)
         for start in range(0, max(1, len(text)), 1024):
             event(choices=[{"delta": {"content": text[start:start + 1024]}}])
         if code is not None:

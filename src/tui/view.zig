@@ -32,8 +32,8 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     const input_h = @min(input.rows(win.child(.{ .width = input_w })), @max(1, win.height / 3));
     const saved_scroll = scroll.*;
     const available = win.height - input_h - borders;
-    const goal_h: u16 = if (s.goals) |tree| @intCast(@min(tree.lines.len, win.height / 3, available -| 3)) else 0;
-    const above_input = available - goal_h;
+    const agents_h: u16 = @intFromBool(s.agents != null and s.agents.?.tasks.items.len > 0 and available > 3);
+    const above_input = available - agents_h;
     var activity_h = statusHeight(status_fixed, s.busy != null or s.background_count > 0 or s.notice != null or s.hint.len > 0 or scroll.top != null or scroll.pending < 0, above_input);
     const menu_layout = menuLayout(menu, menu_sel, @min(max_menu_rows, (above_input - activity_h) / 2));
     const menu_h = menu_layout.rows;
@@ -76,12 +76,12 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         _ = body.printSegment(.{ .text = s.title, .style = .{ .dim = true } }, .{ .wrap = .none });
     }
 
-    if (s.goals) |tree| tree.draw(win, body_h, goal_h);
+    if (s.agents) |agents| agents.drawBar(win, body_h, agents_h);
     if (activity_h > 0) {
-        const row = win.child(.{ .x_off = 1, .y_off = body_h + goal_h + activity_h - 1, .height = 1 });
+        const row = win.child(.{ .x_off = 1, .y_off = body_h + agents_h + activity_h - 1, .height = 1 });
         printActivity(row, text.formatWidth(activity_status, scroll.top != null, row.width), activity_status, text);
     }
-    const input_y = body_h + goal_h + activity_h;
+    const input_y = body_h + agents_h + activity_h;
     const menu_y = input_y + input_h + borders;
     text.menu_start = menu_y;
     for (menu_layout.first..menu_layout.end, 0..) |i, row| {

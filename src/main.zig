@@ -262,9 +262,15 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         const Print = struct {
             w: *std.Io.Writer,
             json: bool,
+            child: ?*Session,
             fn emit(ctx: *anyopaque, ev: Event) !void {
                 const self: *@This() = @ptrCast(@alignCast(ctx));
                 if (ev == .turn_end) return;
+                if (self.child) |child| if (ev == .step) {
+                    const step = ev.step;
+                    try self.w.print("{f}\n", .{std.json.fmt(.{ .step = .{ .n = step.n, .effort = step.effort, .from = child.history.items.len } }, .{})});
+                    return self.w.flush();
+                };
                 if (self.json) return JsonEvent.write(.{ .event = ev }, self.w);
                 switch (ev) {
                     .delta => |d| if (d.kind == .text) {
@@ -297,7 +303,7 @@ fn run(init: std.process.Init, args: []const []const u8, stdout: *std.Io.Writer,
         };
         if (goal_dir) |dir| return @import("session/goal.zig").run(&session, dir, &ask_cancel);
         if (json) try JsonEvent.write(.{ .start = .{ .session_id = session.id } }, stdout);
-        var p: Print = .{ .w = stdout, .json = json };
+        var p: Print = .{ .w = stdout, .json = json, .child = if (agent_input) &session else null };
         var hook_status: []const u8 = "failed";
         defer @import("session/hooks.zig").TurnJob.start(&session, hook_status, null) catch {};
         errdefer if (ask_cancel.load(.acquire)) {
@@ -475,6 +481,9 @@ test {
     _ = @import("tools/grep.zig");
     _ = @import("tools/html.zig");
     _ = @import("tools/diff.zig");
+    _ = @import("tools/agent/preview.zig");
+    _ = @import("tui/agents.zig");
+    _ = @import("tui/agent_view.zig");
     _ = @import("tui/editor.zig");
     _ = @import("tui/commands.zig");
     _ = @import("tui/reflect.zig");

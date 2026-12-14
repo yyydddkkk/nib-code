@@ -10,6 +10,7 @@ const live = @import("goal/live.zig");
 
 pub const Manager = struct {
     mutex: std.Io.Mutex = .init,
+    streams: @import("agent/preview.zig").Streams = .{},
     jobs: std.ArrayList(*Job) = .empty,
     notify: ?struct { ctx: *anyopaque, send: *const fn (*anyopaque, []const u8, ?[]const u8) void } = null,
     revision: std.atomic.Value(usize) = .init(0),
@@ -54,6 +55,7 @@ pub const Manager = struct {
         for (m.jobs.items) |job| job.cancel.store(true, .release);
         for (m.jobs.items) |job| job.destroy(gpa);
         m.jobs.deinit(gpa);
+        m.streams.deinit(gpa);
         for (m.reports.items) |report| gpa.free(report.text);
         m.reports.deinit(gpa);
         m.* = .{};
@@ -190,8 +192,7 @@ const Job = struct {
 
     fn line(ctx: *anyopaque, bytes: []const u8) void {
         const j: *Job = @ptrCast(@alignCast(ctx));
-        j.board.update(j.io, j.gpa, bytes);
-        j.manager.changed(j.owner, null);
+        if (j.board.update(j.io, j.gpa, bytes, &j.manager.streams)) j.manager.changed(j.owner, null);
     }
 
     fn run(j: *Job) void {
@@ -213,6 +214,7 @@ const Job = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const notice = j.finish(a, reason) catch "Goal result unavailable";
+        j.manager.streams.forget(j.io, j.gpa, &j.board);
         j.done.store(true, .release);
         j.manager.changed(j.owner, notice);
     }
