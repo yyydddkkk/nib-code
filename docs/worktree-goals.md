@@ -1,6 +1,6 @@
 # Parallel worktree Goals
 
-A Goal is a bounded coding assignment that can outlive its initiating Turn. In the macOS/Linux TUI, ask nib to work on several fixes in parallel, or divide one feature across worktrees. Describe what counts as done, whether local commits are authorized, and which changes need combined verification. The TUI remains available. Keep nib open; there is no daemon or startup service.
+A Goal is a bounded coding assignment that can outlive its initiating Turn. In the macOS/Linux TUI, use `/goal <task>` or explicitly ask nib to work on several fixes in parallel. For example: `/goal Fix the parser and menu independently, run their existing tests and report back. Do not commit.` This delegates one assignment, not subsequent messages. The model prepares the tasks and calls `tools.goal`; the command does not grant Git permissions or change the current checkout. Describe what counts as done, whether local commits are authorized, and which changes need combined verification. The TUI remains available. Keep nib open; there is no daemon or startup service.
 
 For a single delegation with the usual Turn lifetime, use [worktree-bound `tools.agent`](tool-delegation.md#git-worktrees). For independent execution across Turns, the interactive model can use `tools.goal`:
 
@@ -11,7 +11,7 @@ await tools.goal({
   acceptance: "Each regression has a test passing in its own worktree.",
   tasks: [
     {id: "parser", prompt: "Fix empty inputs and add a regression test",
-     worktree: {create: "../parser", branch: "fix/parser", base: "main"},
+     worktree: {create: "parser", branch: "fix/parser", base: "main"},
      check: "python3 tests/test_parser.py"},
     {id: "menu", prompt: "Fix menu focus and add a regression test",
      worktree: {use: "../menu"}, check: "python3 tests/test_menu.py"}
@@ -19,10 +19,11 @@ await tools.goal({
 }) // {id: "parser-and-menu"}
 ```
 
-This is an example project, not a prescribed division of work. Skills and project instructions can supply branch conventions, setup scripts and test selection. `use` selects an existing root; `create` takes an unused destination, a fresh branch and an explicit base. Paths resolve from the Session directory. [Sandbox writable roots](config.md#sandbox) apply. Worktrees share Git metadata; they are not security boundaries. The parent’s `/undo` never owns the delegated edits.
+This is an example project, not a prescribed division of work. Skills and project instructions can supply branch conventions, setup scripts and test selection. `use` selects an existing root; `create` takes an unused destination, a fresh branch and an explicit base. Use a bare checkout name for `create` to put it in `$NIB_HOME/worktrees/<repository>-<hash>/` (normally under `~/.nib/worktrees/`). Explicit paths with a directory component and `use` paths resolve from the Session directory. [Sandbox writable roots](config.md#sandbox) apply. Worktrees share Git metadata; they are not security boundaries. The parent’s `/undo` never owns the delegated edits.
 
 ## Interaction
 
+- The live tree above the editor shows each active Goal, verified count, task states, Step numbers and recent tool/file activity. Scroll longer trees with the mouse wheel. Click a task or use `/agent goal:parser-and-menu/parser` to inspect its read-only child Session. Esc returns to the same draft and scroll position. The tree disappears on completion; `/agent` also works after completion or owner Session resume.
 - `/tasks` shows Goals and their tasks alongside ordinary background work. `/stop goal:parser-and-menu` requests cancellation, including queued checks and active subagents. Stopping is not rollback. Checkouts, branches and partial files stay on disk.
 - `await tools.goal({status: "parser-and-menu"})` returns a snapshot with ordered tasks and corresponding results, usage, review count and requests charged. `await tools.goal({stop: "parser-and-menu", reason: "scope changed"})` requests a stop. The owner is the originating Session, not a global task ID.
 - `await tools.goal({resume: "parser-and-menu", task: "menu", prompt: "Use the existing focus policy"})` explicitly continues a stopped or blocked assignment. The same child Session is resumed when available. Check Git state and any uncertain side effects first. Existing worktrees aren't reset or silently repurposed. Resuming doesn't reset the deadline or budget. A completed Goal cannot resume.
@@ -30,7 +31,7 @@ This is an example project, not a prescribed division of work. Skills and projec
 
 ## Execution and acceptance
 
-The TUI owns an execution process per active Goal. After recording the assignment and starting its owner, the interactive Run gets an ID. The Goal is outside the [background queue](adr/0014-session-background-jobs.md), `tools.wait()` and the interactive inbox. Canceling a different Turn leaves it alone. Completion or a blocker produces a UI notice, not a model request or a synthetic user message.
+The TUI owns an execution process per active Goal. After recording the assignment and starting its owner, the interactive Run gets an ID. The Goal is outside the [background queue](adr/0014-session-background-jobs.md), `tools.wait()` and the interactive inbox. Canceling a different Turn leaves it alone. Progress is local and never triggers a model request. Completion, a blocker or an interruption sends one report with task outcomes and check excerpts to the owning Session. During a Turn, the report enters at a Step boundary. Otherwise nib continues the parent automatically. The parent request uses the parent Session's budget, not the Goal's. Reports wait in memory while a different Session is open; after exit consult `/tasks` and the saved results. Explicit stops do not wake the model.
 
 The Goal process schedules ready tasks up to `limits.agent_concurrency`. Each invocation uses the [subagent protocol](adr/0010-subagents.md) and a worktree lock. The scheduler waits for completion events instead of asking a model for progress. An independent task can finish even when another dependency is blocked.
 
@@ -46,7 +47,7 @@ When combined verification matters, supply a separate integration task, for exam
 
 ```js
 ({id: "combined", after: ["api", "ui"], integrate: true,
-  worktree: {create: "../combined", branch: "test/combined", base: "@task:api"},
+  worktree: {create: "combined", branch: "test/combined", base: "@task:api"},
   prompt: "Combine the authorized local revisions here only. Do not publish.",
   check: "./scripts/check-integration.sh"})
 ```

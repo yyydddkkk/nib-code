@@ -108,6 +108,7 @@ const Runner = struct {
 
     fn save(self: *Runner) !void {
         try self.r.save(self.s.io, self.s.gpa, self.dir);
+        @import("../tools/goal/live.zig").states(self.s.io, self.s.gpa, self.r.results);
     }
 
     fn stop(self: *Runner, state: plan.State, message: []const u8) !void {
@@ -171,6 +172,7 @@ const Runner = struct {
             .worktree = if (result.agent == null) target else null,
             .@"resume" = result.agent,
             .goal_check = task.check,
+            .goal_index = i,
             .timeout_ms = @max(1, self.r.deadline_ms - plan.now(self.s.io)),
         }, .{ .emit_null_optional_fields = false });
         job.* = .{ .index = i, .t = &self.s.tools, .gpa = self.s.gpa, .queue = queue, .args = args };

@@ -31,7 +31,9 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
     const input_w = win.width - x - @as(u16, if (framed) 3 else 0);
     const input_h = @min(input.rows(win.child(.{ .width = input_w })), @max(1, win.height / 3));
     const saved_scroll = scroll.*;
-    const above_input = win.height - input_h - borders;
+    const available = win.height - input_h - borders;
+    const goal_h: u16 = if (s.goals) |tree| @intCast(@min(tree.lines.len, win.height / 3, available -| 3)) else 0;
+    const above_input = available - goal_h;
     var activity_h = statusHeight(status_fixed, s.busy != null or s.background_count > 0 or s.notice != null or s.hint.len > 0 or scroll.top != null or scroll.pending < 0, above_input);
     const menu_layout = menuLayout(menu, menu_sel, @min(max_menu_rows, (above_input - activity_h) / 2));
     const menu_h = menu_layout.rows;
@@ -74,11 +76,12 @@ pub fn drawFrame(outer: vaxis.Window, entries: []Entry, input: *Editor, scroll: 
         _ = body.printSegment(.{ .text = s.title, .style = .{ .dim = true } }, .{ .wrap = .none });
     }
 
+    if (s.goals) |tree| tree.draw(win, body_h, goal_h);
     if (activity_h > 0) {
-        const row = win.child(.{ .x_off = 1, .y_off = body_h + activity_h - 1, .height = 1 });
+        const row = win.child(.{ .x_off = 1, .y_off = body_h + goal_h + activity_h - 1, .height = 1 });
         printActivity(row, text.formatWidth(activity_status, scroll.top != null, row.width), activity_status, text);
     }
-    const input_y = body_h + activity_h;
+    const input_y = body_h + goal_h + activity_h;
     const menu_y = input_y + input_h + borders;
     text.menu_start = menu_y;
     for (menu_layout.first..menu_layout.end, 0..) |i, row| {
@@ -125,7 +128,7 @@ fn statusHeight(fixed: bool, visible: bool, available: u16) u16 {
     return @min(@as(u16, if (fixed and visible) 2 else 1), available);
 }
 
-fn prepareEntries(entries: []Entry, simple: bool) void {
+pub fn prepareEntries(entries: []Entry, simple: bool) void {
     for (entries, 0..) |*e, i| {
         if (e.simple != simple) e.cached = null;
         e.simple = simple;
@@ -136,7 +139,7 @@ fn prepareEntries(entries: []Entry, simple: bool) void {
     }
 }
 
-fn drawBody(body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
+pub fn drawBody(body: vaxis.Window, entries: []Entry, top: @import("viewport.zig").Anchor, s: status.Status) void {
     const body_h = body.height;
     var y: i32 = -@as(i32, top.row);
     for (entries[top.entry..], top.entry..) |*e, index| {

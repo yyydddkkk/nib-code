@@ -27,7 +27,7 @@ pub const Ticker = struct {
 pub const Turn = struct {
     gpa: std.mem.Allocator,
     session: *Session,
-    text: []const u8,
+    text: ?[]const u8,
     /// Owned copies; empty for compaction and queued text.
     images: []const @import("../image.zig").Image = &.{},
     loop: *vaxis.Loop(Event),
@@ -43,7 +43,7 @@ pub const Turn = struct {
     }
 
     /// Copies `images`; the caller keeps ownership of its slice.
-    pub fn spawnWithImages(gpa: std.mem.Allocator, session: *Session, loop: *vaxis.Loop(Event), text: []const u8, images: []const @import("../image.zig").Image, compact: bool) !*Turn {
+    pub fn spawnWithImages(gpa: std.mem.Allocator, session: *Session, loop: *vaxis.Loop(Event), text: ?[]const u8, images: []const @import("../image.zig").Image, compact: bool) !*Turn {
         const t = try gpa.create(Turn);
         errdefer gpa.destroy(t);
         const copies = try gpa.alloc(@import("../image.zig").Image, images.len);
@@ -87,7 +87,7 @@ pub const Turn = struct {
         const sink: Sink = .{ .ctx = t, .emit = emit, .onModelActivity = modelActivity, .onToolActivity = toolActivity, .onUserInserted = userInserted };
         if (compact) {
             errdefer t.session.tools.background.stop(t.gpa);
-            _ = try t.session.compactWithFocus(t.text, sink, &t.cancel, detail);
+            _ = try t.session.compactWithFocus(t.text.?, sink, &t.cancel, detail);
         } else try t.session.turnWithImages(t.text, t.images, sink, &t.cancel, detail);
     }
 
@@ -170,7 +170,7 @@ pub const Turn = struct {
         t.thread.join();
         for (t.images) |item| item.deinit(t.gpa);
         t.gpa.free(t.images);
-        t.gpa.free(t.text);
+        if (t.text) |text| t.gpa.free(text);
         t.gpa.destroy(t);
     }
 };

@@ -59,6 +59,7 @@ pub const Activity = struct {
 };
 
 pub const Status = struct {
+    goals: ?*@import("agent_tree.zig").Goals = null,
     cfg: provider.Config,
     hovered: ?usize = null,
     hovered_row: ?u16 = null,

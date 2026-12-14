@@ -9,7 +9,7 @@ const process = @import("process.zig");
 const Progress = @import("../session/events.zig").Progress;
 
 const checkout = @import("agent/worktree.zig");
-const Args = struct { prompt: []const u8, goal_check: ?[]const u8 = null, worktree: ?checkout.Request = null, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
+const Args = struct { prompt: []const u8, goal_check: ?[]const u8 = null, goal_index: ?usize = null, worktree: ?checkout.Request = null, @"resume": ?[]const u8 = null, fork: bool = false, timeout_ms: i64 = 1_800_000, model: ?[]const u8 = null, effort: ?[]const u8 = null, background: bool = false };
 
 pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
     if (@import("builtin").os.tag == .windows) return @import("../tools.zig").fail(gpa, "tools.agent is unavailable in the Windows CLI preview", .{});
@@ -94,6 +94,7 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
         .t = t,
         .arena = .init(gpa),
         .value = .{ .id = id, .run = run_id, .invocation = t.progress.currentInvocation(t.io, id), .background = background, .fork = t.agent_sessions.isFork(t.io, id), .prompt = a.value.prompt },
+        .goal_index = if (t.goal_task and t.depth == 0) a.value.goal_index else null,
         .output = .{ .id = id, .requested_session = session, .worktree = if (binding) |tree| tree.root else null },
     };
     defer tracker.arena.deinit();
@@ -299,6 +300,7 @@ const Tracker = struct {
     t: *Tools,
     arena: std.heap.ArenaAllocator,
     value: Progress,
+    goal_index: ?usize = null,
     completed_steps: u32 = 0,
     reply_started: bool = false,
     pending_reply: bool = false,
@@ -306,6 +308,10 @@ const Tracker = struct {
     output: Output = .{},
 
     fn publish(tr: *Tracker) void {
+        if (tr.goal_index) |index| {
+            if (tr.output.child_id != null) @import("goal/live.zig").activity(tr.t.io, tr.arena.child_allocator, index, tr.value);
+            return;
+        }
         tr.t.progress.update(tr.arena.child_allocator, tr.t.io, tr.value) catch {};
     }
 
@@ -323,7 +329,9 @@ const Tracker = struct {
         if (!had_session) if (tr.output.child_id) |session| {
             tr.bindSession(session) catch |err| {
                 tr.output.failure = @errorName(err);
+                return;
             };
+            if (tr.goal_index != null) tr.publish();
         };
     }
 
@@ -346,6 +354,16 @@ const Tracker = struct {
         if (parsed.value != .object) return;
         const obj = parsed.value.object;
         const a = tr.arena.allocator();
+        if (tr.goal_index != null) {
+            if (obj.get("step")) |step| {
+                if (step == .object) if (step.object.get("n")) |n| {
+                    if (n == .integer) tr.value.step = std.math.cast(u32, n.integer) orelse return;
+                    tr.publish();
+                };
+                return;
+            }
+            if (obj.contains("delta") or obj.contains("usage")) return;
+        }
         if (obj.contains("notice")) {
             tr.pending_reply = false;
             return;
@@ -384,10 +402,19 @@ const Tracker = struct {
         if (completed_run) |run| {
             if (run == .null) return;
 
-            const r = try std.json.parseFromValue(struct { changes: []const struct { path: []const u8 } = &.{} }, gpa, run, .{ .ignore_unknown_fields = true });
+            const r = try std.json.parseFromValue(struct {
+                changes: []const struct { path: []const u8 } = &.{},
+                tool_summary: ?struct { files: []const struct { path: []const u8, tool: []const u8 } = &.{} } = null,
+            }, gpa, run, .{ .ignore_unknown_fields = true });
             defer r.deinit();
             var files: std.ArrayList([]const u8) = .empty;
             for (r.value.changes) |change| try files.append(a, try a.dupe(u8, change.path));
+            if (tr.goal_index != null) if (r.value.tool_summary) |summary| {
+                for (summary.files) |file| {
+                    if (files.items.len != 0) break;
+                    if (std.mem.eql(u8, file.tool, "read")) try files.append(a, try a.dupe(u8, file.path));
+                }
+            };
             tr.value.files = files.items;
             tr.post_run_usage = true;
         }

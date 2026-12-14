@@ -10,7 +10,7 @@ const auth = @import("../auth.zig");
 const providers = @import("providers.zig");
 const vaxis = @import("vaxis");
 
-pub const Command = enum { simple, help, new, @"resume", reload, compact, undo, provider, model, effort, fast, copy, reflect, btw, js, tasks, stop, status, skills, mcp, plugins };
+pub const Command = enum { simple, help, new, @"resume", reload, compact, undo, provider, model, effort, fast, copy, reflect, btw, js, goal, tasks, agent, stop, status, skills, mcp, plugins };
 
 pub const Choices = enum { none, models, efforts, sessions, tasks, services };
 
@@ -34,6 +34,8 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .skills = .{ .group = .view, .args = "[on|off <name>]", .help = "choose or toggle skills" },
     .status = .{ .group = .view, .help = "timing, cache and Codex usage", .while_busy = true },
     .tasks = .{ .group = .view, .help = "background tasks", .while_busy = true },
+    .goal = .{ .group = .send, .args = "<task>", .help = "delegate a background Goal in worktrees", .needs_arg = true },
+    .agent = .{ .group = .view, .args = "<a1|goal:id/task>", .help = "view a child Session · Esc back", .while_busy = true, .needs_arg = true },
     .stop = .{ .args = "<id>", .help = "stop a task; changes may remain", .while_busy = true, .choices = .tasks, .needs_arg = true },
     .help = .{ .group = .view, .help = "commands and keys", .while_busy = true },
     .new = .{ .help = "new session" },
@@ -539,6 +541,11 @@ pub fn execute(app: *App, c: Command, arg: []const u8, _: []const u8) !void {
             }
             return openToggles(app, .skills);
         },
+        .goal => try app.startGoal(arg),
+        .agent => {
+            if (arg.len == 0) return app.commandResult(.err, "usage: /agent <a1|goal:id/task>");
+            app.openAgent(arg);
+        },
         .tasks => {
             var arena: std.heap.ArenaAllocator = .init(gpa);
             defer arena.deinit();
@@ -735,6 +742,7 @@ test "accepting a command waits for required arguments only" {
 
 test "task commands run while busy and stop completes current task ids" {
     try testing.expect(allowedWhileBusy("/tasks"));
+    try testing.expect(allowedWhileBusy("/agent goal:batch/parser"));
     try testing.expect(allowedWhileBusy("/stop r3"));
     var buf: [32]Candidate = undefined;
     const tasks = [_]Choice{.{ .value = "r3", .label = "r3", .detail = "Run" }};
