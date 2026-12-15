@@ -9,7 +9,7 @@ pub fn format(a: std.mem.Allocator, tasks: []const Task, now_ms: i64) ![]const u
         if (i > 0) try text.append(a, '\n');
         try text.print(a, "{s} {s} · {s} · ", .{ task.id, if (task.kind == .run) "Run" else @tagName(task.kind), @import("format.zig").state(task.state) });
         try appendElapsed(a, &text, task.elapsed_ms);
-        if (task.detached) {
+        if (task.detached and task.deadline_ms == null and task.kind == .bash) {
             try text.appendSlice(a, " · no deadline (detached)");
         } else if (task.deadline_ms) |deadline| {
             const seconds = (std.time.epoch.EpochSeconds{ .secs = @intCast(@divTrunc(@max(deadline, 0), 1000)) }).getDaySeconds();

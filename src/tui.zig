@@ -205,7 +205,11 @@ pub fn run(init: std.process.Init, session: *Session) !bool {
     };
     app.menu.reflect_enabled = reflect.issueRepo(&app) != null;
     const goals = session.tools.goals;
-    defer if (goals) |manager| manager.deinit(gpa);
+    defer if (goals) |manager| {
+        // Worktree agents publish previews into the manager until joined.
+        session.tools.background.stop(gpa);
+        manager.deinit(gpa);
+    };
     if (goals) |manager| manager.notify = .{ .ctx = &app, .send = goalNotice };
     defer app.deinit();
     app.refreshCredentials();
@@ -1084,8 +1088,8 @@ pub const App = struct {
             defer app.gpa.free(notice);
             try app.commandResult(.info, notice);
         }
-        if (!app.session.tools.background.anyPending(app.io)) {
-            app.background_count = 0;
+        app.background_count = app.session.tools.background.undeliveredCount(app.io);
+        if (app.background_count == 0) {
             try app.transcript.clearBackgroundProgress(app.gpa);
         }
         app.usage = app.session.usage;

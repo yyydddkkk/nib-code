@@ -157,7 +157,7 @@ nib ask                      # 输入一句，执行完就回到 shell
 nib -c                       # 继续本目录上次的会话
 ```
 
-Enter 发送，Shift+Enter 换行，Esc 取消，`@` 补全文件路径。按 Ctrl+S 或输入 `/simple` 切换 Normal 和 Simple 视图。输入 `/` 查看命令，`/help` 查看快捷键。执行期间使用 `/btw <问题>` 单独提问，不调用工具。
+Enter 发送，Shift+Enter 换行，Esc 打断当前轮次，`@` 补全文件路径。独立 Git Worktree 中的 Agent 在按 Esc 后会继续运行。用 `/tasks` 查看进度，`/stop a1` 停止单个 Agent，`/stop all` 停止当前会话的轮次、任务和 Goal。按 Ctrl+S 或输入 `/simple` 切换 Normal 和 Simple 视图。输入 `/` 查看命令，`/help` 查看快捷键。执行期间使用 `/btw <问题>` 单独提问，不调用工具。
 
 项目约定写在 `AGENTS.md`，个人习惯写在 `~/.nib/AGENTS.md`。Linux x86-64 还提供实验性的 [Lite 行式界面](docs/lite.md)。
 

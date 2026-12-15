@@ -257,6 +257,7 @@ pub const Menu = struct {
                 if (!std.mem.eql(u8, task.state, "queued") and !std.mem.eql(u8, task.state, "working")) continue;
                 try choices.append(a, .{ .value = task.id, .label = task.id, .detail = task.description });
             }
+            if (std.mem.startsWith(u8, input, "/stop al")) try choices.append(a, .{ .value = "all", .label = "all", .detail = "Stop the Turn, tasks and Goals in this Session" });
             m.tasks = try choices.toOwnedSlice(a);
             return;
         }

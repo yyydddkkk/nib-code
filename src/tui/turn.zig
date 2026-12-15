@@ -91,8 +91,11 @@ pub const Turn = struct {
     fn execute(t: *Turn, compact: bool, detail: *?[]u8) !void {
         t.session.tools.recovery.clear(t.gpa, t.session.io);
         const sink: Sink = .{ .ctx = t, .emit = emit, .onModelActivity = modelActivity, .onToolActivity = toolActivity, .onUserInserted = userInserted };
+        const bg = &t.session.tools.background;
+        bg.interactive_cancel = &t.cancel;
+        defer bg.interactive_cancel = null;
         if (compact) {
-            errdefer t.session.tools.background.stop(t.gpa);
+            errdefer bg.finishTurn(t.gpa, t.session.io, true);
             _ = try t.session.compactWithFocus(t.text.?, sink, &t.cancel, detail);
         } else try t.session.turnWithImages(t.text, t.images, sink, &t.cancel, detail);
     }
