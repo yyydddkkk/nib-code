@@ -88,6 +88,16 @@ class GoalTests(unittest.TestCase):
                 return "await tools.agent({prompt:'ordinary child', background:true})", ""
             self.finish_parent.wait(30)
             return None, "Observed"
+        if user == "background delegate":
+            if messages[-1]["role"] == "tool":
+                self.finish_parent.wait(20)
+                return None, "Observed"
+            return ("await tools.agent({prompt:'ordinary child',background:true,"
+                    "worktree:{create:'child',branch:'feat/child',base:'HEAD'}});"
+                    "await tools.agent({prompt:'shared child',background:true})"), ""
+        if user == "shared child":
+            self.gate.wait(20)
+            return None, "Shared response"
         if user == "delegate":
             if messages[-1]["role"] == "tool":
                 return None, "Delegation finished"
@@ -303,6 +313,49 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 3)
         self.assertEqual(len(list((self.home / 'worktrees').glob('project-*/child/.git'))), 1)
         self.assertFalse((self.cwd / 'child').exists())
+
+    def interrupt_delegation(self, prompt):
+        self.term.send(prompt + "\r")
+        wait_for(lambda: "ordinary child" in self.requests, "child started")
+        if prompt == "background delegate":
+            wait_for(lambda: "shared child" in self.requests, "shared child started")
+        self.term.send("\x1b")
+        self.term.wait_frame("Canceled")
+        self.term.send("/tasks\r")
+        self.term.wait_frame("a1 agent · running")
+
+    def test_esc_hands_off_foreground_worktree_agent(self):
+        self.interrupt_delegation("delegate")
+        self.term.send("other\r")
+        self.term.wait_turn("Unrelated answer")
+        self.gate.set()
+        self.term.wait_frame("completed")
+        self.term.send("other\r")
+        self.term.wait_turn("Result received")
+        self.term.send("other\r")
+        wait_for(lambda: self.requests.count("other") == 2, "next request")
+        results = [r for r in self.requests if r.startswith("[background agent a1 finished]")]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(json.loads(results[0].split("\n", 1)[1])["text"], "Child response")
+        self.assertEqual(self.requests.count("ordinary child"), 1)
+
+    def test_esc_preserves_background_worktree_until_explicit_stop(self):
+        self.interrupt_delegation("background delegate")
+        self.term.wait_frame("1 canceled")
+        self.term.send("/stop a1\r")
+        self.term.wait_frame("a1: stopped by user")
+        self.term.send("/tasks\r")
+        self.term.wait_frame("a1 agent · canceled")
+
+    def test_stop_all_includes_handed_off_worktree(self):
+        self.launch()
+        self.interrupt_delegation("delegate")
+        self.term.send("/stop all\r")
+        self.term.wait_frame("Stop requested for all Session tasks")
+        self.assertEqual(self.outcome()["state"], "canceled")
+        self.term.wait_frame("canceled")
+        self.term.send("/tasks\r")
+        self.term.wait_frame("a1 agent · canceled")
 
     def test_handoff_leaves_interactive_session_available(self):
         self.launch()

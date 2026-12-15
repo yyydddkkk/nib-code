@@ -69,6 +69,14 @@ pub const Manager = struct {
         return null;
     }
 
+    pub fn stopAll(m: *Manager, io: std.Io, owner: []const u8) void {
+        m.mutex.lockUncancelable(io);
+        defer m.mutex.unlock(io);
+        for (m.jobs.items) |job| {
+            if (std.mem.eql(u8, job.owner, owner)) job.cancel.store(true, .release);
+        }
+    }
+
     pub fn stop(m: *Manager, io: std.Io, owner: []const u8, id: []const u8) bool {
         m.mutex.lockUncancelable(io);
         defer m.mutex.unlock(io);

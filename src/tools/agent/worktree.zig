@@ -28,6 +28,7 @@ pub const Binding = struct {
     gitdir: []const u8,
     common: []const u8,
     head: []const u8,
+    base_revision: ?[]const u8 = null,
     root_inode: std.Io.File.INode,
     gitdir_inode: std.Io.File.INode,
 
@@ -95,6 +96,22 @@ pub fn includes(t: *Tools, a: Allocator, root: []const u8, revision: []const u8,
     return true;
 }
 
+pub fn observe(t: *Tools, a: Allocator, cancel: Cancel, root: []const u8, row: *@import("../../session/log/schema.zig").AgentHandoff) !void {
+    const output = try git(t, a, cancel, root, .inspect, &.{ "git", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal", "-z" });
+    var lines = std.mem.splitScalar(u8, output, 0);
+    const prefix = "# branch.oid ";
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, prefix)) {
+            const oid = line[prefix.len..];
+            if (oid.len == 40 or oid.len == 64) row.revision = oid;
+        } else if (line.len != 0 and line[0] != '#') {
+            row.dirty = true;
+            return;
+        }
+    }
+    if (row.revision != null) row.dirty = false;
+}
+
 pub fn cleanRevision(t: *Tools, a: Allocator) !?[]const u8 {
     const root = try std.process.currentPathAlloc(t.io, a);
     const status = try git(t, a, t.cancelFlag(), root, .inspect, &.{ "git", "status", "--porcelain", "-z" });
@@ -146,8 +163,9 @@ pub fn resolve(t: *Tools, a: Allocator, cancel: Cancel, req: Request) !Binding {
         _ = try git(t, a, cancel, project, .add, &.{ "git", "worktree", "add", "-b", req.branch.?, "--", root, commit });
     }
     const list = try git(t, a, cancel, project, .inspect, &.{ "git", "worktree", "list", "--porcelain", "-z" });
-    if (!listed(list, root)) return error.UnregisteredWorktree;
-    const target = try inspect(t, a, cancel, root);
+    const base = try listedRevision(list, root);
+    var target = try inspect(t, a, cancel, root);
+    target.base_revision = base;
     if (!std.mem.eql(u8, parent.common, target.common) or std.mem.eql(u8, parent.gitdir, target.gitdir)) return error.WorktreeMismatch;
     if (req.branch) |branch| {
         const expected = try std.fmt.allocPrint(a, "ref: refs/heads/{s}", .{branch});
@@ -178,18 +196,23 @@ fn destination(t: *Tools, a: Allocator, path: []const u8) ![]const u8 {
     return root;
 }
 
-fn listed(list: []const u8, root: []const u8) bool {
+fn listedRevision(list: []const u8, root: []const u8) !?[]const u8 {
     const prefix = "worktree ";
-    var fields = std.mem.tokenizeScalar(u8, list, 0);
+    var fields = std.mem.splitScalar(u8, list, 0);
     while (fields.next()) |field| {
-        if (std.mem.startsWith(u8, field, prefix) and std.mem.eql(u8, field[prefix.len..], root)) return true;
+        if (!std.mem.startsWith(u8, field, prefix) or !std.mem.eql(u8, field[prefix.len..], root)) continue;
+        const head = fields.next() orelse return null;
+        if (!std.mem.startsWith(u8, head, "HEAD ")) return null;
+        const oid = head["HEAD ".len..];
+        if (std.mem.allEqual(u8, oid, '0')) return null;
+        return oid;
     }
-    return false;
+    return error.UnregisteredWorktree;
 }
 
 test "worktree lookup matches a full NUL-delimited checkout path" {
-    const entries = "worktree /main\x00HEAD abc\x00\x00worktree /feat one\x00detached\x00\x00";
-    try std.testing.expect(listed(entries, "/feat one"));
-    try std.testing.expect(!listed(entries, "/feat"));
-    try std.testing.expect(!listed(entries, "/feat one/src"));
+    const entries = "worktree /main\x00HEAD abc\x00\x00worktree /feat one\x00HEAD def\x00detached\x00\x00";
+    try std.testing.expectEqualStrings("def", (try listedRevision(entries, "/feat one")).?);
+    try std.testing.expectError(error.UnregisteredWorktree, listedRevision(entries, "/feat"));
+    try std.testing.expectError(error.UnregisteredWorktree, listedRevision(entries, "/feat one/src"));
 }

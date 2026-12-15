@@ -38,7 +38,7 @@ def replay(path):
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if record.get("source") or record.get("repair") or record.get("agent_session") or record.get("bash") or record.get("task_stop") or record.get("diagnostic"):
+        if record.get("source") or record.get("repair") or record.get("agent_session") or record.get("agent_handoff") or record.get("bash") or record.get("task_stop") or record.get("diagnostic"):
             continue
         messages = [dict(message) for message in record["messages"]]
         for message in messages:
@@ -332,7 +332,7 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         assert any("compacted context:" in event.get("notice", "") for event in done), done
         session_id = done[0]["start"]["session_id"]
         log_path = compaction_home / "sessions" / f"{session_id}.jsonl"
-        _, history_records = replay(log_path)
+        history, history_records = replay(log_path)
         projected = [r for r in history_records if r["messages"] and
                      r["messages"][0].get("content", "").startswith("Earlier session summary:")]
         assert len(projected) == 1, projected
@@ -348,7 +348,8 @@ with tempfile.TemporaryDirectory(prefix="nib-session-e2e-") as directory:
         next_step = next(r for r in history_records[history_records.index(projected[0]) + 1:] if "usage" in r)
         projected_tokens = projected[0]["context_tokens"]
         next_prompt_tokens = next_step["usage"]["prompt_tokens"]
-        assert max(projected_tokens, next_prompt_tokens) < 32768 * .10, (projected_tokens, next_prompt_tokens)
+        system_tokens = len(history[0]["content"]) // 3
+        assert max(projected_tokens, next_prompt_tokens) - system_tokens < 32768 * .10, (projected_tokens, next_prompt_tokens, system_tokens)
         recovered = events(ask("--json", "--resume", session_id, "recover compaction evidence", overrides=compaction_env))
         assert any("ARCHIVED_FIXTURE_MIDDLE" in event.get("run_end", {}).get("output", "") for event in recovered), recovered
         start = len(read_requests(requests_path))

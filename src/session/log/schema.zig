@@ -33,6 +33,17 @@ pub const Diagnostic = struct {
 
 pub const Worktree = @import("../../tools/agent/worktree.zig").Binding;
 
+pub const AgentHandoff = struct {
+    id: []const u8,
+    worktree: ?[]const u8 = null,
+    base_revision: ?[]const u8 = null,
+    outcome: enum { unknown, started, done, failed, canceled, timed_out } = .unknown,
+    revision: ?[]const u8 = null,
+    dirty: ?bool = null,
+    result_ref: ?u64 = null,
+    integrated_at: ?[]const u8 = null,
+};
+
 pub const AgentSession = struct {
     title: ?[]const u8 = null,
     worktree: ?Worktree = null,
@@ -59,6 +70,7 @@ pub const Record = struct {
     source: ?Source = null,
     diagnostic: ?Diagnostic = null,
     agent_session: ?AgentSession = null,
+    agent_handoff: ?AgentHandoff = null,
     worktree: ?Worktree = null,
     background: ?Background = null,
     bash: ?@import("../../tools/bash/registry.zig").Event = null,

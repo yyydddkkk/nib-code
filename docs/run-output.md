@@ -63,6 +63,10 @@ Sessions track last-observed inode/size/nanosecond mtime by canonical real path,
 
 read scans with a fixed 16 KiB buffer, collecting only requested lines without truncating long lines. Regular files with useful size metadata can stop after the page and lookahead; size-less streams scan to EOF to enforce the same input cap. The existing inclusive implementation boundary is 16 MiB + 1 byte. Size is checked before and after scanning; growth beyond the cap fails with `StreamTooLong`, and an observed inode/size/mtime change during reading fails with `FileChangedDuringRead` without refreshing the Session observation. See [read measurements](read-streaming.md).
 
+`tools.edit({edits: [{path, old_text, new_text, all?}, ...]})` preflights 1–128 edits in order. Each operation matches the latest candidate for its canonical path, including symlink aliases. Original and current candidate contents together are limited to 128 MiB, with the read limit per file. A missing or ambiguous match rejects with a zero-based operation index, path and match count; no files are written. Success returns `{replaced}` summed across operations, even if later operations reverse earlier ones.
+
+The batch acquires locks in canonical path order and rechecks all original versions and bytes before writing. It publishes each changed file once in first-appearance order, checking its version again just before rename. This is not a multi-file transaction: a publication failure reports the paths already changed, without rollback. The same external-writer race below applies.
+
 read/edit/write share cross-process advisory locks in `$NIB_HOME/locks/` (default `~/.nib/locks/`), named by canonical-path SHA-256 hex. Independent nib processes, children, relative/symlink aliases sharing NIB_HOME coordinate on one lock. read locks keep returned bytes/versions consistent among participating writers. Persist lock files; release unlocks/closes without unlink to avoid waiting/new writers locking different inodes. Lock waits remain cancelable.
 
 Locks coordinate only cooperating file tools sharing NIB_HOME; bash/editors/external programs do not participate automatically. Version checks detect prior changes, but uncooperative writes between check/rename remain possible. No absolute external-concurrency protection. Wait for external work and reread before edits when preserving its results.
@@ -90,7 +94,7 @@ The summary is outside the clipped console/result body but shares its display bu
 
 After top-level fulfillment/rejection, drain in-flight/queued tools, remaining JS jobs, and continuation-created calls until no work remains. Any call failure leaves others running, not just agent failures. Preserve original top-level rejection despite later success/failure. `Promise.all` early rejection does not stop side effects; failed Runs may keep writing. Foreground agents still finish/count usage, with Esc available. Cross-Run background lifecycle: [tool-delegation.md](tool-delegation.md).
 
-User cancellation/JS timeout stops whole-Run active/queued tools; individual tool timeout, supersession, id stop affect targets only. Whole-Run interruption with unfinished calls retains:
+In the TUI, Esc ends the Run but hands registered [worktree agents](tool-delegation.md#git-worktrees) to the Session. Otherwise user cancellation/JS timeout stops whole-Run active/queued tools; individual tool timeout, supersession, id stop affect targets only. Whole-Run interruption with unfinished calls retains:
 
 ```text
 [stopped before completion: bash #0, agent #2]

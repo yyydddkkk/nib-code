@@ -157,7 +157,7 @@ nib ask                      # read one request, then return to the shell
 nib -c                       # resume the last session in this directory
 ```
 
-Enter sends, Shift+Enter adds a line, Esc cancels, `@` completes file paths. Ctrl+S or `/simple` toggles between Normal and Simple. Type `/` for commands; `/help` lists keys. Use `/btw <question>` for a separate, tool-free question while a Turn runs.
+Enter sends, Shift+Enter adds a line, Esc cancels the current Turn, `@` completes file paths. Agents in separate Git worktrees keep running after Esc. Use `/tasks` to check progress, `/stop a1` to stop one agent, or `/stop all` to stop the Turn, tasks and Goals in this Session. Ctrl+S or `/simple` toggles between Normal and Simple. Type `/` for commands; `/help` lists keys. Use `/btw <question>` for a separate, tool-free question while a Turn runs.
 
 Project conventions go in `AGENTS.md`; personal ones in `~/.nib/AGENTS.md`. An experimental [Lite line interface](docs/lite.md) is available on Linux x86-64.
 

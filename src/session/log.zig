@@ -30,6 +30,7 @@ pub const Log = struct {
     next_bash_id: u64 = 1,
     next_run_id: u64 = 1,
     agent_sessions: []const AgentSession = &.{},
+    agent_handoffs: []const schema.AgentHandoff = &.{},
     worktree: ?schema.Worktree = null,
     lost_background: []const Background = &.{},
     pending_background_bytes: u64 = 0,
@@ -68,7 +69,7 @@ pub const Log = struct {
         if (expected_parent) |parent| {
             if (!std.mem.eql(u8, parent, restored.parent_session_id orelse "")) return error.AgentSessionParentMismatch;
         }
-        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = lines.offset, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .worktree = restored.worktree, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
+        var log: Log = .{ .resume_adaptation = restored.resume_adaptation, .tuning = restored.tuning, .file = file, .mcp_servers = restored.mcp_servers, .plugin_skills = restored.plugin_skills, .skills = restored.skills, .offset = lines.offset, .parent_session_id = restored.parent_session_id, .cache_key = restored.cache_key, .forked_from = restored.forked_from, .provider = restored.provider, .custom_provider = restored.custom_provider, .model = restored.model, .steps = restored.steps, .next_agent_id = restored.next_agent_id, .next_bash_id = restored.next_bash_id, .next_run_id = restored.next_run_id, .agent_sessions = restored.agent_sessions, .agent_handoffs = restored.agent_handoffs, .worktree = restored.worktree, .lost_background = restored.lost_background, .pending_background_bytes = restored.pending_background_bytes };
         if (restored.needs_repair) {
             if (lines.unterminated) {
                 // Do not turn a valid JSON value missing its commit newline into a record.
@@ -171,6 +172,15 @@ pub const Log = struct {
         log.mutex.lockUncancelable(io);
         defer log.mutex.unlock(io);
         try log.append(io, a, .{ .task_stop = event });
+    }
+
+    pub fn agentHandoff(log: *Log, io: std.Io, a: std.mem.Allocator, value: schema.AgentHandoff) !schema.AgentHandoff {
+        log.mutex.lockUncancelable(io);
+        defer log.mutex.unlock(io);
+        var row = value;
+        if (row.outcome != .started and row.result_ref == null) row.result_ref = log.offset;
+        try log.append(io, a, .{ .agent_handoff = row });
+        return row;
     }
 
     pub fn agentSession(log: *Log, io: std.Io, a: std.mem.Allocator, mapping: AgentSession) !void {

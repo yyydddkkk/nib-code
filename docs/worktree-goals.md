@@ -2,7 +2,7 @@
 
 A Goal is a bounded coding assignment that can outlive its initiating Turn. In the macOS/Linux TUI, use `/goal <task>` or explicitly ask nib to work on several fixes in parallel. For example: `/goal Fix the parser and menu independently, run their existing tests and report back. Do not commit.` This delegates one assignment, not subsequent messages. The model prepares the tasks and calls `tools.goal`; the command does not grant Git permissions or change the current checkout. Describe what counts as done, whether local commits are authorized, and which changes need combined verification. The TUI remains available. Keep nib open; there is no daemon or startup service.
 
-For a single delegation with the usual Turn lifetime, use [worktree-bound `tools.agent`](tool-delegation.md#git-worktrees). For independent execution across Turns, the interactive model can use `tools.goal`:
+For a single delegation, use [worktree-bound `tools.agent`](tool-delegation.md#git-worktrees). These agents survive Esc in the TUI but stop on Session switch or exit. For multi-task coordination with checks and review, the interactive model can use `tools.goal`:
 
 ```js
 await tools.goal({
