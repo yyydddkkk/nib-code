@@ -165,6 +165,15 @@ const all = [_]Tool{
         ,
     },
     .{
+        .name = "handoff",
+        .root_only = true,
+        .run = @import("tools/agent/handoff.zig").handoff,
+        .doc =
+        \\  // Session agent history after compaction/resume; no delivery. Optional receipt {id,result_ref,integrated_at:fullCommit} records integration, never merges.
+        \\  async handoff({ id, offset = 0 }) {}, // → { tasks, next_offset }
+        ,
+    },
+    .{
         .name = "goal",
         .root_only = true,
         .run = @import("tools/goal.zig").goal,

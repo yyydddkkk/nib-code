@@ -61,6 +61,21 @@ llm [limits](config.md#limits): configurable concurrency default 4/process, queu
 
 Root Sessions call await tools.agent({ prompt, title, worktree, resume, fork, timeout_ms: 1800000, model, effort, background: false }). The optional `title` is a short display label for the TUI. It does not replace the prompt sent to the child. Without a title the Agents page uses the first nonblank line of the prompt; Goal tasks use their task ID. Optional boolean fork defaults false. Optional resume omitted creates children (fork chooses inherited context); task id a1 continues matching child history/original system with appended prompt. Only creation allocates ids; continuation retains a1 in foreground/background confirmations/completion/progress/tree. Each invocation starts independent nib for one Turn, internally nib ask --resume `<internal-child-ID>`, no persistent worker. Ordinary children read instructions independently without parent history; fork differences follow.
 
+### Agent handoff
+
+`await tools.handoff({})` returns up to 32 ordinary child tasks owned by the current parent Session. Pass `{offset: next_offset}` until the offset is null, or select a task with `{id: "a1"}`. This query reads Session state only. It works after compaction and resume, even if the checkout no longer exists. It neither waits for tasks nor consumes or repeats completions. Use `tools.goal({status: id})` for [Goals](worktree-goals.md).
+
+- `busy` is the current reservation in this process. `observed` is historical: task ID, worktree path, base revision at binding, latest invocation outcome, observed Git revision and dirty flag after the child exited, and a Session-local `result_ref`. Missing observations are null; shared-directory agents do not get a Git snapshot. A recorded `started` with no terminal outcome is not proof that a process survived. Older mappings can have outcome `unknown`. Inspect the child transcript with `/agent a1`.
+- `integration` is `"unknown"` unless the caller recorded a receipt for this result. Success, a clean checkout and even matching revisions do not imply integration. A receipt is a caller assertion, not a verification of patch equivalence.
+
+```js
+const {tasks: [task]} = await tools.handoff({id: "a1"})
+// After independently confirming integration into destinationCommit:
+await tools.handoff({id: task.id, result_ref: task.observed.result_ref, integrated_at: destinationCommit})
+```
+
+The destination must be a full lowercase commit ID resolving in the parent repository. Recording a receipt appends metadata only; it does not commit, merge, publish or grant permission. A repeated identical receipt is harmless. Busy tasks, stale result references and conflicting receipts reject. Continuing an agent starts a new observation without inheriting its prior receipt.
+
 ### Git worktrees
 
 ```js
@@ -93,7 +108,7 @@ Parent logs persist/reconstruct task/internal-child mappings; models use task id
 
 Optional timeout_ms defaults 30 minutes excluding queues. Omitted model/effort inherit current parent settings even on resume, not prior child overrides; overrides affect only current child, never parent/provider. Existing validation/mapping applies. Provider must match the log. Responses and Messages replay encrypted or signed history only from the selected model ([providers.md](providers.md)). Child concurrency default 4/configurable (8 total tools). Children share cwd by default and receive effective provider/model/limits via stdin, skip config files, independently read Codex login. `NIB_AGENT_DEPTH` increments from 0; at 1 new-child descriptions/API remove agent. Fork preserves schema but runtime still rejects recursion. `NIB_PARENT_SESSION_ID` writes child headers. Explicit child --resume retains depth; --continue skips children.
 
-background defaults false/foreground wait. true returns {id} after registration, preserving a1 on continuation; busy/missing/foreign agents return `ok:false` without registration. Parent owns children across Runs while model continues Steps, no query/wait tools. Before next main request insert user `[background agent <id> finished]` plus truncated {ok,id,text,changes,error?}, no usage. Never insert during response/Run or as new user Turns. Tool-free answers with pending tasks wait for next inbox item (result/interjection), FIFO then next Step, without waiting for all tasks.
+background defaults false/foreground wait. true returns {id} after registration, preserving a1 on continuation; busy/missing/foreign agents return `ok:false` without registration. Parent owns children across Runs while the model continues Steps. Use `tools.wait` for delivery, not `tools.handoff`. Before next main request insert user `[background agent <id> finished]` plus truncated {ok,id,text,changes,error?}, no usage. Never insert during response/Run or as new user Turns. Tool-free answers with pending tasks wait for next inbox item (result/interjection), FIFO then next Step, without waiting for all tasks.
 
 Background shares agent concurrency/model/effort/timeout/cancellation; ending individual sandboxes does not cancel tasks. Parent Turn failure/cancel or Session exit stops/cleans unfinished children. Resume retains logged results, never restarts tasks, inserts [background agent `<id>` lost: process ended]. Lifecycles: [ask-json.md](ask-json.md); sources/accounting: [session-log.md](session-log.md).
 

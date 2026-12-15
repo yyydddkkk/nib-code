@@ -1,4 +1,5 @@
 """Worktree-bound subagents with local providers and real Git checkouts."""
+import json
 import subprocess
 import unittest
 
@@ -18,6 +19,80 @@ class WorktreeTests(AgentFixture, unittest.TestCase):
                  "commit", "--allow-empty", "-qm", "base")
         self.git("worktree", "add", "-qb", "feature", "../feature tree")
         return self.tmp / "feature tree"
+
+    def test_handoff_survives_compaction_resume_and_removed_checkout(self):
+        tree = self.checkout()
+        second = self.tmp / "other"
+        self.git("worktree", "add", "-qb", "other", str(second))
+        self.env["NIB_CONTEXT_WINDOW"] = "12000"
+        first = agent("seed", worktree={"use": str(tree)})
+        other = agent("new", worktree={"use": str(second)})
+        mock = self.mock(self.script("await " + first, "await " + other, "await tools.handoff({})"))
+        events = self.finish(self.start())
+        parent = events[0]["start"]["session_id"]
+        _, _, page = self.outputs(events)
+        a, b = page["tasks"]
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.cwd, env=self.env, text=True).strip()
+        for task in (a, b):
+            self.assertFalse(task["busy"])
+            self.assertEqual(task["integration"], "unknown")
+            self.assertEqual(task["observed"]["base_revision"], base)
+            self.assertEqual(task["observed"]["revision"], base)
+            self.assertEqual(task["observed"]["outcome"], "done")
+            self.assertIsInstance(task["observed"]["result_ref"], int)
+        self.assertTrue(a["observed"]["dirty"])
+        self.assertFalse(b["observed"]["dirty"])
+        (self.cwd / "child-note.txt").write_bytes((tree / "child-note.txt").read_bytes())
+        self.git("add", "child-note.txt")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "integrate first")
+        dest = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.cwd, env=self.env, text=True).strip()
+        receipt = dict(id="a1", result_ref=a["observed"]["result_ref"], integrated_at=dest)
+        self.git("worktree", "remove", str(second))
+        mock.parent = self.script("await tools.handoff(" + json.dumps(receipt) + ")",
+                                  '"x".repeat(30000)', None, "await tools.handoff({})")
+        events = self.finish(self.resume_parent(parent))
+        self.assertTrue(any("compacted context:" in e.get("notice", "") for e in events),
+                        [e.get("notice") for e in events])
+        after_compaction = self.outputs([e for e in events if "run_end" in e][-1:])[0]
+        self.assertEqual(after_compaction["tasks"][0]["integration"], dest)
+        self.assertEqual(after_compaction["tasks"][1], b)
+        self.assertFalse(mock.errors, mock.errors)
+        mock.parent = self.script("await tools.handoff({})")
+        resumed = self.finish(self.resume_parent(parent))
+        restored, = self.outputs(resumed)
+        self.assertEqual(restored, after_compaction)
+        self.assertNotIn("session", json.dumps(restored))
+        self.assertFalse(any("background" in e or "progress" in e for e in resumed))
+        self.assertEqual(len(mock.observed("child:new")), 1)
+        self.assertEqual(len(mock.observed("child:seed")), 2)
+        mock.parent = self.script("await " + agent("next", "a1"),
+                                  "await " + settled("tools.handoff(" + json.dumps(receipt) + ")"),
+                                  "await tools.handoff({id:'a1'})")
+        _, stale, latest = self.outputs(self.finish(self.resume_parent(parent)))
+        self.assertFalse(stale["resolved"])
+        self.assertIn("StaleAgentResult", stale["error"])
+        self.assertEqual(latest["tasks"][0]["integration"], "unknown")
+        mock.parent = self.script("await tools.handoff({})")
+        fresh, = self.outputs(self.finish(self.start()))
+        self.assertEqual(fresh["tasks"], [])
+
+    def test_handoff_does_not_consume_background_completion(self):
+        mock = self.mock(self.script("await " + agent("new", background=True),
+                                     "await tools.wait(['a1'])", "await tools.handoff({id:'a1'})"))
+        events = self.finish(self.start())
+        parent = events[0]["start"]["session_id"]
+        _, waited, history = self.outputs(events)
+        delivered = len(waited["results"]) + len(completions(mock.observed("initial")[-1]["messages"]))
+        self.assertEqual(delivered, 1)
+        self.assertEqual(history["tasks"][0]["observed"]["outcome"], "done")
+        mock.parent = self.script("await tools.handoff({})", "await tools.wait(['a1'])")
+        events = self.finish(self.resume_parent(parent))
+        restored, waited = self.outputs(events)
+        self.assertEqual(restored, history)
+        self.assertEqual(waited["results"], [])
+        self.assertEqual(waited["not_pending"], ["a1"])
+        self.assertFalse(any("background" in e for e in events))
+        self.assertEqual(len(mock.observed("child:new")), 1)
 
     def test_worktree_create_parallel_from_pinned_base_without_implicit_reuse(self):
         self.checkout()

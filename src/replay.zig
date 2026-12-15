@@ -199,6 +199,7 @@ fn loadSelectedRuns(a: Allocator, reader: *std.Io.Reader, include_invalid: bool,
         if (torn) return error.InvalidReplayLog;
         if (record.object.get("diagnostic")) |d| if (d != .null) continue;
         if (record.object.get("agent_session")) |mapping| if (mapping != .null) continue;
+        if (record.object.get("agent_handoff")) |row| if (row != .null) continue;
         if (record.object.get("background")) |b| if (b != .null) {
             try applyBackground(a, scratch, runs.items, b);
             continue;
@@ -548,6 +549,7 @@ test "raw main records count global assistant Steps across turns and compaction"
     const data = "{\"messages\":[{\"role\":\"system\",\"content\":\"s\"},{\"role\":\"user\",\"content\":\"one\"}]}\n" ++
         "{\"from\":2,\"turn_step\":1,\"messages\":[{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"a\",\"function\":{\"name\":\"run\",\"arguments\":\"{\\\"code\\\":\\\"first\\\"}\"}},{\"id\":\"x\",\"function\":{\"name\":\"other\",\"arguments\":\"{\\\"code\\\":\\\"ignored\\\"}\"}},{\"id\":\"b\",\"function\":{\"name\":\"run\",\"arguments\":\"{\\\"code\\\":\\\"second\\\"}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"one\"},{\"role\":\"tool\",\"tool_call_id\":\"x\",\"content\":\"unknown\"},{\"role\":\"tool\",\"tool_call_id\":\"b\",\"content\":\"two\"}]}\n" ++
         "{\"agent_session\":{\"id\":\"a1\",\"session\":\"0123456789abcdef0123456789abcdef\"}}\n" ++
+        "{\"agent_handoff\":{\"id\":\"a1\",\"outcome\":\"done\"}}\n" ++
         "{\"task_stop\":{\"id\":\"b1\",\"reason\":\"user requested stop\",\"stopped\":true},\"from\":0,\"messages\":[]}\n" ++
         "{\"transport_fallback\":\"WebSocketProtocol\",\"from\":0,\"messages\":[]}\n" ++
         "{\"from\":6,\"turn_step\":2,\"messages\":[{\"role\":\"assistant\",\"content\":\"done\"}]}\n" ++

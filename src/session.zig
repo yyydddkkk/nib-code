@@ -212,6 +212,7 @@ pub const Session = struct {
             s.tools.agent_sessions.setFork(io, entry.id, entry.fork);
             if (entry.worktree) |binding| try s.tools.agent_sessions.setWorktree(gpa, io, entry.id, binding);
         }
+        for (s.log.agent_handoffs) |row| try s.tools.agent_sessions.restoreHandoff(gpa, io, row);
         s.tools.progress.next_agent_id = s.log.next_agent_id;
         s.tools.progress.next_bash_id = s.log.next_bash_id;
         s.tools.progress.next_run_id = s.log.next_run_id;

@@ -116,6 +116,22 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
     defer tracker.arena.deinit();
     defer t.addUsage(tracker.output.usage);
     var state: @FieldType(Progress, "state") = .failed;
+    var row: @import("../session/log/schema.zig").AgentHandoff = .{
+        .id = id,
+        .worktree = tracker.output.worktree,
+        .base_revision = if (binding) |tree| tree.base_revision else null,
+        .outcome = .started,
+    };
+    try recordHandoff(t, gpa, row);
+    defer {
+        row.outcome = switch (state) {
+            .done => .done,
+            .canceled => .canceled,
+            .timed_out => .timed_out,
+            else => .failed,
+        };
+        recordHandoff(t, gpa, row) catch {};
+    }
     defer {
         tracker.preview("");
         if (t.goals != null) {
@@ -215,7 +231,18 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
         output.failure orelse "AgentFailed (process crashed or exited nonzero)"
     else if (output.failure) |failure| failure else if (!output.ended) "MissingAgentResult" else null;
     if (reason == null) state = .done;
+    if (binding) |tree| if (!t.goal_task and output.child_id != null) {
+        checkout.observe(t, tracker.arena.allocator(), cancel, tree.root, &row) catch {};
+    };
     return output.result(gpa, elapsed_ms, reason, if (state == .timed_out) a.value.timeout_ms else null);
+}
+
+fn recordHandoff(t: *Tools, gpa: std.mem.Allocator, row: @import("../session/log/schema.zig").AgentHandoff) !void {
+    const log = t.background.log orelse return;
+    if (t.goal_task) return;
+    t.agent_sessions.mutex.lockUncancelable(t.io);
+    defer t.agent_sessions.mutex.unlock(t.io);
+    try t.agent_sessions.saveLocked(gpa, t.io, log, row);
 }
 
 pub fn inheritMcp(gpa: std.mem.Allocator, cfg: provider.Config, mcp_env: *std.ArrayList([]const u8)) !void {

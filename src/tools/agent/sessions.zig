@@ -1,4 +1,5 @@
 const std = @import("std");
+const Handoff = @import("../../session/log/schema.zig").AgentHandoff;
 const Binding = @import("worktree.zig").Binding;
 
 pub const Registry = struct {
@@ -7,7 +8,7 @@ pub const Registry = struct {
 
     bindings: std.heap.ArenaAllocator.State = .init,
 
-    const Entry = struct { id: []const u8, session: ?[]const u8, busy: bool, fork: bool = false, worktree: ?Binding = null };
+    const Entry = struct { id: []const u8, session: ?[]const u8, busy: bool, fork: bool = false, worktree: ?Binding = null, handoff: ?Handoff = null };
 
     pub fn deinit(r: *Registry, gpa: std.mem.Allocator) void {
         for (r.entries.items) |entry| {
@@ -26,6 +27,29 @@ pub const Registry = struct {
         const session_copy = if (child) |value| try gpa.dupe(u8, value) else null;
         errdefer if (session_copy) |value| gpa.free(value);
         try r.entries.append(gpa, .{ .id = copy, .session = session_copy, .busy = busy });
+    }
+
+    // Restored rows borrow the Session arena, not the compactable history arena.
+    pub fn restoreHandoff(r: *Registry, gpa: std.mem.Allocator, io: std.Io, row: Handoff) !void {
+        for (r.entries.items) |*entry| {
+            if (!std.mem.eql(u8, entry.id, row.id)) continue;
+            entry.handoff = row;
+            return;
+        }
+        try r.add(gpa, io, row.id, null, false);
+        r.entries.items[r.entries.items.len - 1].handoff = row;
+    }
+
+    pub fn saveLocked(r: *Registry, gpa: std.mem.Allocator, io: std.Io, log: *@import("../../session/log.zig").Log, row: Handoff) !void {
+        for (r.entries.items) |*entry| {
+            if (!std.mem.eql(u8, entry.id, row.id)) continue;
+            var arena = r.bindings.promote(gpa);
+            defer r.bindings = arena.state;
+            const owned = try @import("../../session/history.zig").copyPayload(arena.allocator(), row);
+            entry.handoff = try log.agentHandoff(io, gpa, owned);
+            return;
+        }
+        return error.AgentNotFound;
     }
 
     pub fn setWorktree(r: *Registry, gpa: std.mem.Allocator, io: std.Io, id: []const u8, binding: Binding) !void {
