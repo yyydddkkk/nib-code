@@ -17,6 +17,7 @@ const Args = struct {
     background: bool = false,
     detached: bool = false,
     heavy: bool = false,
+    check: ?[]const u8 = null,
 
     fn timeoutMs(a: Args) i64 {
         return a.timeout_ms orelse if (a.detached) @as(i64, 0) else 1_800_000;
@@ -24,6 +25,11 @@ const Args = struct {
 
     fn validationError(a: Args) ?[]const u8 {
         if (a.cwd) |path| if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return "cwd must be a non-empty path without NUL bytes";
+        if (a.check) |name| {
+            if (name.len > 128 or std.mem.trim(u8, name, &std.ascii.whitespace).len == 0 or std.mem.indexOfAny(u8, name, "\r\n\x00") != null)
+                return "check must be a nonblank single-line name up to 128 bytes";
+            if (a.detached) return "check and detached cannot be combined";
+        }
         if (a.heavy and a.detached) return "heavy and detached cannot be combined";
         if (a.detached and !a.background) return "detached requires background: true";
         if (a.timeoutMs() < 0) return "timeout_ms must not be negative";
@@ -40,7 +46,7 @@ fn cwdFailure(gpa: std.mem.Allocator, path: ?[]const u8, err: anyerror) !sandbox
 
 pub fn bash(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
     if (windows and t.sandboxEnabled()) return fail(gpa, "Workspace isolation is unavailable on Windows", .{});
-    const expected = "expected {{ command: string, cwd?: string, timeout_ms?: number, background?: boolean, detached?: boolean, heavy?: boolean }}";
+    const expected = "expected {{ command: string, cwd?: string, timeout_ms?: number, background?: boolean, detached?: boolean, heavy?: boolean, check?: string }}";
     const a = std.json.parseFromSlice(Args, gpa, args, .{}) catch |err| return switch (err) {
         error.UnknownField => fail(gpa, "unknown bash parameter; " ++ expected, .{}),
         else => fail(gpa, expected, .{}),
@@ -76,7 +82,7 @@ pub fn bash(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
         return .{ .ok = result };
     }
     var outcome: Outcome = .unknown;
-    const result = try execute(t, gpa, a.value.command, cwd, a.value.timeoutMs(), a.value.heavy, t.cancelFlag(), null, null, &outcome);
+    const result = try execute(t, gpa, a.value, cwd, t.cancelFlag(), null, null, &outcome, if (t.scope()) |scope| scope.origin else null);
     if (outcome == .reported) {
         const status = outcome.reported;
         sandbox.bash_completion = .{ .exit_code = status.exit_code, .timed_out = status.elapsed_ms != null };
@@ -91,7 +97,7 @@ pub const Status = struct {
 
 pub const Outcome = union(enum) { reported: Status, canceled, superseded, unknown };
 
-pub fn executeBackground(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *const std.atomic.Value(bool), progress: @import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome) !sandbox.ToolResult {
+pub fn executeBackground(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *const std.atomic.Value(bool), progress: @import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome, origin: ?tools.RunOrigin) !sandbox.ToolResult {
     const parsed = try std.json.parseFromSlice(Args, gpa, args, .{});
     defer parsed.deinit();
     if (parsed.value.validationError()) |message| return fail(gpa, "{s}", .{message});
@@ -100,7 +106,7 @@ pub fn executeBackground(t: *Tools, gpa: std.mem.Allocator, args: []const u8, ca
     value.detached = parsed.value.detached;
     const cwd = WorkingDir.open(t, gpa, parsed.value.cwd, null) catch |err| return cwdFailure(gpa, parsed.value.cwd, err);
     defer cwd.close(t, gpa);
-    return execute(t, gpa, value.prompt, cwd, parsed.value.timeoutMs(), parsed.value.heavy, cancel, value, execution, outcome);
+    return execute(t, gpa, parsed.value, cwd, cancel, value, execution, outcome, origin);
 }
 
 fn shellFailure(gpa: std.mem.Allocator, err: anyerror) !sandbox.ToolResult {
@@ -110,11 +116,16 @@ fn shellFailure(gpa: std.mem.Allocator, err: anyerror) !sandbox.ToolResult {
     };
 }
 
-fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingDir, timeout_ms: i64, heavy: bool, cancel: *const std.atomic.Value(bool), progress: ?@import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome) !sandbox.ToolResult {
+fn execute(t: *Tools, gpa: std.mem.Allocator, args: Args, cwd: WorkingDir, cancel: *const std.atomic.Value(bool), progress: ?@import("../session/events.zig").Progress, execution: ?*@import("../sandbox/timing.zig").Execution, outcome: ?*Outcome, origin: ?tools.RunOrigin) !sandbox.ToolResult {
+    const command = args.command;
+    const timeout_ms = args.timeoutMs();
     const executable = shell.executable(t.io) catch |err| return shellFailure(gpa, err);
     const id = if (progress) |value| value.id else try t.progress.reserveBash(gpa, t.io);
     sandbox.tool_identity = .{ .id = id, .background = progress != null };
     var active: @import("bash/registry.zig").Command = .{ .id = id, .run = if (progress) |value| value.run else t.runId(), .command = command, .cwd = cwd.path, .detached = if (progress) |value| value.detached else false, .started = .now(t.io, .awake) };
+    var observations = std.heap.ArenaAllocator.init(gpa);
+    defer observations.deinit();
+    if (args.check) |name| active.check = .{ .name = name, .cwd = cwd.path, .origin = origin, .background = progress != null };
     try t.bash_commands.start(t, gpa, &active);
     var registered = true;
     defer {
@@ -125,7 +136,7 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
     defer tracker.finish(state);
     var lease: ?@import("bash/admission.zig").Lease = null;
     defer if (lease) |held| held.release(t.io);
-    if (heavy) {
+    if (args.heavy) {
         if (progress == null) {
             tracker.value = .{ .id = id, .kind = .bash, .prompt = command, .run = active.run, .state = .queued };
             try t.progress.show(gpa, t.io, tracker.value.?);
@@ -151,6 +162,7 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
         }
         tracker.started = .now(t.io, .awake);
     }
+    if (active.check) |*check| check.before = @import("bash/checks.zig").observe(t, observations.allocator(), cancel, cwd.path);
     if (progress != null) t.background.beginTask(t.io, id, timeout_ms);
     tracker.tick();
     // In-shell redirect keeps stdout/stderr interleaving order.
@@ -181,8 +193,10 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
                 else => null,
             };
             active.status = if (active.exit_code == 0) .done else .failed;
+            if (active.check) |*check| check.report(observations.allocator(), result.output);
         }
     } else |_| {}
+    if (active.check) |*check| check.after = @import("bash/checks.zig").observe(t, observations.allocator(), cancel, cwd.path);
     const superseded_by = t.bash_commands.finish(t, gpa, &active);
     registered = false;
     if (superseded_by) |new_id| {
@@ -196,17 +210,19 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
         else => err,
     };
     const stdout = result.output;
+    const attempt_id = if (active.check != null and progress == null) id else null;
     if (result.stop) |err| {
         state = active.status;
         return switch (err) {
             error.TimedOut => blk: {
                 const elapsed = tracker.elapsedMs();
                 const json = try std.json.Stringify.valueAlloc(gpa, .{
+                    .id = attempt_id,
                     .timed_out = true,
                     .elapsed_ms = elapsed,
-                    .exit_code = @as(?u8, null),
+                    .exit_code = null,
                     .output = stdout,
-                }, .{});
+                }, .{ .emit_null_optional_fields = false });
                 if (outcome) |out| out.* = .{ .reported = .{ .exit_code = null, .elapsed_ms = elapsed } };
                 break :blk .{ .ok = json };
             },
@@ -219,7 +235,10 @@ fn execute(t: *Tools, gpa: std.mem.Allocator, command: []const u8, cwd: WorkingD
     const code = active.exit_code;
     tracker.exit_code = code;
     state = active.status;
-    const json = try std.json.Stringify.valueAlloc(gpa, .{ .exit_code = code, .output = stdout }, .{});
+    const json = if (attempt_id) |attempt|
+        try std.json.Stringify.valueAlloc(gpa, .{ .id = attempt, .exit_code = code, .output = stdout }, .{})
+    else
+        try std.json.Stringify.valueAlloc(gpa, .{ .exit_code = code, .output = stdout }, .{});
     if (outcome) |out| out.* = .{ .reported = .{ .exit_code = code } };
     return .{ .ok = json };
 }
@@ -555,7 +574,7 @@ test "bash has a finite 30 minute default and honors explicit timeouts in every 
     const progress = try t.progress.add(testing.allocator, testing.io, .bash, "sleep 5", 1, true);
     var cancel: std.atomic.Value(bool) = .init(false);
     var execution: @import("../sandbox/timing.zig").Execution = .{};
-    const result = try executeBackground(&t, testing.allocator, "{\"command\":\"sleep 5\",\"background\":true,\"detached\":true,\"timeout_ms\":25}", &cancel, .{ .id = progress, .kind = .bash, .background = true, .prompt = "" }, &execution, null);
+    const result = try executeBackground(&t, testing.allocator, "{\"command\":\"sleep 5\",\"background\":true,\"detached\":true,\"timeout_ms\":25}", &cancel, .{ .id = progress, .kind = .bash, .background = true, .prompt = "" }, &execution, null, null);
     defer freeResult(result);
     try expectTimeout(result, 25, "");
     try testing.expect(execution.start_ms_epoch > 0);

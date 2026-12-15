@@ -122,7 +122,16 @@ const all = [_]Tool{
         \\  // >16 MiB:redirect. >256 words except heredocs:script.
         \\  // heavy queues builds/tests per user. Detached: background only, not heavy; spans Turns until stop/timeout/cancel/exit.
         \\  // After edits, matching command/cwd supersedes older Runs' bash (not detached, not failure).
-        \\  async bash({ command, cwd, timeout_ms, background = false, detached = false, heavy = false }) {}, // → {exit_code,output}, {superseded_by} or {id}; timeout_ms:1800000 (30 min), detached:0
+        \\  async bash({ command, cwd, timeout_ms, background = false, detached = false, heavy = false, check }) {}, // → {exit_code,output}, {superseded_by} or {id}; timeout_ms:1800000 (30 min), detached:0
+        ,
+    },
+    .{
+        .name = "checks",
+        .run = @import("tools/bash/checks.zig").checks,
+        .doc =
+        \\  // bash({check:name,...}) adds id; list attempts, not totals. Compare inputs with cwd; dirty may be indeterminate.
+        \\  // Optional final output line: nib-check: {"passed":3,"failed":0,"skipped":1}
+        \\  async checks({ name, cwd, offset = 0 }) {}, // → { current, attempts, next_offset }
         ,
     },
     .{
@@ -218,8 +227,11 @@ const apis = blk: {
 pub const names = apis[0][1].names;
 pub const docs = apis[0][1].docs;
 
+pub const RunOrigin = struct { step: usize, run_index: usize };
+
 pub const RunScope = struct {
     tools: *Tools,
+    origin: ?RunOrigin = null,
     id: usize,
     cwd: ?[]const u8 = null,
     cancel: std.atomic.Value(bool) = .init(false),
@@ -724,7 +736,7 @@ test "child API filters agent from both docs and sandbox" {
     try testing.expect(std.mem.indexOf(u8, t.api().docs, "async agent({") == null);
     const result = try sandbox.eval(testing.allocator, testing.io, "[typeof tools.agent, Object.keys(tools)]", .{}, t.host(), null);
     defer result.deinit(testing.allocator);
-    try testing.expectEqualStrings("[\"undefined\",[\"mcp\",\"mcp_schema\",\"sleep\",\"read\",\"view\",\"edit\",\"write\",\"grep\",\"glob\",\"fetch\",\"search\",\"bash\",\"stop\",\"llm\"]]", result.text);
+    try testing.expectEqualStrings("[\"undefined\",[\"mcp\",\"mcp_schema\",\"sleep\",\"read\",\"view\",\"edit\",\"write\",\"grep\",\"glob\",\"fetch\",\"search\",\"bash\",\"checks\",\"stop\",\"llm\"]]", result.text);
 }
 
 test "Run excludes tool waits without resetting the JS budget" {

@@ -32,7 +32,7 @@ pub const Job = struct {
 
     pub fn create(t: *Tools, gpa: std.mem.Allocator, code: []const u8, cwd: ?[]const u8, step: usize, index: usize, recorder: ?*sandbox.Recorder) !*Job {
         const job = try gpa.create(Job);
-        job.* = .{ .gpa = gpa, .t = t, .input_arena = .init(gpa), .scope = .{ .tools = t, .id = t.run_id }, .code = "", .step = step, .timing = .init(t.io, .now(t.io, .awake)) };
+        job.* = .{ .gpa = gpa, .t = t, .input_arena = .init(gpa), .scope = .{ .tools = t, .id = t.run_id, .origin = .{ .step = step, .run_index = index } }, .code = "", .step = step, .timing = .init(t.io, .now(t.io, .awake)) };
         errdefer job.destroy();
         job.timing.run_index = index;
         job.execution.start_ms_epoch = @import("../sandbox/timing.zig").Execution.now(t.io);

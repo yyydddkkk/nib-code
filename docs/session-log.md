@@ -55,6 +55,8 @@ Images are stored in `$NIB_HOME/sessions/<ID>.images/` as `<content-hash>.<ext>`
 
 ## Sandbox records
 
+For [named Bash checks](run-output.md#named-verification-attempts), the existing finished `bash` record includes `check` metadata: name, cwd, background flag, origin (1-based assistant Step and 0-based Run index when available), Git observations and optional reported counts. The attempt ID is the Session's Bash ID. The output reference identifies the corresponding `calls[].id` preview or background result; a preview can be absent or truncated. No additional command output is stored. Queries only include finished records, not a start without a known outcome.
+
 When the OS write sandbox is on but unavailable, the first bash command appends `{"sandbox_unavailable": "<reason>"}` once per process. It carries no history, context, or Step data and is skipped on resume and replay. Behavior: [config.md](config.md#sandbox).
 
 ## Background task results

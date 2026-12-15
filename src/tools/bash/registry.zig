@@ -1,7 +1,10 @@
 const std = @import("std");
 const Tools = @import("../../tools.zig").Tools;
 
+const Check = @import("checks.zig").Check;
+
 pub const Event = struct {
+    check: ?Check = null,
     id: []const u8,
     run: usize,
     state: enum { started, finished, superseded },
@@ -16,6 +19,7 @@ pub const Event = struct {
 };
 
 pub const Command = struct {
+    check: ?Check = null,
     next: ?*Command = null,
     id: []const u8,
     run: usize,
@@ -70,7 +74,7 @@ pub const Registry = struct {
             }
             cursor = &entry.next;
         }
-        log(t, gpa, .{ .id = command.id, .run = command.run, .state = .finished, .elapsed_ms = elapsed(command, t.io), .queue_ms = command.queue_ms, .status = if (command.superseded_by != null) .done else command.status, .exit_code = command.exit_code }) catch {};
+        log(t, gpa, .{ .id = command.id, .run = command.run, .state = .finished, .check = command.check, .superseded_by = command.superseded_by, .elapsed_ms = elapsed(command, t.io), .queue_ms = command.queue_ms, .status = if (command.superseded_by != null) .done else command.status, .exit_code = command.exit_code }) catch {};
         return command.superseded_by;
     }
 };
