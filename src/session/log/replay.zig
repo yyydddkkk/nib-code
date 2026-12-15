@@ -28,6 +28,7 @@ pub const Restored = struct {
     next_bash_id: u64,
     next_run_id: u64,
     agent_sessions: []const AgentSession,
+    agent_handoffs: []const schema.AgentHandoff,
     lost_background: []const Background,
     background_repairs: []const Background,
     pending_background_bytes: u64,
@@ -142,6 +143,8 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
     var pending_background_bytes: u64 = 0;
     var agent_sessions: std.ArrayList(AgentSession) = .empty;
     defer agent_sessions.deinit(a);
+    var handoffs: std.ArrayList(schema.AgentHandoff) = .empty;
+    defer handoffs.deinit(a);
     var pending_background: std.ArrayList(Pending) = .empty;
     defer pending_background.deinit(a);
     var id: provider.Id = .chat_completions;
@@ -197,6 +200,11 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
             next_agent_id = @max(next_agent_id, std.math.add(u64, ids.agent, 1) catch return error.InvalidSessionLog);
             next_bash_id = @max(next_bash_id, std.math.add(u64, ids.bash, 1) catch return error.InvalidSessionLog);
             next_run_id = @max(next_run_id, std.math.add(u64, ids.run, 1) catch return error.InvalidSessionLog);
+        }
+        if (r.agent_handoff) |row| {
+            try restoreId(row.id, &next_agent_id, &next_bash_id, &next_run_id);
+            try handoffs.append(a, try copy(a, row));
+            continue;
         }
         if (r.agent_session) |mapping| {
             try restoreId(mapping.id, &next_agent_id, &next_bash_id, &next_run_id);
@@ -300,6 +308,7 @@ fn replayFromLines(gpa: std.mem.Allocator, a: std.mem.Allocator, messages: *std.
         .next_bash_id = next_bash_id,
         .next_run_id = next_run_id,
         .agent_sessions = try agent_sessions.toOwnedSlice(a),
+        .agent_handoffs = try handoffs.toOwnedSlice(a),
         .lost_background = try lost_background.toOwnedSlice(a),
         .background_repairs = try background_repairs.toOwnedSlice(a),
         .pending_background_bytes = pending_background_bytes,
