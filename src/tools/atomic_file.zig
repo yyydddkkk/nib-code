@@ -11,6 +11,7 @@ pub const Options = struct {
     /// Creation permissions for a missing target, subject to umask.
     permissions: Io.File.Permissions = .default_file,
     sync: bool = false,
+    expected: ?@import("file_state.zig").State.Version = null,
     /// Give an existing target the creation permissions instead of keeping its own.
     force_permissions: bool = false,
 };
@@ -66,6 +67,7 @@ pub fn canonicalPath(io: Io, allocator: Allocator, path: []const u8) ![]u8 {
 pub fn replace(io: Io, allocator: Allocator, path: []const u8, data: []const u8, options: Options) !Io.File.Stat {
     const target = try canonicalPath(io, allocator, path);
     defer allocator.free(target);
+    if (options.expected != null and !std.mem.eql(u8, target, path)) return error.FileChanged;
     const dir = try Io.Dir.cwd().openDir(io, std.fs.path.dirname(target) orelse return error.BadPathName, .{});
     defer dir.close(io);
     const basename = std.fs.path.basename(target);
@@ -111,6 +113,10 @@ pub fn replace(io: Io, allocator: Allocator, path: []const u8, data: []const u8,
     if (options.sync) try file.sync(io);
     file.close(io);
     open = false;
+    if (options.expected) |expected| {
+        const current = try dir.statFile(io, basename, .{});
+        if (!std.meta.eql(expected, @TypeOf(expected).from(current))) return error.FileChanged;
+    }
     try dir.rename(name, dir, basename, io);
     renamed = true;
     return written;

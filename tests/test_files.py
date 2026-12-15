@@ -185,6 +185,71 @@ if (result.replaced !== 1 || result.warning !== undefined) throw new Error(JSON.
         ]}))
         self.assertEqual(path.read_text(), "deliberate")
 
+    def test_batch_mismatch_leaves_all_files_untouched(self):
+        a, b = self.cwd / "a", self.cwd / "b"
+        a.write_text("old")
+        b.write_text("old old")
+        before = (a.stat().st_ino, b.stat().st_ino)
+        self.run_js("""
+for (const [text, count] of [["missing", 0], ["old", 2]]) {
+  try {
+    await tools.edit({edits: [
+      {path: "a", old_text: "old", new_text: "new"},
+      {path: "b", old_text: text, new_text: "new"}
+    ]});
+    throw Error("unexpected success");
+  } catch (err) {
+    if (!String(err).includes("preflight edits[1] b: old_text matches " + count)) throw err;
+  }
+}
+""")
+        self.assertEqual((a.read_text(), b.read_text()), ("old", "old old"))
+        self.assertEqual((a.stat().st_ino, b.stat().st_ino), before)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to read-only directories")
+    def test_batch_publication_failure_reports_changed_paths(self):
+        (self.cwd / "a").write_text("old")
+        folder = self.cwd / "readonly"
+        folder.mkdir()
+        (folder / "b").write_text("old")
+        folder.chmod(0o555)
+        try:
+            self.run_js("""
+try {
+  await tools.edit({edits: [
+    {path: "a", old_text: "old", new_text: "new"},
+    {path: "readonly/b", old_text: "old", new_text: "new"}
+  ]});
+  throw Error("unexpected success");
+} catch (err) {
+  if (!String(err).includes("publication edits[1] readonly/b:") ||
+      !String(err).includes('changed: ["a"]')) throw err;
+}
+""")
+        finally:
+            folder.chmod(0o755)
+        self.assertEqual((self.cwd / "a").read_text(), "new")
+        self.assertEqual((folder / "b").read_text(), "old")
+
+    def test_batch_composes_aliases_and_reports_total(self):
+        a, b = self.cwd / "a", self.cwd / "b"
+        a.write_text("old")
+        a.chmod(0o751)
+        b.write_text("old old")
+        alias = self.cwd / "alias"
+        alias.symlink_to(a)
+        self.run_js("""
+const result = await tools.edit({edits: [
+  {path: "b", old_text: "old", new_text: "new", all: true},
+  {path: "a", old_text: "old", new_text: "middle"},
+  {path: "alias", old_text: "middle", new_text: "final"}
+]});
+if (result.replaced !== 4) throw Error(JSON.stringify(result));
+""")
+        self.assertEqual((a.read_text(), b.read_text()), ("final", "new new"))
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(stat.S_IMODE(a.stat().st_mode), 0o751)
+
     def test_cross_process_edits_coordinate_aliases_and_symlinks(self):
         (self.cwd / "sub").mkdir()
         (self.cwd / "link").symlink_to("shared")

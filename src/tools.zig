@@ -67,6 +67,7 @@ const all = [_]Tool{
         .run = files.edit,
         .doc =
         \\  // Replace old_text with new_text in a file. old_text must match exactly once unless all is true.
+        \\  // Or edit({ edits: [...] }) to preflight 1–128 such edits in order before writing. I/O failures can leave partial changes.
         \\  async edit({ path, old_text, new_text, all = false }) {}, // → { replaced }
         ,
     },
