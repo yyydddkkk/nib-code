@@ -13,6 +13,7 @@ pub const Background = struct {
     lifecycle: std.Io.Mutex = .init,
     jobs: std.ArrayList(*Job) = .empty,
     cancel: std.atomic.Value(bool) = .init(false),
+    interactive_cancel: ?*const std.atomic.Value(bool) = null,
     inbox: ?*Inbox = null,
     log: ?*Log = null,
     turn_step: u32 = 0,
@@ -36,12 +37,17 @@ pub const Background = struct {
         id: []u8,
         kind: BackgroundEvent.Kind,
         detached: bool = false,
+        worktree: bool = false,
+        foreground: bool = false,
+        direct_result: ?@import("../sandbox.zig").ToolResult = null,
+        cfg: ?@import("../provider.zig").Config = null,
         fork_input: ?[]u8 = null,
         cancel: std.atomic.Value(bool) = .init(false),
         run: usize,
         invocation: usize = 0,
         thread: ?std.Thread = null,
         done: std.atomic.Value(bool) = .init(false),
+        completed: std.Io.Event = .unset,
         announced: bool = false,
         delivered: bool = false,
         failure: ?anyerror = null,
@@ -92,6 +98,7 @@ pub const Background = struct {
             if (job.cancel.load(.acquire) and !std.mem.eql(u8, job.state, "superseded")) job.state = "canceled";
             bg.mutex.unlock(job.t.io);
             job.done.store(true, .release);
+            job.completed.set(job.t.io);
         }
 
         fn finish(job: *Job) !void {
@@ -99,10 +106,22 @@ pub const Background = struct {
             const t = job.t;
             var bash_outcome: bash.Outcome = .unknown;
             const result = switch (job.kind) {
-                .agent => agent.execute(t, gpa, job.args, &job.cancel, job.id, job.run, true, job.fork_input),
+                .agent => agent.execute(t, gpa, job.args, &job.cancel, job.id, job.run, true, job.fork_input, job.cfg),
                 .run => unreachable,
                 .bash => bash.executeBackground(t, gpa, job.args, &job.cancel, .{ .id = job.id, .run = job.run, .background = true, .kind = .bash, .prompt = "" }, &job.execution, &bash_outcome),
             } catch |err| try @import("../tools.zig").fail(gpa, "{s}", .{@errorName(err)});
+            if (job.worktree) {
+                const bg = &t.background;
+                bg.mutex.lockUncancelable(t.io);
+                if (job.foreground) {
+                    job.direct_result = result;
+                    job.state = taskState(gpa, result);
+                    bg.mutex.unlock(t.io);
+                    t.agent_sessions.release(t.io, job.id);
+                    return;
+                }
+                bg.mutex.unlock(t.io);
+            }
             defer switch (result) {
                 inline else => |bytes| gpa.free(bytes),
             };
@@ -122,8 +141,9 @@ pub const Background = struct {
             } else taskState(gpa, result);
             bg.mutex.lockUncancelable(t.io);
             job.state = state;
+            const detached = job.detached;
             bg.mutex.unlock(t.io);
-            if (t.background.cancel.load(.acquire)) {
+            if (!job.worktree and t.background.cancel.load(.acquire)) {
                 if (job.kind == .agent) t.agent_sessions.release(t.io, job.id);
                 return;
             }
@@ -154,7 +174,7 @@ pub const Background = struct {
                 break :blk if (value == .string) value.string else null;
             } else null;
             const save: ?output.Save = if (outputs_dir) |dir| .{ .io = t.io, .dir = dir } else null;
-            const message = try output.renderMessage(gpa, prefix, json, if (t.cfg) |cfg| cfg.limits.run_output_bytes else output.max_bytes, .{
+            const message = try output.renderMessage(gpa, prefix, json, if (job.cfg) |cfg| cfg.limits.run_output_bytes else output.max_bytes, .{
                 .save = save,
                 .raw_full = full_text,
                 .truncated = if (heading) |text| .{ .heading = text, .body = bash_body } else null,
@@ -164,7 +184,7 @@ pub const Background = struct {
             if (job.kind == .agent) {
                 t.agent_sessions.mutex.lockUncancelable(t.io);
                 defer t.agent_sessions.mutex.unlock(t.io);
-                _ = try inbox.enqueueBackground(gpa, t.io, job.id, job.kind, .finished, ok, message.text, job.detached, job.invocation, execution);
+                _ = try inbox.enqueueBackground(gpa, t.io, job.id, job.kind, .finished, ok, message.text, detached, job.invocation, execution);
                 t.agent_sessions.releaseLocked(job.id);
             } else {
                 const completion: ?@import("../session/inbox.zig").BashCompletion = if (bash_status) |value| .{ .status = value, .output_path = message.output_path } else null;
@@ -174,19 +194,45 @@ pub const Background = struct {
     };
 
     pub fn start(bg: *Background, t: *Tools, gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, args: []const u8, prompt: []const u8) ![]u8 {
-        return bg.startWithId(t, gpa, kind, args, prompt, null, null);
+        return (try bg.startWithId(t, gpa, kind, args, prompt, null, null, false)).result;
     }
 
-    pub fn startAgent(bg: *Background, t: *Tools, gpa: std.mem.Allocator, args: []const u8, prompt: []const u8, id: []const u8, fork_input: ?[]const u8) ![]u8 {
-        return bg.startWithId(t, gpa, .agent, args, prompt, id, fork_input);
+    pub fn startAgent(bg: *Background, t: *Tools, gpa: std.mem.Allocator, args: []const u8, prompt: []const u8, id: []const u8, fork_input: ?[]const u8, foreground: bool, transferred: *bool) !@import("../sandbox.zig").ToolResult {
+        const started = try bg.startWithId(t, gpa, .agent, args, prompt, id, fork_input, foreground);
+        transferred.* = true;
+        if (!foreground) return .{ .ok = started.result };
+        gpa.free(started.result);
+        const job = started.job;
+        while (true) {
+            bg.mutex.lockUncancelable(t.io);
+            if (job.done.load(.acquire)) {
+                defer bg.mutex.unlock(t.io);
+                if (job.failure) |err| return err;
+                const result = job.direct_result.?;
+                job.direct_result = null;
+                return result;
+            }
+            // The mutex transfers result ownership from the waiting Run to the Session inbox.
+            const canceled = t.cancelFlag().load(.acquire);
+            if (canceled and job.direct_result == null and bg.interactive_cancel.?.load(.acquire)) {
+                defer bg.mutex.unlock(t.io);
+                job.foreground = false;
+                job.delivered = false;
+                try bg.log.?.background(t.io, gpa, .{ .id = job.id, .kind = .agent, .state = .started }, bg.turn_step);
+                return error.Canceled;
+            }
+            bg.mutex.unlock(t.io);
+            if (canceled) job.cancel.store(true, .release);
+            job.completed.waitTimeout(t.io, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }) catch {};
+        }
     }
 
-    fn startWithId(bg: *Background, t: *Tools, gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, args: []const u8, prompt: []const u8, task_id: ?[]const u8, fork_input: ?[]const u8) ![]u8 {
+    fn startWithId(bg: *Background, t: *Tools, gpa: std.mem.Allocator, kind: BackgroundEvent.Kind, args: []const u8, prompt: []const u8, task_id: ?[]const u8, fork_input: ?[]const u8, foreground: bool) !struct { job: *Job, result: []u8 } {
         bg.lifecycle.lockUncancelable(t.io);
         defer bg.lifecycle.unlock(t.io);
         bg.mutex.lockUncancelable(t.io);
         defer bg.mutex.unlock(t.io);
-        if (bg.cancel.load(.acquire)) return error.Canceled;
+        if (bg.cancel.load(.acquire) or (bg.interactive_cancel != null and bg.interactive_cancel.?.load(.acquire))) return error.Canceled;
         if (bg.inbox == null) return error.BackgroundUnavailable;
         if (kind == .bash and bg.bash_active >= bash_limit) return error.BackgroundBashLimit;
         const log = bg.log orelse return error.BackgroundUnavailable;
@@ -218,20 +264,28 @@ pub const Background = struct {
         }
         errdefer gpa.free(description);
         job.* = .{ .description = description, .registered_ms = @import("../sandbox/timing.zig").Execution.now(t.io), .t = t, .gpa = gpa, .args = copy, .prompt = prompt_copy, .id = id, .kind = kind, .detached = detached, .fork_input = fork_copy, .run = t.runId(), .invocation = t.progress.currentInvocation(t.io, id) };
-        try log.background(t.io, gpa, .{ .id = id, .kind = kind, .state = .started }, bg.turn_step);
-        @import("../sandbox.zig").tool_identity = .{ .id = progress_id, .background = true };
+        job.cfg = t.cfg;
+        job.worktree = kind == .agent and bg.interactive_cancel != null and t.agent_sessions.worktree(t.io, id) != null;
+        job.foreground = foreground;
+        job.announced = foreground;
+        job.delivered = foreground;
+        if (!foreground) try log.background(t.io, gpa, .{ .id = id, .kind = kind, .state = .started }, bg.turn_step);
+        @import("../sandbox.zig").tool_identity = .{ .id = progress_id, .background = !foreground };
         bg.jobs.appendAssumeCapacity(job);
         errdefer _ = bg.jobs.pop();
         if (kind == .bash) bg.bash_active += 1;
         job.thread = std.Thread.spawn(.{}, Job.work, .{job}) catch |err| {
+            if (foreground) return err;
             if (kind == .bash) bg.bash_active -= 1;
             try t.progress.update(gpa, t.io, .{ .id = id, .run = job.run, .invocation = job.invocation, .kind = kind, .background = true, .detached = detached, .fork = if (kind == .agent) t.agent_sessions.isFork(t.io, id) else false, .prompt = prompt, .state = .failed });
+            bg.mutex.unlock(t.io);
+            defer bg.mutex.lockUncancelable(t.io);
             try job.deliver(.{ .err = @constCast(@errorName(err)) }, .unknown);
             if (kind == .agent) t.agent_sessions.release(t.io, id);
             job.done.store(true, .release);
-            return result;
+            return .{ .job = job, .result = result };
         };
-        return result;
+        return .{ .job = job, .result = result };
     }
 
     pub fn adoptRun(bg: *Background, job: *@import("../session/run_job.zig").Job) !bool {
@@ -267,11 +321,20 @@ pub const Background = struct {
     }
 
     pub fn anyPending(bg: *Background, io: std.Io) bool {
+        return bg.undeliveredCount(io) != 0;
+    }
+
+    pub fn undeliveredCount(bg: *Background, io: std.Io) usize {
         bg.mutex.lockUncancelable(io);
         defer bg.mutex.unlock(io);
-        for (bg.runs.items) |job| if (!job.delivered) return true;
-        for (bg.jobs.items) |job| if (!job.delivered) return true;
-        return false;
+        var count: usize = 0;
+        for (bg.runs.items) |job| {
+            if (!job.delivered) count += 1;
+        }
+        for (bg.jobs.items) |job| {
+            if (!job.delivered) count += 1;
+        }
+        return count;
     }
 
     /// IDs of undelivered non-detached tasks, except the Run with scope id `own_run`; memory comes from `a`.
@@ -360,6 +423,7 @@ pub const Background = struct {
                 job.announced = true;
             }
             job.reap();
+            if (job.foreground) continue;
             if (job.done.load(.acquire)) if (job.failure) |err| {
                 job.failure = null;
                 // No inbox result will arrive after an internal worker failure.
@@ -429,6 +493,13 @@ pub const Background = struct {
         }
     }
 
+    pub fn requestStopAll(bg: *Background, io: std.Io) void {
+        bg.mutex.lockUncancelable(io);
+        defer bg.mutex.unlock(io);
+        for (bg.runs.items) |job| job.cancel.store(true, .release);
+        for (bg.jobs.items) |job| job.cancel.store(true, .release);
+    }
+
     pub fn requestStop(bg: *Background, gpa: std.mem.Allocator, io: std.Io, id: []const u8) !void {
         bg.mutex.lockUncancelable(io);
         defer bg.mutex.unlock(io);
@@ -489,7 +560,7 @@ pub const Background = struct {
 
     pub fn finishTurn(bg: *Background, gpa: std.mem.Allocator, io: std.Io, aborted: bool) void {
         if (aborted) {
-            bg.stop(gpa);
+            bg.cleanup(gpa, bg.interactive_cancel != null);
             return;
         }
         bg.lifecycle.lockUncancelable(io);
@@ -508,6 +579,10 @@ pub const Background = struct {
     }
 
     pub fn stop(bg: *Background, gpa: std.mem.Allocator) void {
+        bg.cleanup(gpa, false);
+    }
+
+    fn cleanup(bg: *Background, gpa: std.mem.Allocator, keep_worktrees: bool) void {
         // Background is owned by Tools; teardown shares the same lifecycle lock as stopById.
         const t: *Tools = @fieldParentPtr("background", bg);
         const io = t.io;
@@ -519,15 +594,32 @@ pub const Background = struct {
         bg.lifecycle.lockUncancelable(io);
         defer bg.lifecycle.unlock(io);
         bg.mutex.lockUncancelable(io);
-        for (bg.jobs.items) |job| job.cancel.store(true, .release);
+        for (bg.jobs.items) |job| {
+            if (keep_worktrees and job.worktree) {
+                job.detached = true;
+                job.announced = true;
+            } else job.cancel.store(true, .release);
+        }
         bg.mutex.unlock(io);
-        for (bg.jobs.items) |job| job.join();
+        for (bg.jobs.items) |job| {
+            if (!keep_worktrees or !job.worktree or job.delivered) job.join();
+        }
         bg.mutex.lockUncancelable(io);
         defer bg.mutex.unlock(io);
-        for (bg.jobs.items) |job| job.destroy();
-        bg.jobs.clearAndFree(gpa);
+        var retained: usize = 0;
+        for (bg.jobs.items) |job| {
+            if (keep_worktrees and job.worktree and !job.delivered) {
+                bg.jobs.items[retained] = job;
+                retained += 1;
+            } else {
+                job.destroy();
+            }
+        }
+        bg.jobs.shrinkRetainingCapacity(retained);
+        if (retained == 0) bg.jobs.clearAndFree(gpa);
         for (bg.runs.items) |job| job.destroy();
         bg.runs.clearAndFree(gpa);
+        if (keep_worktrees) return;
         for (bg.stop_requests.items) |id| gpa.free(id);
         bg.stop_requests.clearAndFree(gpa);
         bg.inbox = null;

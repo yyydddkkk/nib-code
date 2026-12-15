@@ -86,23 +86,21 @@ pub fn agent(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolR
         break :blk try std.json.Stringify.valueAlloc(gpa, @import("agent/input.zig").Input{ .prompt = a.value.prompt, .config = cfg, .fork = copy, .undo_dir = t.undo_dir }, .{});
     } else null;
     defer if (fork_input) |input| gpa.free(input);
-    if (a.value.background) {
-        const result = try t.background.startAgent(t, gpa, args, a.value.prompt, id, fork_input);
-        transferred = true;
-        return .{ .ok = result };
+    if (a.value.background or (t.background.interactive_cancel != null and t.agent_sessions.worktree(t.io, id) != null)) {
+        return t.background.startAgent(t, gpa, args, label(t, a.value), id, fork_input, !a.value.background, &transferred);
     }
     sandbox.tool_identity = .{ .id = id };
     transferred = true;
-    return execute(t, gpa, args, t.cancelFlag(), id, t.runId(), false, fork_input);
+    return execute(t, gpa, args, t.cancelFlag(), id, t.runId(), false, fork_input, t.cfg);
 }
 
-pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *const std.atomic.Value(bool), id: []const u8, run_id: usize, background: bool, fork_input: ?[]const u8) !sandbox.ToolResult {
+pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *const std.atomic.Value(bool), id: []const u8, run_id: usize, background: bool, fork_input: ?[]const u8, config: ?provider.Config) !sandbox.ToolResult {
     defer if (!background) t.agent_sessions.release(t.io, id);
     const session = t.agent_sessions.session(t.io, id);
     const binding = t.agent_sessions.worktree(t.io, id);
     const a = try std.json.parseFromSlice(Args, gpa, args, .{ .ignore_unknown_fields = true });
     defer a.deinit();
-    var cfg = t.cfg orelse return error.AgentConfigUnavailable;
+    var cfg = config orelse return error.AgentConfigUnavailable;
     if (a.value.model) |model| cfg.model = model;
     if (a.value.effort) |effort| try cfg.setEffort(effort);
     var tracker: Tracker = .{
@@ -155,7 +153,8 @@ pub fn execute(t: *Tools, gpa: std.mem.Allocator, args: []const u8, cancel: *con
         if (session != null) {
             var scratch = std.heap.ArenaAllocator.init(gpa);
             defer scratch.deinit();
-            const current = checkout.resolve(t, scratch.allocator(), cancel, .{ .use = tree.root }) catch |err| {
+            var lookup: Tools = .{ .io = t.io, .home = t.home, .data_home = t.data_home, .environ = t.environ, .cfg = cfg };
+            const current = checkout.resolve(&lookup, scratch.allocator(), cancel, .{ .use = tree.root }) catch |err| {
                 if (err == error.Canceled) {
                     state = .canceled;
                     return error.Canceled;
@@ -594,13 +593,13 @@ test "execute publishes the reserved invocation on foreground and background can
     try t.agent_sessions.add(testing.allocator, t.io, id, "child-session", true);
     const first = t.progress.currentInvocation(t.io, id);
     t.cancel.store(true, .release);
-    try testing.expectError(error.Canceled, execute(&t, testing.allocator, "{\"prompt\":\"first\"}", &t.cancel, id, 1, false, null));
+    try testing.expectError(error.Canceled, execute(&t, testing.allocator, "{\"prompt\":\"first\"}", &t.cancel, id, 1, false, null, t.cfg));
     try t.progress.restart(testing.allocator, t.io, .{ .id = id, .run = 1, .prompt = "second", .background = true, .state = .queued });
     _ = try t.agent_sessions.reserve(t.io, id);
     defer t.agent_sessions.release(t.io, id);
     const second = t.progress.currentInvocation(t.io, id);
     try testing.expect(second > first);
-    try testing.expectError(error.Canceled, execute(&t, testing.allocator, "{\"prompt\":\"second\",\"resume\":\"a1\",\"background\":true}", &t.cancel, id, 1, true, null));
+    try testing.expectError(error.Canceled, execute(&t, testing.allocator, "{\"prompt\":\"second\",\"resume\":\"a1\",\"background\":true}", &t.cancel, id, 1, true, null, t.cfg));
     try testing.expectEqual(@as(usize, 2), t.progress.slots.items.len);
     for (t.progress.slots.items, [_]usize{ first, second }, [_]bool{ false, true }) |slot, invocation, background| {
         try testing.expectEqualStrings("a1", slot.value.id);

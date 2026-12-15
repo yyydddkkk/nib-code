@@ -90,7 +90,7 @@ The summary is outside the clipped console/result body but shares its display bu
 
 After top-level fulfillment/rejection, drain in-flight/queued tools, remaining JS jobs, and continuation-created calls until no work remains. Any call failure leaves others running, not just agent failures. Preserve original top-level rejection despite later success/failure. `Promise.all` early rejection does not stop side effects; failed Runs may keep writing. Foreground agents still finish/count usage, with Esc available. Cross-Run background lifecycle: [tool-delegation.md](tool-delegation.md).
 
-User cancellation/JS timeout stops whole-Run active/queued tools; individual tool timeout, supersession, id stop affect targets only. Whole-Run interruption with unfinished calls retains:
+In the TUI, Esc ends the Run but hands registered [worktree agents](tool-delegation.md#git-worktrees) to the Session. Otherwise user cancellation/JS timeout stops whole-Run active/queued tools; individual tool timeout, supersession, id stop affect targets only. Whole-Run interruption with unfinished calls retains:
 
 ```text
 [stopped before completion: bash #0, agent #2]

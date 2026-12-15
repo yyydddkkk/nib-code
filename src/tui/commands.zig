@@ -37,7 +37,7 @@ pub const specs = std.enums.EnumArray(Command, Spec).init(.{
     .goal = .{ .group = .send, .args = "<task>", .help = "delegate a background Goal in worktrees", .needs_arg = true },
     .agents = .{ .group = .view, .help = "observe agents · Shift+←", .while_busy = true },
     .agent = .{ .group = .view, .args = "<a1|goal:id/task>", .help = "view a child Session · Esc back", .while_busy = true, .needs_arg = true },
-    .stop = .{ .args = "<id>", .help = "stop a task; changes may remain", .while_busy = true, .choices = .tasks, .needs_arg = true },
+    .stop = .{ .args = "<id|all>", .help = "stop a task or all Session work; changes may remain", .while_busy = true, .choices = .tasks, .needs_arg = true },
     .help = .{ .group = .view, .help = "commands and keys", .while_busy = true },
     .new = .{ .help = "new session" },
     .@"resume" = .{ .args = "<id>", .help = "resume a session", .choices = .sessions, .needs_arg = true },
@@ -563,7 +563,13 @@ pub fn execute(app: *App, c: Command, arg: []const u8, _: []const u8) !void {
             try app.commandResult(.info, text);
         },
         .stop => {
-            if (arg.len == 0 or std.mem.indexOfAny(u8, arg, " \t\n") != null) return app.commandResult(.err, "usage: /stop <id>");
+            if (arg.len == 0 or std.mem.indexOfAny(u8, arg, " \t\n") != null) return app.commandResult(.err, "usage: /stop <id|all>");
+            if (std.mem.eql(u8, arg, "all")) {
+                if (app.turn) |turn| turn.cancel.store(true, .release);
+                session.tools.background.requestStopAll(app.io);
+                if (session.tools.goals) |manager| manager.stopAll(app.io, session.id);
+                return app.commandResult(.info, "Stop requested for all Session tasks · partial changes may remain");
+            }
             if (std.mem.startsWith(u8, arg, "goal:")) {
                 const stopped = if (session.tools.goals) |manager| manager.stop(app.io, session.id, arg[5..]) else false;
                 return app.report(.info, "{s}: {s}", .{ arg, if (stopped) "stop requested" else "not running" });
