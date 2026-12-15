@@ -413,7 +413,7 @@ with tempfile.TemporaryDirectory(prefix="nib-codex-e2e-") as directory:
         before = len(requests())
         compact_dir = tmp / "compact"
         compact_dir.mkdir()
-        compact_window = {"NIB_CONTEXT_WINDOW": "6144"}
+        compact_window = {"NIB_CONTEXT_WINDOW": "8192"}
         compact_events = []
         for index in range(3):
             compact = ask(f"compact {index}", overrides=compact_window, workdir=compact_dir,
