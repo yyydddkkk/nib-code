@@ -76,6 +76,12 @@ fn git(t: *Tools, a: Allocator, cancel: Cancel, dir: []const u8, op: enum { insp
     return result.output;
 }
 
+pub fn porcelainStatus(t: *Tools, a: Allocator, cancel: Cancel, root: []const u8) ![]const u8 {
+    return git(t, a, cancel, root, .inspect, &.{
+        "git", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal", "-z",
+    });
+}
+
 pub fn commitId(t: *Tools, a: Allocator, cancel: Cancel, project: []const u8, base: []const u8) ![]const u8 {
     const rev = try std.fmt.allocPrint(a, "{s}^{{commit}}", .{base});
     const output = try git(t, a, cancel, project, .base, &.{ "git", "rev-parse", "--verify", "--end-of-options", rev });

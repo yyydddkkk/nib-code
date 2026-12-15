@@ -312,6 +312,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if users[-1].startswith("Summarize the conversation above"):
             self.server.summary_seen.set()
             text = "s"
+        elif self.server.case == "checks":
+            code = next(self.server.runs, None)
         elif prompt == "child:foreground":
             time.sleep(1.1)
             text = "foreground complete"
@@ -1032,6 +1034,107 @@ class BackgroundBashTests:
                               e["background"]["state"] == "finished"))
         pid = int((self.cwd / "worker.started").read_text())
         wait_for(lambda: not alive(pid))
+
+    def test_named_checks_keep_attempts_across_resume_and_later_edits(self):
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=test", "-c",
+                                            "user.email=test@example.com", *args],
+                                           cwd=self.cwd, env=self.env, text=True).strip()
+
+        def page(events):
+            run = [e["run_end"] for e in events if "run_end" in e][-1]
+            self.assertTrue(run["ok"], run)
+            return json.loads(run["output"].removeprefix("result: "))
+
+        git("init", "-q")
+        (self.cwd / "source").write_text("before")
+        git("add", "source")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        self.env["NIB_CONTEXT_WINDOW"] = "12000"
+        mock = self.mock("checks")
+        mock.runs = iter([
+            "await " + bash("""echo 'nib-check: {"passed":4,"failed":0}'; exit 7""",
+                            background=False, check="suite"),
+            "await " + bash("""echo unique-output-marker; echo 'nib-check: {"passed":5}'""",
+                            background=False, check="suite"),
+            "const {id}=await tools.bash({check:'subset',command:'true',background:true});"
+            "await tools.wait([id]); 'x'.repeat(30000)",
+            "await tools.checks({})",
+        ])
+        events = self.finish(self.start())
+        self.assertTrue(mock.summary_seen.is_set())
+        self.assertTrue(any("compacted context:" in e.get("notice", "") for e in events))
+        session = events[0]["start"]["session_id"]
+        attempts = page(events)["attempts"]
+        self.assertEqual([r["name"] for r in attempts], ["suite", "suite", "subset"])
+        self.assertEqual([r["exit_code"] for r in attempts], [7, 0, 0])
+        self.assertEqual([r["status"] for r in attempts], ["failed", "done", "done"])
+        self.assertEqual([r["id"] for r in attempts], ["b1", "b2", "b3"])
+        self.assertNotIn("unique-output-marker", json.dumps(attempts))
+        for step, row in enumerate(attempts, 1):
+            self.assertEqual(row["output_ref"]["origin"], dict(step=step, run_index=0))
+            self.assertEqual(row["output_ref"]["bash_id"], row["id"])
+            self.assertEqual(row["before"]["revision"], base)
+            self.assertEqual(row["before"]["worktree"], str(self.cwd.resolve()))
+            self.assertEqual(row["vs_current"], "same_clean_revision")
+        self.assertEqual([r["reported_counts"] for r in attempts], [
+            dict(passed=4, failed=0, skipped=None), dict(passed=5, failed=None, skipped=None), None])
+        retry = [e["run_end"] for e in events if "run_end" in e][1]
+        self.assertEqual(json.loads(retry["output"].removeprefix("result: "))["id"], "b2")
+        self.assertTrue(attempts[-1]["output_ref"]["background"])
+        git("commit", "--allow-empty", "-qm", "later")
+        mock.runs = iter(["await tools.checks({name:'suite'})"])
+        history = page(self.finish(self.start("--resume", session, "resume")))
+        self.assertNotEqual(history["current"]["revision"], base)
+        self.assertEqual([r["id"] for r in history["attempts"]], ["b1", "b2"])
+        for row in history["attempts"]:
+            self.assertEqual(row["after"]["revision"], base)
+            self.assertEqual(row["vs_current"], "changed")
+        mock.runs = iter([
+            "await tools.bash({check:'edit',command:'echo change >> source'});"
+            "await tools.bash({check:'dirty',command:'true'});"
+            "await tools.bash({command:'true'}); await tools.checks({offset:3})"
+        ])
+        changed = page(self.finish(self.start("--resume", session, "resume")))
+        self.assertEqual([r["id"] for r in changed["attempts"]], ["b4", "b5"])
+        self.assertEqual([r["inputs"] for r in changed["attempts"]], ["changed", "indeterminate"])
+        self.assertEqual(changed["attempts"][-1]["vs_current"], "indeterminate")
+
+    def test_named_checks_compare_the_selected_worktree(self):
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com",
+                            *args], cwd=self.cwd, env=self.env, check=True, capture_output=True)
+
+        git("init", "-q")
+        git("commit", "--allow-empty", "-qm", "base")
+        git("worktree", "add", "-qb", "other", "../other")
+        (self.tmp / "other" / "subdir").mkdir()
+        mock = self.mock("checks")
+        mock.runs = iter([
+            "await tools.bash({check:'other',cwd:'../other/subdir',command:'true'});"
+            "const local=await tools.checks({}); const other=await tools.checks({cwd:'../other'});"
+            "[local.attempts[0].vs_current,other.attempts[0].vs_current]",
+        ])
+        events = self.finish(self.start())
+        run = next(e["run_end"] for e in events if "run_end" in e)
+        self.assertTrue(run["ok"], run)
+        self.assertEqual(json.loads(run["output"].removeprefix("result: ")), ["changed", "same_clean_revision"])
+
+    def test_named_checks_preserve_timeout_and_cancellation(self):
+        mock = self.mock("checks")
+        mock.runs = iter([
+            "await tools.bash({check:'timeout',command:'sleep 5',timeout_ms:30});"
+            "const {id}=await tools.bash({check:'cancel',command:'sleep 10',background:true});"
+            "await tools.stop({id,reason:'test cancellation'})",
+            "await tools.checks({})",
+        ])
+        events = self.finish(self.start())
+        run = [e["run_end"] for e in events if "run_end" in e][-1]
+        self.assertTrue(run["ok"], run)
+        attempts = json.loads(run["output"].removeprefix("result: "))["attempts"]
+        self.assertEqual([r["status"] for r in attempts], ["timed_out", "canceled"])
+        self.assertTrue(all(r["exit_code"] is None and r["inputs"] == "indeterminate" for r in attempts))
 
     def test_timeout_is_delivered_and_process_group_stops(self):
         mock = self.mock("timeout")

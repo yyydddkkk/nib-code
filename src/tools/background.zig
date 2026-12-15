@@ -44,6 +44,7 @@ pub const Background = struct {
         fork_input: ?[]u8 = null,
         cancel: std.atomic.Value(bool) = .init(false),
         run: usize,
+        origin: ?@import("../tools.zig").RunOrigin = null,
         invocation: usize = 0,
         thread: ?std.Thread = null,
         done: std.atomic.Value(bool) = .init(false),
@@ -108,7 +109,7 @@ pub const Background = struct {
             const result = switch (job.kind) {
                 .agent => agent.execute(t, gpa, job.args, &job.cancel, job.id, job.run, true, job.fork_input, job.cfg),
                 .run => unreachable,
-                .bash => bash.executeBackground(t, gpa, job.args, &job.cancel, .{ .id = job.id, .run = job.run, .background = true, .kind = .bash, .prompt = "" }, &job.execution, &bash_outcome),
+                .bash => bash.executeBackground(t, gpa, job.args, &job.cancel, .{ .id = job.id, .run = job.run, .background = true, .kind = .bash, .prompt = "" }, &job.execution, &bash_outcome, job.origin),
             } catch |err| try @import("../tools.zig").fail(gpa, "{s}", .{@errorName(err)});
             if (job.worktree) {
                 const bg = &t.background;
@@ -264,6 +265,7 @@ pub const Background = struct {
         }
         errdefer gpa.free(description);
         job.* = .{ .description = description, .registered_ms = @import("../sandbox/timing.zig").Execution.now(t.io), .t = t, .gpa = gpa, .args = copy, .prompt = prompt_copy, .id = id, .kind = kind, .detached = detached, .fork_input = fork_copy, .run = t.runId(), .invocation = t.progress.currentInvocation(t.io, id) };
+        if (t.scope()) |scope| job.origin = scope.origin;
         job.cfg = t.cfg;
         job.worktree = kind == .agent and bg.interactive_cancel != null and t.agent_sessions.worktree(t.io, id) != null;
         job.foreground = foreground;

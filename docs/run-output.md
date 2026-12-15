@@ -112,6 +112,21 @@ A JSON `run` call can provide `cwd` alongside `code`. A raw JavaScript `run` cal
 
 `tools.bash({ command, cwd })` can override the directory for one command. A relative override is resolved from the Run directory, or from the Session directory if the Run did not specify one. Background Bash retains the resolved directory. Bash start records log it, and it is also used to match [superseded commands](tool-delegation.md#identical-commands-supersede-stale-execution).
 
+## Named verification attempts
+
+```js
+await tools.bash({command: "zig build test", check: "unit", heavy: true})
+const {current, attempts, next_offset} = await tools.checks({name: "unit"})
+```
+
+`check` is an optional nonblank, single-line name (up to 128 UTF-8 bytes) for foreground or background Bash, not detached services. A named foreground result includes its Bash ID. A retry is a new attempt, even with the same name. Record subsets separately. The Session keeps terminal attempts through compaction and resume. A query neither runs the checks again nor consumes background results.
+
+`tools.checks({})` lists up to 32 terminal attempts in completion order. Filter by exact `name`, pass `offset: next_offset` for another page, or select a comparison `cwd` (defaults to the Run directory). The directory does not filter history. Each row identifies the Bash task, execution directory, originating Run and [output reference](session-log.md), process status and nullable exit code. A timeout, cancellation or supersession is not a passing check.
+
+- `before` and `after` record the Git worktree, HEAD and dirty flag around execution. `inputs` compares these observations; `vs_current` compares the attempt with the query's checkout. Only matching clean observations of the same checkout and commit give `same_clean_revision`. A different checkout, commit or cleanliness is `changed`. Missing observations and two dirty snapshots cannot establish equality (`indeterminate`). A successful exit alone says nothing about a later revision.
+- These are observations of Bash's starting directory, not an isolated build or a fingerprint of dependencies. Prefer `cwd` to an in-script `cd`. Ignored files, changes reverted between probes and external inputs are not tracked. Non-Git directories and unavailable probes (including Windows preview) have unknown Git state.
+- Optionally end merged output with a line such as `nib-check: {"passed":12,"failed":0,"skipped":1}`. Only this explicit final line (at most 1024 bytes) supplies `reported_counts`; each field is optional and unsigned 32-bit. Missing or invalid reports give null, not zero. Counts are claims of the command, independent of its exit status. No totals are computed across attempts.
+
 ## Heavy commands
 
 `tools.bash({command: "zig build test", heavy: true})` requests one of `[limits].heavy_jobs` local slots. Mark expensive builds and test suites explicitly. This is cooperative admission, not a CPU or memory cap. It applies to foreground and background commands, not detached services. Waiting is cancelable, counts toward elapsed time but not the command timeout, and is logged as `queue_ms` on the bash finish record. The slot stays held through process-group cleanup. Ordinary commands bypass this queue.
