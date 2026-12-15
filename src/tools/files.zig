@@ -171,11 +171,29 @@ fn writeBlocked(t: *Tools, gpa: std.mem.Allocator, path: []const u8) !?[]const u
 }
 
 pub fn edit(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
-    const A = struct { path: []const u8, old_text: []const u8, new_text: []const u8, all: bool = false };
+    const A = struct {
+        path: ?[]const u8 = null,
+        old_text: ?[]const u8 = null,
+        new_text: ?[]const u8 = null,
+        all: ?bool = null,
+        edits: ?[]const Edit = null,
+    };
+    const expected = "expected {{ path: string, old_text: string, new_text: string, all?: boolean }} or {{ edits: Edit[] }}";
     const a = std.json.parseFromSlice(A, gpa, args, .{ .ignore_unknown_fields = true }) catch
-        return fail(gpa, "expected {{ path: string, old_text: string, new_text: string, all?: boolean }}", .{});
+        return fail(gpa, expected, .{});
     defer a.deinit();
-    const v = a.value;
+    const input = a.value;
+    if (input.edits) |edits| {
+        if (input.path != null or input.old_text != null or input.new_text != null or input.all != null)
+            return fail(gpa, expected, .{});
+        return editBatch(t, gpa, edits);
+    }
+    const v: Edit = .{
+        .path = input.path orelse return fail(gpa, expected, .{}),
+        .old_text = input.old_text orelse return fail(gpa, expected, .{}),
+        .new_text = input.new_text orelse return fail(gpa, expected, .{}),
+        .all = input.all orelse false,
+    };
     const path = try t.resolveRunPath(gpa, v.path);
     defer gpa.free(path);
     try t.checkCredentialPath(gpa, path);
@@ -207,16 +225,141 @@ pub fn edit(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolRe
 
     const out = try std.mem.replaceOwned(u8, gpa, data, v.old_text, v.new_text);
     defer gpa.free(out);
+    var published = false;
+    publishEdit(t, gpa, path, data, out, .{}, &published) catch |err|
+        return fail(gpa, "{s}: {s}", .{ v.path, @errorName(err) });
+    return .{ .ok = try std.fmt.allocPrint(gpa, "{{\"replaced\":{d}}}", .{count}) };
+}
+
+const Edit = struct { path: []const u8, old_text: []const u8, new_text: []const u8, all: bool = false };
+
+fn publishEdit(t: *Tools, gpa: std.mem.Allocator, path: []const u8, data: []const u8, out: []const u8, options: atomic_file.Options, published: *bool) !void {
+    if (t.cancelFlag().load(.acquire)) return error.Canceled;
     var snapshot = undo.prepare(t, gpa, path, data, out);
     defer if (snapshot) |*s| s.deinit(t, gpa);
-    const written = atomic_file.replace(t.io, gpa, path, out, .{}) catch |err|
-        return fail(gpa, "{s}: {s}", .{ v.path, @errorName(err) });
+    const written = try atomic_file.replace(t.io, gpa, path, out, options);
+    published.* = true;
     if (snapshot) |*s| s.commit(t, gpa, out);
     if (!std.mem.eql(u8, data, out)) try t.recovery.record(gpa, t.io, path, data, out);
     try t.file_state.remember(t.io, gpa, path, written);
     try t.noteChange(gpa, path, data, out);
     if (t.scope()) |scope| scope.reads.forget(t.io, gpa, path);
-    return .{ .ok = try std.fmt.allocPrint(gpa, "{{\"replaced\":{d}}}", .{count}) };
+}
+
+const Candidate = struct {
+    path: []const u8,
+    index: usize,
+    version: file_state.State.Version = undefined,
+    before: ?[]const u8 = null,
+    after: ?[]const u8 = null,
+
+    fn load(self: *Candidate, io: std.Io, gpa: std.mem.Allocator) !void {
+        const dir = std.Io.Dir.cwd();
+        const stat = try dir.statFile(io, self.path, .{});
+        if (stat.kind != .file) return error.NotFile;
+        self.version = .from(stat);
+        self.before = try dir.readFileAlloc(io, self.path, gpa, .limited(read_file_limit));
+    }
+
+    fn verify(self: Candidate, io: std.Io, gpa: std.mem.Allocator) !void {
+        const dir = std.Io.Dir.cwd();
+        if (!std.meta.eql(self.version, file_state.State.Version.from(try dir.statFile(io, self.path, .{}))))
+            return error.FileChanged;
+        const current = try dir.readFileAlloc(io, self.path, gpa, .limited(read_file_limit));
+        defer gpa.free(current);
+        if (!std.mem.eql(u8, current, self.before.?)) return error.FileChanged;
+    }
+};
+
+fn editBatch(t: *Tools, gpa: std.mem.Allocator, edits: []const Edit) !sandbox.ToolResult {
+    if (edits.len == 0 or edits.len > 128) return fail(gpa, "expected 1 to 128 edits", .{});
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var files: std.ArrayList(Candidate) = .empty;
+    defer for (files.items) |file| {
+        if (file.before) |bytes| gpa.free(bytes);
+        if (file.after) |bytes| gpa.free(bytes);
+    };
+    const indices = try alloc.alloc(usize, edits.len);
+    var paths: std.ArrayList([]const u8) = .empty;
+    for (edits, 0..) |op, i| {
+        if (op.old_text.len == 0) return fail(gpa, "preflight edits[{d}] {s}: old_text is empty", .{ i, op.path });
+        const path = t.resolveRunPath(alloc, op.path) catch |err|
+            return fail(gpa, "preflight edits[{d}] {s}: {s}", .{ i, op.path, @errorName(err) });
+        t.checkCredentialPath(gpa, path) catch |err|
+            return fail(gpa, "preflight edits[{d}] {s}: {s}", .{ i, op.path, @errorName(err) });
+        if (try writeBlocked(t, gpa, path)) |why| return fail(gpa, "preflight edits[{d}] {s}: {s}", .{ i, op.path, why });
+        indices[i] = for (files.items, 0..) |file, j| {
+            if (std.mem.eql(u8, file.path, path)) break j;
+        } else blk: {
+            try paths.append(alloc, path);
+            try files.append(alloc, .{ .path = path, .index = i });
+            break :blk files.items.len - 1;
+        };
+    }
+    // Match undo's global lock order, independent of edit order.
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    const locks = try alloc.alloc(std.Io.File, paths.items.len);
+    var held: usize = 0;
+    defer for (locks[0..held]) |lock| lock.close(t.io);
+    for (paths.items) |path| {
+        locks[held] = try file_state.lock(t, gpa, path);
+        held += 1;
+    }
+    var retained: usize = 0;
+    var replaced: usize = 0;
+    for (edits, indices, 0..) |op, index, i| {
+        if (t.cancelFlag().load(.acquire)) return error.Canceled;
+        const file = &files.items[index];
+        if (file.before == null) file.load(t.io, gpa) catch |err|
+            return fail(gpa, "preflight edits[{d}] {s}: {s}", .{ i, op.path, @errorName(err) });
+        const data = file.after orelse file.before.?;
+        const count = std.mem.count(u8, data, op.old_text);
+        if (count == 0 or (count > 1 and !op.all))
+            return fail(gpa, "preflight edits[{d}] {s}: old_text matches {d} times", .{ i, op.path, count });
+        if (op.new_text.len > op.old_text.len and op.new_text.len - op.old_text.len > (read_file_limit - data.len) / count)
+            return fail(gpa, "preflight edits[{d}] {s}: StreamTooLong", .{ i, op.path });
+        if (file.after == null) retained += data.len else retained -= data.len;
+        retained += data.len - count * op.old_text.len + count * op.new_text.len;
+        if (retained > 128 * 1024 * 1024)
+            return fail(gpa, "preflight edits[{d}] {s}: batch exceeds 128 MiB", .{ i, op.path });
+        const out = try std.mem.replaceOwned(u8, gpa, data, op.old_text, op.new_text);
+        if (file.after) |prev| gpa.free(prev);
+        file.after = out;
+        replaced += count;
+    }
+    return publishBatch(t, gpa, files.items, edits, replaced);
+}
+
+fn publishBatch(t: *Tools, gpa: std.mem.Allocator, files: []const Candidate, edits: []const Edit, replaced: usize) !sandbox.ToolResult {
+    for (files) |file| {
+        if (t.cancelFlag().load(.acquire)) return error.Canceled;
+        file.verify(t.io, gpa) catch |err|
+            return fail(gpa, "preflight edits[{d}] {s}: {s}", .{ file.index, edits[file.index].path, @errorName(err) });
+    }
+    var changed: std.ArrayList([]const u8) = .empty;
+    defer changed.deinit(gpa);
+    try changed.ensureTotalCapacity(gpa, files.len);
+    for (files) |file| {
+        const data = file.before.?;
+        const out = file.after.?;
+        if (std.mem.eql(u8, data, out)) continue;
+        const path = edits[file.index].path;
+        var published = false;
+        publishEdit(t, gpa, file.path, data, out, .{ .expected = file.version }, &published) catch |err| {
+            if (published) changed.appendAssumeCapacity(path);
+            const list = try std.json.Stringify.valueAlloc(gpa, changed.items, .{});
+            defer gpa.free(list);
+            return fail(gpa, "publication edits[{d}] {s}: {s}; changed: {s}", .{ file.index, path, @errorName(err), list });
+        };
+        changed.appendAssumeCapacity(path);
+    }
+    return .{ .ok = try std.fmt.allocPrint(gpa, "{{\"replaced\":{d}}}", .{replaced}) };
 }
 
 pub fn write(t: *Tools, gpa: std.mem.Allocator, args: []const u8) !sandbox.ToolResult {
@@ -793,6 +936,38 @@ const FileTest = struct {
         try testing.expectEqualStrings(expected, actual);
     }
 };
+
+test "batch rejects stale later input before publishing any file" {
+    var f = try FileTest.init();
+    defer f.deinit();
+    const gpa = testing.allocator;
+    const second = try std.fs.path.join(gpa, &.{ f.home, "second" });
+    defer gpa.free(second);
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "f", .data = "old" });
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "second", .data = "old" });
+    const edits = [_]Edit{
+        .{ .path = f.path, .old_text = "old", .new_text = "new" },
+        .{ .path = second, .old_text = "old", .new_text = "new" },
+    };
+    var files: [2]Candidate = undefined;
+    for (&files, edits, 0..) |*file, op, i| {
+        file.* = .{ .path = op.path, .index = i, .after = op.new_text };
+        try file.load(testing.io, gpa);
+    }
+    defer for (files) |file| gpa.free(file.before.?);
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "second", .data = "external" });
+    const result = try publishBatch(&f.host, gpa, &files, &edits, 2);
+    defer freeResult(result);
+    try testing.expect(std.mem.startsWith(u8, result.err, "preflight edits[1]"));
+    try testing.expect(std.mem.endsWith(u8, result.err, "FileChanged"));
+    try f.content("old");
+    const actual = try f.tmp.dir.readFileAlloc(testing.io, "second", gpa, .limited(1024));
+    defer gpa.free(actual);
+    try testing.expectEqualStrings("external", actual);
+    const canonical = try tools.normalizedPath(testing.io, gpa, second);
+    defer gpa.free(canonical);
+    try testing.expectError(error.FileChanged, atomic_file.replace(testing.io, gpa, canonical, "new", .{ .expected = files[1].version }));
+}
 
 test "write rejects external changes after paginated read and reread permits overwrite" {
     var f = try FileTest.init();

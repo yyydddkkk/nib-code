@@ -52,7 +52,11 @@ def test_files_and_history(tmp):
         js_call("write", path="新目录/中文.txt", content="created"),
         js_call("write", path="二进制", content="replaced"),
     ])
-    second_code = js_call("edit", path="a", old_text="last of first Turn", new_text="second")
+    second_code = js_call("edit", edits=[
+        dict(path="a", old_text="last of first Turn", new_text="intermediate"),
+        dict(path="a", old_text="intermediate", new_text="second"),
+        dict(path="untouched", old_text="keep", new_text="temporary"),
+    ])
     replies = [Reply(code=first_code), Reply("first-finished"),
                Reply(code=second_code), Reply("second-finished"), Reply("model-informed")]
     with fixture(tmp, replies) as (terminal, home, _):
@@ -64,7 +68,9 @@ def test_files_and_history(tmp):
         terminal.send("second\r")
         done(terminal, home, "second-finished")
         snapshots = list((home / "sessions").glob("*.undo/*/*.before"))
-        assert len(snapshots) == 3, snapshots
+        assert len(snapshots) == 4, snapshots
+        assert (tmp / "a").read_text() == "second"
+        assert (tmp / "untouched").read_text() == "temporary"
         assert all(path.stat().st_mode & 0o777 == 0o600 for path in snapshots)
         text = undo(terminal, home, "restored:")
         assert "deleted:" not in text
